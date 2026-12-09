@@ -9,6 +9,7 @@
   import { exportLogSnippet, saveFileDialog, validateAiLogRef } from '$lib/tauri';
   import { notifyError, notifySuccess } from '$lib/notifications.svelte';
   import LogToolbar from './LogToolbar.svelte';
+  import Notifications from './Notifications.svelte';
 
   // 每批集合变化只发布一次浅快照，保留记录身份，避免数组移位使所有行重新失效。
   const retainedLines = $derived.by(() => {
@@ -824,6 +825,8 @@
        App.svelte 的 handleSelectAll)。用 -1 不进 Tab 序列,不干扰输入框键盘导航;
        outline-none 去掉点击聚焦后的焦点环(选中高亮已足够提示)。
        select-text:全局默认不可选,数据区显式开(见 app.css"文本选中范围")。 -->
+  <!-- 通知浮层与滚动容器共用这一层定位：通知不参与布局，出现和消失都不移动日志区 -->
+  <div class="relative flex-1 min-h-0">
   <div
     bind:this={scrollContainer}
     tabindex="-1"
@@ -832,7 +835,7 @@
     aria-label="串口日志"
     onwheel={userScroll}
     onscroll={handleScroll}
-    class="flex-1 overflow-y-auto overflow-x-auto px-3 py-4 outline-none select-text"
+    class="h-full overflow-y-auto overflow-x-auto px-3 py-4 outline-none select-text"
     style="font-family: var(--log-font-family); font-size: var(--log-font-size); line-height: var(--log-line-height);"
   >
     <!-- 按记录身份复用行：淘汰最旧日志时，保留行只更新位置，不重写内容。
@@ -890,6 +893,8 @@
         </span>
       </div>
     {/each}
+    </div>
+    <Notifications searchOpen={searchOpen} followVisible={!autoScroll.value} />
   </div>
 
   <!-- 空状态：无日志时的占位提示，避免大面积空白被误读为故障 -->

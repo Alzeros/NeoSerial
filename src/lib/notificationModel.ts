@@ -33,10 +33,39 @@ export function normalizeError(error: unknown): string {
   }
 }
 
+/**
+ * 折叠态的一行摘要。结构化错误（JSON 对象）取 `port` 和 `message`：纯文本和堆栈的首行
+ * 本身就是原因，而 JSON 的首行只是一个 `{`。
+ */
+export function summarizeDetail(detail: string): string {
+  const text = detail.trim();
+  if (text.startsWith('{')) {
+    try {
+      const parsed: unknown = JSON.parse(text);
+      if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const record = parsed as Record<string, unknown>;
+        const message = typeof record.message === 'string' ? record.message.trim() : '';
+        const port = typeof record.port === 'string' ? record.port.trim() : '';
+        if (!message) return JSON.stringify(parsed);
+        return port && !message.includes(port) ? `${port} · ${message}` : message;
+      }
+    } catch {
+      // 不是 JSON，按纯文本处理
+    }
+  }
+  return text.split('\n').find(line => line.trim())?.trim() ?? '';
+}
+
 export function addNotification(items: readonly Notification[], incoming: Omit<Notification, 'count'>): Notification[] {
-  const duplicate = items.find(item => item.kind === incoming.kind && item.title === incoming.title && item.detail === incoming.detail);
+  const successes = items.filter(item => item.kind === 'success');
+  // 成功提示是单槽位的瞬时反馈：最新一条替换旧的，不计数，也不挤掉需要常驻的错误。
+  if (incoming.kind === 'success') {
+    return [...items.filter(item => item.kind !== 'success'), { ...incoming, count: 1 }];
+  }
+  const errors = items.filter(item => item.kind === 'error');
+  const duplicate = errors.find(item => item.title === incoming.title && item.detail === incoming.detail);
   const next = duplicate
     ? { ...duplicate, count: Math.min(duplicate.count + 1, Number.MAX_SAFE_INTEGER) }
     : { ...incoming, count: 1 };
-  return [next, ...items.filter(item => item.id !== next.id)].slice(0, MAX_NOTIFICATIONS);
+  return [next, ...errors.filter(item => item.id !== next.id)].slice(0, MAX_NOTIFICATIONS).concat(successes);
 }

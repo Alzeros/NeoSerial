@@ -5,7 +5,6 @@
   import ConnectionBar from '$components/ConnectionBar.svelte';
   import LogView from '$components/LogView.svelte';
   import BottomPanel from '$components/BottomPanel.svelte';
-  import Notifications from '$components/Notifications.svelte';
   import StatusBar from '$components/StatusBar.svelte';
   import ScriptSequencer from '$components/ScriptSequencer.svelte';
   import SequencePersistence from '$components/SequencePersistence.svelte';
@@ -579,7 +578,6 @@
     <!-- 1. 会话配置区（顶部，固定不收缩） -->
     <div class="layout-fixed">
       <ConnectionBar />
-      <Notifications />
     </div>
     <!-- 2. 数据显示区（中部，内部独立滚动） -->
     <div class="flex flex-col min-h-0" style="flex: 1 1 0%;">
