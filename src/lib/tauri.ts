@@ -390,6 +390,11 @@ export async function sendHistoryPush(text: string): Promise<string[]> {
   return await invoke<string[]>('send_history_push', { text });
 }
 
+/** 从发送历史删除一条(按文本精确匹配);变化时广播 send-history-changed。返回最新全量列表。 */
+export async function sendHistoryRemove(text: string): Promise<string[]> {
+  return await invoke<string[]>('send_history_remove', { text });
+}
+
 export async function sendHistoryLoad(): Promise<string[]> {
   return await invoke<string[]>('send_history_load');
 }

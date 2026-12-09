@@ -551,6 +551,36 @@ pub async fn send_history_push(
     Ok(items)
 }
 
+/// 弹层历史行的 ×:按文本精确删除一条、落盘、广播给所有窗口。返回最新全量列表。
+/// 没这项 = 无变化,不落盘不广播。落盘失败只返错,内存里已删掉的保持删除(历史以内存为准)。
+#[tauri::command]
+pub async fn send_history_remove(
+    app_handle: tauri::AppHandle,
+    text: String,
+) -> Result<Vec<String>, String> {
+    let handle = app_handle.clone();
+    let (changed, items) = tauri::async_runtime::spawn_blocking(
+        move || -> Result<(bool, Vec<String>), String> {
+            let state = handle.try_state::<AppState>().ok_or("无法访问应用状态")?;
+            let mut h = state.send_history.lock().map_err(|e| e.to_string())?;
+            let changed = h.remove(&text);
+            if changed {
+                h.save().map_err(|e| format!("写入发送历史失败: {}", e))?;
+            }
+            Ok((changed, h.items().to_vec()))
+        },
+    )
+    .await
+    .map_err(|e| format!("删除发送历史任务执行异常: {}", e))??;
+    if changed {
+        let _ = app_handle.emit(
+            "send-history-changed",
+            SendHistoryChanged { items: items.clone() },
+        );
+    }
+    Ok(items)
+}
+
 #[tauri::command]
 pub fn send_history_load(state: tauri::State<'_, AppState>) -> Result<Vec<String>, String> {
     let h = state.send_history.lock().map_err(|e| e.to_string())?;

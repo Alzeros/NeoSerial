@@ -1,7 +1,10 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import { X } from 'lucide-svelte';
   import { cachedSettings, suggestFillRequest } from '$lib/stores';
   import { commandIndex, ensureCommandIndexLoaded } from '$lib/commandIndex';
+  import { sendHistoryRemove } from '$lib/tauri';
+  import { notifyError } from '$lib/notifications.svelte';
   import {
     buildManualEntries,
     defaultSuggestLimits,
@@ -117,6 +120,14 @@
     if (!item) return;
     // 手册项填 key(规范大写):primary.command 是原始串,可能带小写/尾随空格
     accept(item.kind === 'history' ? item.text : item.entry.key);
+  }
+
+  /** 历史行的 ×:只删这一条,不填入输入框。列表靠后端广播刷新,这里不改弹层状态。 */
+  function removeHistory(text: string) {
+    sendHistoryRemove(text).catch((e) => {
+      console.error('删除发送历史失败:', e);
+      notifyError('删除发送历史失败', e);
+    });
   }
 
   async function scrollHighlightIntoView() {
@@ -255,6 +266,16 @@
             {/if}
           </span>
           <span class="truncate" style="font-family: var(--font-mono); color: var(--foreground);">{before}<b>{hit}</b>{after}</span>
+          {#if item.kind === 'history'}
+            <!-- 阻止冒泡:点 × 只删除,不触发行的"填入输入框" -->
+            <button
+              type="button"
+              class="remove ml-auto shrink-0 flex items-center justify-center rounded"
+              aria-label={`从历史中删除 ${text}`}
+              title="从历史中删除"
+              onclick={(e) => { e.stopPropagation(); removeHistory(item.text); }}
+            ><X size={14} /></button>
+          {/if}
           {#if item.kind === 'manual'}
             <span class="truncate ml-auto text-[12px]" style="color: var(--muted-foreground); max-width: 45%;">{displayName(item.entry.primary)}</span>
           {/if}
@@ -266,6 +287,22 @@
 
 <style>
   .suggest-row:hover {
+    background: var(--overlay-hover);
+  }
+  /* 历史行的 ×:行悬停或键盘高亮时才出现,平时不占视觉 */
+  .suggest-row .remove {
+    width: 20px;
+    height: 20px;
+    color: var(--muted-foreground);
+    opacity: 0;
+    transition: opacity 0.12s ease, color 0.12s ease;
+  }
+  .suggest-row:hover .remove,
+  .suggest-row[aria-selected="true"] .remove {
+    opacity: 1;
+  }
+  .suggest-row .remove:hover {
+    color: var(--error);
     background: var(--overlay-hover);
   }
 </style>

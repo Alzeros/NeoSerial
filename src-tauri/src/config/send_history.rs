@@ -69,6 +69,18 @@ impl SendHistory {
         true
     }
 
+    /// 删一条:去首尾空格后精确匹配,其余项顺序不变。
+    /// 返回列表是否有变化(没这项 = 无变化,调用方据此跳过落盘与广播)。
+    pub fn remove(&mut self, text: &str) -> bool {
+        let t = text.trim();
+        if t.is_empty() {
+            return false;
+        }
+        let before = self.items.len();
+        self.items.retain(|s| s != t);
+        self.items.len() != before
+    }
+
     pub fn clear(&mut self) {
         self.items.clear();
     }
@@ -77,7 +89,7 @@ impl SendHistory {
         self.save_to(&Self::history_path())
     }
 
-    /// 先写 .tmp 再改名,与 command-index.json 同法。写入方只有 send_history_push/clear 两个 command,
+    /// 先写 .tmp 再改名,与 command-index.json 同法。写入方只有 send_history_push/remove/clear 三个 command,
     /// 都在 AppState.send_history 的锁内完成,天然串行。
     pub(crate) fn save_to(&self, path: &Path) -> io::Result<()> {
         if let Some(parent) = path.parent() {
@@ -134,6 +146,41 @@ mod tests {
         assert_eq!(small.items(), &["AT+Y=4".to_string(), "AT+Y=3".to_string()]);
         assert!(small.push("AT+Z", 0));
         assert_eq!(small.items(), &["AT+Z".to_string()]);
+    }
+
+    #[test]
+    fn test_remove_deletes_exact_match_and_keeps_order() {
+        let mut h = SendHistory::default();
+        for text in ["AT", "AT+CSQ", "AT+CREG?"] {
+            h.push(text, MAX);
+        }
+        assert_eq!(h.items(), &["AT+CREG?".to_string(), "AT+CSQ".to_string(), "AT".to_string()]);
+        assert!(h.remove("AT+CSQ"));
+        assert_eq!(h.items(), &["AT+CREG?".to_string(), "AT".to_string()]);
+        assert!(h.remove("  AT  "), "去空格后与已有项相同");
+        assert_eq!(h.items(), &["AT+CREG?".to_string()]);
+    }
+
+    #[test]
+    fn test_remove_reports_no_change_for_missing_or_blank() {
+        let mut h = SendHistory::default();
+        h.push("AT", MAX);
+        assert!(!h.remove("AT+CSQ"), "不存在的项不算变化");
+        assert!(!h.remove("   "), "空串不删");
+        assert!(!h.remove("at"), "精确匹配,大小写不同不算");
+        assert_eq!(h.items(), &["AT".to_string()]);
+    }
+
+    #[test]
+    fn test_remove_survives_save_and_load() {
+        let path = temp_path("remove");
+        let mut h = SendHistory::default();
+        h.push("AT", MAX);
+        h.push("AT+CSQ", MAX);
+        assert!(h.remove("AT"));
+        h.save_to(&path).unwrap();
+        assert_eq!(SendHistory::load_from(&path).items(), &["AT+CSQ".to_string()]);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]
