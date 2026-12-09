@@ -493,8 +493,10 @@ pub fn spawn_connection(
     std::thread::spawn(move || {
         // 阻塞等待两个线程真正退出
         let _ = reader_handle.join();
-        let _ = writer_handle.join();
+        // reader panic 也要让 writer 退出，monitor 才能发布兜底关闭信号。
         running_clone.store(false, std::sync::atomic::Ordering::SeqCst);
+        let _ = writer_handle.join();
+        rx_history.close();
         // CTS/DSR 监视线程看到 running=false 后 ≤100ms 自行退出,join 住再置 exit flag
         #[cfg(target_os = "windows")]
         if let Some(h) = watcher_handle {

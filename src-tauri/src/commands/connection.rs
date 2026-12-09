@@ -465,7 +465,7 @@ pub fn get_window_history(state: State<'_, AppState>, port: String) -> Result<Ve
     };
     let Some(history) = history else { return Ok(Vec::new()) };
     let (lines, _) = history.since(0);
-    Ok(lines.into_iter().map(|(_, _, line)| line).collect())
+    Ok(lines.into_iter().map(|(_, _, line)| (*line).clone()).collect())
 }
 
 /// 前端调用:开一个新串口窗口(完整界面的复制品)。

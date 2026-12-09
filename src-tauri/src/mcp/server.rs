@@ -16,6 +16,7 @@ use rmcp::transport::streamable_http_server::session::local::LocalSessionManager
 use axum::response::IntoResponse;
 use serde_json::{json, Value};
 
+use super::search::{search_history, SearchHistoryReq};
 use super::state::McpShared;
 use super::tools;
 
@@ -90,6 +91,8 @@ const SAVE_SETTINGS: &str = "save_settings";
 const KB_SEARCH: &str = "kb_search";
 const KB_GET: &str = "kb_get";
 const KB_MANUALS: &str = "kb_manuals";
+const WAIT_FOR: &str = "wait_for";
+const SEARCH_HISTORY: &str = "search_history";
 
 pub struct NeoserialHandler {
     shared: Arc<McpShared>,
@@ -101,7 +104,25 @@ impl NeoserialHandler {
     }
 }
 
-/// 19 个工具的输出 schema(2026-07-28 客户端据此校验结果结构)。
+fn history_line_schema(search_result: bool) -> Value {
+    let mut properties = json!({
+        "dir": { "type": "string", "description": "rx 或 tx" },
+        "text": { "type": "string" },
+        "ts": { "type": "string", "description": "到达时间 HH:MM:SS.mmm" },
+        "ts_ms": { "type": "integer", "description": "到达时间 Unix 毫秒" },
+        "index": { "type": "integer", "description": "本次连接的行号" },
+        "seq": { "type": "integer", "description": "全局序号,可当游标" }
+    });
+    let mut required = vec!["dir", "text", "ts", "ts_ms", "index", "seq"];
+    if search_result {
+        properties["matched"] = json!({ "type": "boolean", "description": "本页命中行；false 表示上下文行" });
+        properties["text_truncated"] = json!({ "type": "boolean", "description": "超长行仅返回片段时为 true" });
+        required.push("matched");
+    }
+    json!({ "type": "object", "properties": properties, "required": required, "additionalProperties": false })
+}
+
+/// 工具的输出 schema(2026-07-28 客户端据此校验结果结构)。
 ///
 /// 覆盖成功与业务失败两种形态:`ok` 必填;成功字段与错误字段各自可选
 /// (成功响应没有 error,失败响应没有成功字段)。
@@ -178,11 +199,16 @@ pub(crate) fn output_schema(tool: &str) -> serde_json::Value {
             "description": "发送并读取响应",
             "properties": {
                 "ok": { "type": "boolean" },
-                "sent": { "type": "boolean", "description": "命令是否已发出" },
+                "sent": { "type": "boolean", "description": "写命令是否已入队；设备接收情况需结合响应确认" },
                 "responses": { "type": "array", "items": { "type": "string" }, "description": "收到的行" },
-                "timed_out": { "type": "boolean", "description": "是否因静默间隙超时结束" },
+                "timed_out": { "type": "boolean", "description": "是否因超时结束（指定 expect 时为总超时）" },
                 "seq0": { "type": "integer", "description": "发送前的游标" },
                 "seq1": { "type": "integer", "description": "本次实际收到的最后序号" },
+                "matched": { "type": "boolean" },
+                "matched_pattern": { "type": "string" },
+                "matched_line": { "type": "string" },
+                "elapsed_ms": { "type": "integer" },
+                "disconnected": { "type": "boolean" },
                 "cancelled": { "type": "boolean", "description": "本次调用被取消" },
                 "retryable": { "type": "boolean", "description": "取消后能否安全重发(命令已发出时为 false)" },
                 "error": { "type": "string", "description": "失败/取消说明" }
@@ -198,19 +224,7 @@ pub(crate) fn output_schema(tool: &str) -> serde_json::Value {
                 "lines": {
                     "type": "array",
                     "description": "历史行",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "dir": { "type": "string", "description": "rx 或 tx" },
-                            "text": { "type": "string" },
-                            "ts": { "type": "string", "description": "到达时间 HH:MM:SS.mmm" },
-                            "ts_ms": { "type": "integer", "description": "到达时间 Unix 毫秒" },
-                            "index": { "type": "integer", "description": "本次连接的行号" },
-                            "seq": { "type": "integer", "description": "全局序号,可当游标" }
-                        },
-                        "required": ["dir", "text", "ts", "ts_ms", "index", "seq"],
-                        "additionalProperties": false
-                    }
+                    "items": history_line_schema(false)
                 },
                 "latest_seq": { "type": "integer", "description": "下次查询应传的游标" },
                 "truncated": { "type": "boolean", "description": "还有更多新行未返回" },
@@ -219,6 +233,45 @@ pub(crate) fn output_schema(tool: &str) -> serde_json::Value {
             },
             "required": ["ok"],
             "additionalProperties": false
+        }),
+        WAIT_FOR => json!({
+            "type": "object",
+            "properties": {
+                "ok": { "type": "boolean" },
+                "matched": { "type": "boolean" },
+                "matched_pattern": { "type": "string" },
+                "matched_line": { "type": "string" },
+                "matched_seq": { "type": "integer" },
+                "lines": { "type": "array", "items": history_line_schema(false) },
+                "timed_out": { "type": "boolean" },
+                "truncated": { "type": "boolean", "description": "本次等待收集的行超过 max_lines" },
+                "dropped": { "type": "boolean", "description": "有记录在本次等待扫描到之前已被淘汰，可能漏掉匹配" },
+                "seq0": { "type": "integer" },
+                "seq1": { "type": "integer", "description": "续等时传作 since_seq" },
+                "elapsed_ms": { "type": "integer" },
+                "disconnected": { "type": "boolean" },
+                "cancelled": { "type": "boolean" },
+                "retryable": { "type": "boolean" },
+                "error": { "type": "string" }
+            },
+            "required": ["ok"], "additionalProperties": false
+        }),
+        SEARCH_HISTORY => json!({
+            "type": "object",
+            "properties": {
+                "ok": { "type": "boolean" },
+                "total_matches": { "type": "integer" },
+                "returned_matches": { "type": "integer" },
+                "truncated": { "type": "boolean", "description": "尚有更多命中可翻页" },
+                "dropped": { "type": "boolean", "description": "请求范围内有历史行已被缓冲挤出" },
+                "oldest_seq": { "type": ["integer", "null"] },
+                "latest_seq": { "type": "integer" },
+                "next_since_seq": { "type": "integer", "description": "oldest 顺序的下一页起点（不含）" },
+                "next_until_seq": { "type": "integer", "description": "newest 顺序的下一页终点（含）" },
+                "lines": { "type": "array", "items": history_line_schema(true) },
+                "error": { "type": "string" }
+            },
+            "required": ["ok"], "additionalProperties": false
         }),
         RESET_STATS => json!({
             "type": "object",
@@ -433,11 +486,11 @@ pub(crate) fn output_schema(tool: &str) -> serde_json::Value {
     }
 }
 
-/// 19 个工具的保守注解(客户端可据此决定确认 UI 与并行策略)。
+/// 工具的保守注解(客户端可据此决定确认 UI 与并行策略)。
 /// **只是 hint**:不改变工具权限、不新增确认弹窗、不影响实际执行。
 ///
 /// 基线(与 protocol_tests 的 EXPECTED_ANNOTATIONS 逐项对齐,改这里必须同步改测试):
-/// - 只读(不碰环境):list_ports / get_status / get_history_since / get_sequence_status /
+/// - 只读(不碰环境):list_ports / get_status / get_history_since / wait_for / search_history / get_sequence_status /
 ///   get_settings / kb_search / kb_get / kb_manuals;
 /// - 幂等(同参数重入无额外副作用):只读组 + connect(复用)/ disconnect / reset_stats /
 ///   sequence_stop / stop_logging / save_settings(完整快照覆盖);
@@ -461,7 +514,7 @@ fn annotations(tool: &str) -> ToolAnnotations {
             .destructive(false)
             .idempotent(true)
             .open_world(true),
-        GET_STATUS => ToolAnnotations::new()
+        GET_STATUS | WAIT_FOR => ToolAnnotations::new()
             .read_only(true)
             .destructive(false)
             .idempotent(true)
@@ -476,7 +529,7 @@ fn annotations(tool: &str) -> ToolAnnotations {
             .destructive(true)
             .idempotent(false)
             .open_world(true),
-        GET_HISTORY_SINCE => ToolAnnotations::new()
+        GET_HISTORY_SINCE | SEARCH_HISTORY => ToolAnnotations::new()
             .read_only(true)
             .destructive(false)
             .idempotent(true)
@@ -551,7 +604,15 @@ fn with_output(tool: Tool, name: &str) -> Tool {
         .with_annotations(annotations(name))
 }
 
-/** 19 个工具的固定顺序清单。
+fn expect_schema() -> Value {
+    json!({
+        "type": "array", "minItems": 1, "maxItems": 32,
+        "items": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "description": "每个模式最多 1024 字节。逐行检查 Rx，任一模式命中即结束；同一行按数组顺序取第一个命中。"
+    })
+}
+
+/** 工具的固定顺序清单。
  * 生产 `list_tools` 与协议测试夹具共用同一份:顺序、名称、描述、inputSchema 的任何改动
  * 都会同时反映到 tools/list 响应与快照测试,不会出现"测试里的清单"与"线上的清单"两套。
  */
@@ -646,12 +707,11 @@ pub fn build_tools() -> Vec<Tool> {
         with_output(
             Tool::new(
                 SEND_AND_READ,
-                "发送数据并阻塞读取响应。参数: port, text, timeout_ms(静默间隙超时), \
-                 ending(默认 Crlf), is_hex(默认 false)。\
-                 超时语义:持续有数据时阻塞可远超 timeout,静默 gap 后返回。\
-                 返回 { ok, sent, responses: [行], timed_out, seq0, seq1 } 或 { ok:false, error }。\
-                 **取消语义**:被取消(发取消通知;新版 2026-07-28 客户端断开连接也会取消)时返回 \
-                 cancelled:true、retryable:false,并保留已收到的 responses 与 seq0/seq1 游标。\
+                "发送数据并阻塞读取响应。省略 expect 时，timeout_ms 为静默间隙，持续有数据时可等待更久。\
+                 提供 expect 时，timeout_ms 为总超时（最多 600000 毫秒），任一模式命中 Rx 行即返回。\
+                 默认字面匹配（regex=false），区分大小写（case_sensitive=true）。\
+                 返回 { ok, sent, responses, timed_out, seq0, seq1 }，条件等待另返回 matched、elapsed_ms，命中时附 matched_pattern、matched_line。\
+                 客户端可发取消通知，新版 2026-07-28 客户端断开也会取消。发送后取消时返回 cancelled:true、retryable:false，并保留已收到的 responses 与 seq0/seq1 游标。\
                  命令可能已被设备接收,**不要重发**——用 get_history_since(port, seq1) 续读已到达的数据。\
                  旧版 2025-11-25 session 客户端直接断开**不会**中断已提交的调用,取消须发 notifications/cancelled。",
                 schema(serde_json::json!({
@@ -659,9 +719,12 @@ pub fn build_tools() -> Vec<Tool> {
                     "properties": {
                         "port": { "type": "string", "description": "串口名,如 COM3" },
                         "text": { "type": "string" },
-                        "timeout_ms": { "type": "integer", "description": "静默间隙超时(毫秒),最小50" },
+                        "timeout_ms": { "type": "integer", "minimum": 0, "description": "毫秒，低于 50 按 50 处理。指定 expect 时为总超时，上限 600000；省略 expect 时为静默间隙。" },
                         "ending": { "type": "string", "enum": ["Cr","Lf","Crlf","None"], "default": "Crlf" },
-                        "is_hex": { "type": "boolean", "default": false }
+                        "is_hex": { "type": "boolean", "default": false, "description": "以 HEX 收发。字面模式匹配原始字节，正则匹配单空格分隔的大写 HEX。" },
+                        "expect": expect_schema(),
+                        "regex": { "type": "boolean", "default": false, "description": "将 expect 解释为正则表达式；true 时必须提供 expect。" },
+                        "case_sensitive": { "type": "boolean", "default": true, "description": "expect 匹配是否区分大小写。" }
                     },
                     "required": ["port", "text", "timeout_ms"]
                 })),
@@ -880,6 +943,57 @@ pub fn build_tools() -> Vec<Tool> {
             ),
             KB_MANUALS,
         ),
+        with_output(
+            Tool::new(
+                WAIT_FOR,
+                "等候指定串口的 Rx 行命中 expect。只读，无需发送命令。默认从调用时的游标开始；\
+                 传 since_seq 会先扫描已到达的后续行，再等新行。超时返回 matched=false、timed_out=true。\
+                 命中时 seq1 停在匹配行，可用 since_seq=seq1 接着等；取消后也可用该游标续等。",
+                schema(json!({
+                    "type": "object",
+                    "properties": {
+                        "port": { "type": "string", "description": "串口名，如 COM3" },
+                        "expect": expect_schema(),
+                        "timeout_ms": { "type": "integer", "minimum": 0, "maximum": 600000, "description": "总等待毫秒数，低于 50 按 50 处理。" },
+                        "since_seq": { "type": "integer", "minimum": 0, "description": "扫描 seq 大于此游标的记录；省略时从当前最新序号起等。" },
+                        "regex": { "type": "boolean", "default": false, "description": "按正则表达式匹配 expect。" },
+                        "case_sensitive": { "type": "boolean", "default": true },
+                        "is_hex": { "type": "boolean", "default": false, "description": "字面模式匹配原始字节，正则匹配单空格分隔的大写 HEX。" },
+                        "max_lines": { "type": "integer", "minimum": 1, "maximum": 2000, "default": 500, "description": "保留最近的 Rx 行数，超出时 truncated=true。" }
+                    },
+                    "required": ["port", "expect", "timeout_ms"], "additionalProperties": false
+                })),
+            ),
+            WAIT_FOR,
+        ),
+        with_output(
+            Tool::new(
+                SEARCH_HISTORY,
+                "检索当前串口连接的收发历史。仅传 port 时取最近 50 条。exclude 同时去除命中和上下文中的噪声，\
+                 matched 区分命中与上下文，各行按 seq 升序返回。truncated 时 oldest 用 next_since_seq 续页，\
+                 可固定首页 latest_seq 为 until_seq；newest 用 next_until_seq 续页。dropped 表示有行已被缓冲挤出，text_truncated 表示单行仅返回片段。",
+                schema(json!({
+                    "type": "object",
+                    "properties": {
+                        "port": { "type": "string", "description": "串口名，如 COM3" },
+                        "query": { "type": "string", "minLength": 1, "maxLength": 1024, "description": "匹配模式，最多 1024 字节；省略时仅使用其他筛选条件。" },
+                        "exclude": { "type": "string", "minLength": 1, "maxLength": 1024, "description": "排除匹配此模式的行，最多 1024 字节。" },
+                        "regex": { "type": "boolean", "default": false, "description": "将 query 与 exclude 都解释为正则表达式。" },
+                        "case_sensitive": { "type": "boolean", "default": false },
+                        "dir": { "type": "string", "default": "all", "description": "匹配方向 all、rx 或 tx，忽略大小写。" },
+                        "errors_only": { "type": "boolean", "default": false, "description": "仅将标记为错误的 Rx 行视为命中。" },
+                        "since_seq": { "type": "integer", "minimum": 0, "description": "序号下界（不含）。" },
+                        "until_seq": { "type": "integer", "minimum": 0, "description": "序号上界（含），须大于同时指定的 since_seq。" },
+                        "context_lines": { "type": "integer", "minimum": 0, "maximum": 20, "default": 0, "description": "每个命中前后各附多少行，重叠窗口自动合并。" },
+                        "order": { "type": "string", "default": "newest", "description": "优先选择 newest 或 oldest 的命中，忽略大小写。" },
+                        "max_matches": { "type": "integer", "minimum": 1, "maximum": 500, "default": 50 },
+                        "is_hex": { "type": "boolean", "default": false, "description": "字面模式匹配原始字节，正则匹配单空格分隔的大写 HEX，结果以 hex dump 返回。" }
+                    },
+                    "required": ["port"], "additionalProperties": false
+                })),
+            ),
+            SEARCH_HISTORY,
+        ),
     ]
 }
 
@@ -977,6 +1091,20 @@ impl ServerHandler for NeoserialHandler {
                 }
                 ToolCall::GetHistorySince(req) => {
                     serde_json::to_value(tools::get_history_since(&shared, req)).unwrap_or_default()
+                }
+                ToolCall::WaitFor(req) => {
+                    match tools::wait_for(&shared, req, Some(&ct)).await {
+                        Ok(r) => serde_json::to_value(r).unwrap_or_default(),
+                        Err(e) => serde_json::to_value(e).unwrap_or_default(),
+                    }
+                }
+                ToolCall::SearchHistory(req) => {
+                    let shared = shared.clone();
+                    match tokio::task::spawn_blocking(move || search_history(&shared, req)).await {
+                        Ok(Ok(r)) => serde_json::to_value(r).unwrap_or_default(),
+                        Ok(Err(e)) => serde_json::to_value(e).unwrap_or_default(),
+                        Err(e) => json!({ "ok": false, "error": format!("检索历史任务异常终止: {}", e) }),
+                    }
                 }
                 ToolCall::ResetStats(req) => {
                     serde_json::to_value(tools::reset_stats(&shared, req)).unwrap_or_default()
@@ -1201,6 +1329,8 @@ enum ToolCall {
     GetStatus(tools::StatusReq),
     Send(tools::SendReq),
     SendAndRead(tools::SendAndReadReq),
+    WaitFor(tools::WaitForReq),
+    SearchHistory(SearchHistoryReq),
     GetHistorySince(tools::GetHistorySinceReq),
     ResetStats(tools::ResetStatsReq),
     SendFile(tools::SendFileReq),
@@ -1228,6 +1358,8 @@ fn parse_tool_call(
         GET_STATUS => parse_tool_args(args, recorder).map(ToolCall::GetStatus),
         SEND => parse_tool_args(args, recorder).map(ToolCall::Send),
         SEND_AND_READ => parse_tool_args(args, recorder).map(ToolCall::SendAndRead),
+        WAIT_FOR => parse_tool_args(args, recorder).map(ToolCall::WaitFor),
+        SEARCH_HISTORY => parse_tool_args(args, recorder).map(ToolCall::SearchHistory),
         GET_HISTORY_SINCE => parse_tool_args(args, recorder).map(ToolCall::GetHistorySince),
         RESET_STATS => parse_tool_args(args, recorder).map(ToolCall::ResetStats),
         SEND_FILE => parse_tool_args(args, recorder).map(ToolCall::SendFile),

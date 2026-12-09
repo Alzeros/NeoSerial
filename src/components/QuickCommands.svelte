@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import {
     activeScriptModule,
     activeScriptPage,
@@ -18,7 +19,7 @@
     switchScriptModule,
   } from '$lib/stores';
   import { isQuickCommandsModule } from '$lib/dataProcessing';
-  import type { QuickCommandsModule } from '$lib/types';
+  import type { QuickCommandsModule, ScriptCommand } from '$lib/types';
   import { openFileDialog, saveFileDialog, loadSequenceConfig, saveSequenceConfig, sequenceRun, sequenceStop, send } from '$lib/tauri';
   import { connected, windowPort } from '$lib/stores';
   import { notifyError } from '$lib/notifications.svelte';
@@ -38,7 +39,7 @@
   let orderMode = $state<{ value: boolean }>({ value: false });
 
   // ---- 指针事件拖拽（不依赖 HTML5 DnD，WebView2 里更可靠）----
-  let tbodyEl: HTMLElement | null = null;
+  let tbodyEl: HTMLTableSectionElement | null = null;
   let dragState: {
     from: number;
     startY: number;
@@ -57,7 +58,6 @@
     if (!orderMode.value) return;
     if (e.button !== 0) return;
     e.preventDefault();
-    tbodyEl = (e.currentTarget as HTMLElement).closest('tbody') as HTMLElement;
     dragState = { from: index, startY: e.clientY, moved: false, targetIndex: index, ghost: null };
     activeMove = onPointerMove;
     activeUp = onPointerUp;
@@ -333,12 +333,13 @@
     confirmDelete.open = false;
   }
 
-  // 命令行右键：删除当前行（至少保留 1 行）
-  let rowMenu = $state<{ open: boolean; x: number; y: number; index: number }>({
-    open: false, x: 0, y: 0, index: -1,
-  });
+  // 按命令对象定位，配置同步替换行后，旧菜单会关闭。
+  let rowMenu = $state.raw<{ x: number; y: number; command: ScriptCommand } | null>(null);
+  const rowMenuIndex = $derived(
+    rowMenu ? (currentModulePages()[activeScriptPage.value]?.commands.indexOf(rowMenu.command) ?? -1) : -1,
+  );
 
-  function handleRowContextMenu(e: MouseEvent, index: number) {
+  function handleRowContextMenu(e: MouseEvent, command: ScriptCommand) {
     // 文本输入框（命令栏）右键交给 App 的输入菜单（复制/剪切/粘贴/全选）
     const t = e.target as HTMLElement;
     if (t.tagName === 'INPUT') {
@@ -349,11 +350,11 @@
     // 其余（checkbox/number/button 等）触发行菜单
     e.preventDefault();
     e.stopPropagation();
-    rowMenu = { open: true, x: clampMenuX(e.clientX), y: clampMenuY(e.clientY), index };
+    rowMenu = { x: clampMenuX(e.clientX), y: clampMenuY(e.clientY), command };
   }
 
   function closeRowMenu() {
-    rowMenu.open = false;
+    rowMenu = null;
   }
 
   // 右键菜单边界检测：靠近右/下边缘时向左/上偏移，避免超出窗口不可见
@@ -370,20 +371,29 @@
     return y + MENU_H + SAFE > vh ? Math.max(SAFE, y - MENU_H) : y;
   }
 
-  function handleDeleteRowFromMenu() {
-    const idx = rowMenu.index;
+  async function handleInsertRowFromMenu() {
+    const index = rowMenuIndex;
     closeRowMenu();
-    removeScriptRow(idx);
+    if (index < 0) return;
+    addScriptRow(index);
+    await tick();
+    getRowEls()[index + 1]?.querySelector<HTMLInputElement>('[data-row-command]')?.focus();
+  }
+
+  function handleDeleteRowFromMenu() {
+    const idx = rowMenuIndex;
+    closeRowMenu();
+    if (idx >= 0) removeScriptRow(idx);
   }
 
   // 行右键：编辑注释（弹窗，默认空，预填当前 note）
   let noteEdit = $state<{ open: boolean; index: number; text: string }>({ open: false, index: -1, text: '' });
 
   function handleEditNoteFromMenu() {
-    const idx = rowMenu.index;
-    const page = currentModulePages()[activeScriptPage.value];
-    const cur = page?.commands[idx]?.note ?? '';
+    const idx = rowMenuIndex;
+    const cur = rowMenu?.command.note ?? '';
     closeRowMenu();
+    if (idx < 0) return;
     noteEdit = { open: true, index: idx, text: cur };
   }
 
@@ -480,7 +490,7 @@
   // 点菜单外部时关闭
   const t = e.target as HTMLElement;
   if ((pageMenu.open && !t.closest('[data-page-menu]') && !t.closest('[data-page-tab]'))
-      || (rowMenu.open && !t.closest('[data-row-menu]') && !t.closest('[data-row]'))) {
+      || (rowMenu && !t.closest('[data-row-menu]') && !t.closest('[data-row]'))) {
     closePageMenu();
     closeRowMenu();
   }
@@ -601,12 +611,12 @@
           <th class="w-[96px] px-1 py-1 text-center font-medium">注释<span class="ml-0.5 font-normal opacity-60">/发送</span></th>
         </tr>
       </thead>
-      <tbody>
+      <tbody bind:this={tbodyEl}>
         {#each currentModulePages()[activeScriptPage.value]?.commands as cmd, i (cmd)}
           <tr
             data-row
             class="border-t border-[var(--border-subtle)] hover:bg-[var(--overlay-hover)]"
-            oncontextmenu={(e) => handleRowContextMenu(e, i)}
+            oncontextmenu={(e) => handleRowContextMenu(e, cmd)}
           >
             <td class="px-0.5 py-1 text-center text-[var(--muted-foreground)]">
               {#if orderMode.value}
@@ -628,6 +638,7 @@
             </td>
             <td class="px-1 py-1">
               <input
+                data-row-command
                 class="w-full rounded border border-[var(--border)] bg-[var(--background-input)] px-2 py-1 text-[13px] focus-visible:outline-none focus-visible:border-[var(--primary)]"
                 bind:value={cmd.command}
                 disabled={orderMode.value}
@@ -677,7 +688,7 @@
             <button
               data-add-row
               class="w-full py-1 text-[13px] font-medium text-[var(--muted-foreground)] hover:bg-[var(--primary)]/10 hover:text-[var(--primary)] border border-dashed border-[var(--border)] hover:border-[var(--primary)] cursor-pointer transition-colors rounded-md"
-              onclick={addScriptRow}
+              onclick={() => addScriptRow()}
               title="新增一行"
             >+ 新增一行</button>
           </td>
@@ -864,13 +875,20 @@
   </div>
 {/if}
 
-{#if rowMenu.open}
+{#if rowMenu && rowMenuIndex >= 0}
   <div
     data-row-menu
     class="fixed z-[60] min-w-[120px] border rounded-md shadow-lg py-1"
     style="left: {rowMenu.x}px; top: {rowMenu.y}px; background: var(--background-elevated); border-color: var(--border);"
     onclick={(e) => e.stopPropagation()}
   >
+    <button
+      type="button"
+      class="flex items-center w-full px-3 py-1.5 text-[13px] text-left text-[var(--foreground)] hover:bg-[var(--overlay-hover)] cursor-pointer"
+      onclick={handleInsertRowFromMenu}
+    >
+      下方新增一行
+    </button>
     <button
       class="flex items-center w-full px-3 py-1.5 text-[13px] text-left text-[var(--foreground)] hover:bg-[var(--overlay-hover)] cursor-pointer"
       onclick={handleEditNoteFromMenu}

@@ -29,6 +29,8 @@ const labels: Record<string, [string, string]> = {
   send: ['提交发送', '发送已提交'],
   send_and_read: ['发送并等待串口响应', '发送并读取调用已完成'],
   get_history_since: ['读取串口历史', '读取历史调用已完成'],
+  wait_for: ['等待串口响应', '条件等待已完成'],
+  search_history: ['检索串口历史', '历史检索已完成'],
   reset_stats: ['清零串口统计', '清零统计调用已完成'],
   send_file: ['发送文件', '文件已写入驱动'],
   start_logging: ['启动连续存盘', '启动存盘调用已完成'],

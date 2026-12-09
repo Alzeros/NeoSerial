@@ -88,6 +88,8 @@ pub fn call_port(tool: &str, args: &Value) -> Option<String> {
         | "send"
         | "send_and_read"
         | "get_history_since"
+        | "wait_for"
+        | "search_history"
         | "reset_stats"
         | "send_file"
         | "sequence_run"

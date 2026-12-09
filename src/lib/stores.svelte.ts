@@ -365,11 +365,12 @@ export function removeScriptPage(index: number) {
 }
 
 // ===== 命令行级操作（作用于当前模块的当前页） =====
-/** 在当前页末尾追加一个空命令行 */
-export function addScriptRow() {
+/** 新增空命令行，指定参照行时插到其下方，默认追加到当前页末尾。 */
+export function addScriptRow(afterIndex?: number) {
   const page = currentModulePages()[activeScriptPage.value];
-  if (!page) return;
-  page.commands.push(defaultScriptCommand(page.commands.length + 1));
+  if (!page || (afterIndex !== undefined && !page.commands[afterIndex])) return;
+  const index = afterIndex === undefined ? page.commands.length : afterIndex + 1;
+  page.commands.splice(index, 0, defaultScriptCommand(index + 1));
 }
 
 /** 删除指定行（至少保留 1 行） */

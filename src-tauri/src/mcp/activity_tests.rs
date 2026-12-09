@@ -1,6 +1,14 @@
 use super::activity::{McpActivity, RECENT_PORT_LIMIT};
 
 #[test]
+fn read_tools_use_the_requested_port() {
+    for tool in ["wait_for", "search_history"] {
+        let args = serde_json::json!({"port":"COM2"});
+        assert_eq!(super::activity::call_port(tool, &args).as_deref(), Some("COM2"));
+    }
+}
+
+#[test]
 fn start_finish_preserve_concurrent_calls_and_original_port() {
     let mut activity = McpActivity::default();
     let first = activity.start("send_and_read", Some("COM1".into()), 1000);

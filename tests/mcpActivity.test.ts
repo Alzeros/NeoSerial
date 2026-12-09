@@ -7,6 +7,16 @@ const call = (id: number, port: string | null, tool = 'send_and_read', ok: boole
 });
 const snapshot = (active: McpActivityCall[] = [], recent: McpActivityCall[] = [], revision = 1): McpActivitySnapshot => ({ revision, active, recent });
 
+test('read tools show port-scoped activity and completion', () => {
+  for (const [name, active, finished] of [
+    ['wait_for', '等待串口响应', '条件等待已完成'],
+    ['search_history', '检索串口历史', '历史检索已完成'],
+  ]) {
+    assert.match(activitySummary(snapshot([call(1, 'COM1', name)]), 'COM1', 5000).text, new RegExp(active));
+    assert.match(activitySummary(snapshot([], [call(1, 'COM1', name, true)]), 'COM1', 5000).text, new RegExp(finished));
+  }
+});
+
 test('disconnected windows ignore stale currentPort and follow their binding or selection', () => {
   assert.equal(activityPort(true, 'COM1', null, 'COM2'), 'COM1');
   assert.equal(activityPort(false, 'COM1', null, 'COM2'), 'COM2');

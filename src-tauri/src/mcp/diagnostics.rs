@@ -203,6 +203,6 @@ mod tests {
         let result = check_endpoint(port).await.expect("自检应通过");
         assert_eq!(result.server_name, "NeoSerial");
         assert_eq!(result.protocol_version, PROTOCOL);
-        assert_eq!(result.tool_count, 19, "自检应看到 19 个工具");
+        assert_eq!(result.tool_count, 21, "自检应看到 21 个工具");
     }
 }

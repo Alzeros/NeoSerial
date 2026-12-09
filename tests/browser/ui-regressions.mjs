@@ -268,4 +268,33 @@ await withHeadlessBrowser(async ({ call, evaluate, until, click, fresh, delay, s
   if (output) await screenshot(join(output, '03-minimum-height-expanded.png'));
   console.log('PASS: default/minimum-size layouts, expanded file/log rows, wider sidebar, and dark theme fit');
   if (output) console.log(`Screenshots: ${output}`);
+
+  await fresh('main');
+  const firstPage = await evaluate('persistenceTest.sequence()[0].pages[0]');
+  await press('[aria-label="新增页签"]');
+  await click('Page1');
+  const empty = { enabled: true, command: '', hex: false, enter: true, delay_ms: 0, note: '' };
+  const first = { ...empty, command: 'AT', note: '检查连接' };
+  const second = { ...empty, command: '41 54', enabled: false, hex: true, enter: false, delay_ms: 25 };
+  const commands = 'persistenceTest.stores.currentModulePages()[1].commands';
+  await evaluate(`${commands}=${JSON.stringify([first, second])};persistenceTest.tick()`);
+
+  const insertBelow = async index => {
+    await evaluate(`document.querySelectorAll('[data-row-toggle]')[${index}].dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));persistenceTest.tick()`);
+    assert.equal(await evaluate(`Boolean(persistenceTest.button('下方新增一行'))`), true, 'row menu offers insertion');
+    await click('下方新增一行');
+  };
+  const commandInputs = `document.querySelectorAll('[data-row-command]')`;
+  await insertBelow(0);
+  assert.deepEqual(await evaluate(`Array.from(${commandInputs}, input=>input.value)`), [first.command, '', second.command]);
+  assert.equal(await evaluate(`document.activeElement === ${commandInputs}[1]`), true, 'new row is ready to edit');
+  assert.equal(await evaluate(`Boolean(document.querySelector('[data-row-menu]'))`), false, 'insertion closes the row menu');
+  await until('persistenceTest.sequence()[0].pages[1]?.commands.length === 3');
+  assert.deepEqual(await evaluate('persistenceTest.sequence()[0].pages[1].commands'), [first, empty, second]);
+  assert.deepEqual(await evaluate('persistenceTest.sequence()[0].pages[0]'), firstPage);
+
+  await insertBelow(2);
+  await press('[data-add-row]');
+  assert.deepEqual(await evaluate(`JSON.parse(JSON.stringify(${commands}))`), [first, empty, second, empty, empty]);
+  console.log('PASS: blank rows insert below the selected command, save on the active page, and still append from the footer');
 });

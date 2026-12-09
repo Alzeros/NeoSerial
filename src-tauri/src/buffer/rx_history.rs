@@ -1,118 +1,129 @@
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::buffer::log_line::{Dir, LogLine};
 use crate::buffer::ring_buffer::RingBuffer;
 
-/// 后端收发历史:存 (序号, Dir, LogLine) 的 ring buffer,供 MCP 阻塞读/历史查询。
-///
-/// 同时存 tx 与 rx——agent 既能读模组响应(rx),也能读用户/自己发过的命令(tx)。
-/// send_and_read 内部过滤掉 tx 只返回 rx;get_history_since 返回全部(带 dir)。
-///
-/// 写入:reader 线程 push Rx,emit_tx_line/各发送路径 push Tx(sync 调用)。
-/// 读取:MCP handler(async)调 since/latest_seq。
-/// 用 std::sync::Mutex(临界区纳秒级,不跨 await 持锁);序号用 AtomicU64;
-/// 等待用 tokio::sync::Notify(push 时 notify_all)。
+pub struct HistorySnapshot {
+    pub rows: Vec<(u64, Dir, Arc<LogLine>)>,
+    pub latest_seq: u64,
+    pub oldest_seq: Option<u64>,
+    pub closed: bool,
+}
+
+pub type RangeSnapshot = HistorySnapshot;
+
+struct RxHistoryInner {
+    buf: RingBuffer<(u64, Dir, Arc<LogLine>)>,
+    committed_seq: u64,
+    closed: bool,
+}
+
+impl RxHistoryInner {
+    fn push(&mut self, dir: Dir, line: Arc<LogLine>) -> u64 {
+        let seq = self.committed_seq + 1;
+        self.buf.push((seq, dir, line));
+        self.committed_seq = seq;
+        seq
+    }
+}
+
+/// 收发历史。行、已提交游标和 reader 关闭状态在同一把锁下发布。
 pub struct RxHistory {
-    inner: Mutex<RingBuffer<(u64, Dir, LogLine)>>,
-    seq: AtomicU64,
+    inner: Mutex<RxHistoryInner>,
     notify: tokio::sync::Notify,
 }
 
 impl RxHistory {
     pub fn new(capacity: usize) -> Self {
         RxHistory {
-            inner: Mutex::new(RingBuffer::new(capacity)),
-            seq: AtomicU64::new(0),
+            inner: Mutex::new(RxHistoryInner {
+                buf: RingBuffer::new(capacity),
+                committed_seq: 0,
+                closed: false,
+            }),
             notify: tokio::sync::Notify::new(),
         }
     }
 
-    /// push 一行(带方向),返回分配的单调序号(从 1 开始)。push 后 notify_one 唤醒等待者。
-    /// 用 notify_one 而非 notify_waiters:notify_one 在无等待者时存一个 permit,
-    /// 下次 notified() 立即返回,避免"push 发生在 since() 检查与 notified().await 之间
-    /// 导致通知丢失"的竞态(send_and_read 超时返回空)。
+    fn lock(&self) -> MutexGuard<'_, RxHistoryInner> {
+        self.inner.lock().unwrap_or_else(|err| err.into_inner())
+    }
+
     pub fn push(&self, dir: Dir, line: LogLine) -> u64 {
-        let seq = self.seq.fetch_add(1, Ordering::SeqCst) + 1;
-        if let Ok(mut buf) = self.inner.lock() {
-            buf.push((seq, dir, line));
-        }
-        self.notify.notify_one();
+        let line = Arc::new(line);
+        let seq = self.lock().push(dir, line);
+        self.notify.notify_waiters();
         seq
     }
 
-    /// 批量插入多行(reader 每 flush 一批,整批送入)。语义与逐行 push 一致:
-    /// 顺序分配连续 seq、按插入序进缓冲。一次加锁 + 一次 notify_one——
-    /// 逐行 push 每行唤醒一次 send_and_read 等待者(每次唤醒都触发一轮
-    /// since() 扫描),批量后每批只唤醒一次。
+    /// 整批提交后一次唤醒所有已注册的等待者。
     pub fn push_many(&self, dir: Dir, lines: Vec<LogLine>) {
         if lines.is_empty() {
             return;
         }
-        let first_seq = self.seq.fetch_add(lines.len() as u64, Ordering::SeqCst) + 1;
-        let entries: Vec<(u64, Dir, LogLine)> = lines
-            .into_iter()
-            .enumerate()
-            .map(|(i, line)| (first_seq + i as u64, dir, line))
-            .collect();
-        if let Ok(mut buf) = self.inner.lock() {
-            buf.push_many(entries);
-        }
-        self.notify.notify_one();
-    }
-
-    /// 返回 seq > after_seq 的所有行(从旧到新,按插入序)+ 当前最大序号。
-    pub fn since(&self, after_seq: u64) -> (Vec<(u64, Dir, LogLine)>, u64) {
-        match self.inner.lock() {
-            Ok(buf) => {
-                // latest 必须取 buffer 内最后一行的 seq(而非原子计数器):
-                // push 里 seq.fetch_add 与 buf.push 不是同一临界区,若返回计数器值,
-                // send_and_read 的游标可能跳过"已分配序号但尚未插入"的行,造成丢数据。
-                let latest = buf
-                    .back()
-                    .map(|(s, _, _)| *s)
-                    .unwrap_or_else(|| self.seq.load(Ordering::SeqCst));
-                // 锁内扫描,只克隆 seq > after_seq 的行。旧实现 snapshot() 先全量深拷贝
-                // 最多 capacity 行(每行 raw/ascii/hex 多次堆分配)再 filter——是 MCP
-                // 热路径(send_and_read 每次唤醒、get_history_since 每次 poll)的主要
-                // 分配风暴。不二分定位:seq 分配与插入非同一临界区,理论上存在短暂
-                // 乱序,二分会漏行;线性扫描保持与旧实现一致的插入序语义。
-                let filtered: Vec<(u64, Dir, LogLine)> = buf
-                    .iter()
-                    .filter(|entry| entry.0 > after_seq)
-                    .cloned()
-                    .collect();
-                (filtered, latest)
+        let lines: Vec<_> = lines.into_iter().map(Arc::new).collect();
+        {
+            let mut inner = self.lock();
+            for line in lines {
+                inner.push(dir, line);
             }
-            Err(_) => (Vec::new(), self.seq.load(Ordering::SeqCst)),
         }
+        self.notify.notify_waiters();
     }
 
-    /// 当前最大序号(无数据返回 0)。
+    pub fn since_snapshot(&self, after_seq: u64) -> HistorySnapshot {
+        self.range_snapshot(Some(after_seq), None)
+    }
+
+    /// (since_seq, until_seq] 区间内的行，以及同一时刻整个缓冲的边界。
+    pub fn range_snapshot(&self, since_seq: Option<u64>, until_seq: Option<u64>) -> RangeSnapshot {
+        let inner = self.lock();
+        let oldest_seq = inner.buf.front().map(|row| row.0);
+        // 保留的序号连续，直接跳到区间起点。旧游标被淘汰时从队首开始。
+        let skip = match (since_seq, oldest_seq) {
+            (Some(since), Some(oldest)) => since.saturating_sub(oldest - 1),
+            _ => 0,
+        };
+        let rows = inner.buf.iter()
+            .skip(usize::try_from(skip).unwrap_or(usize::MAX))
+            .take_while(|row| row.0 <= until_seq.unwrap_or(u64::MAX))
+            .cloned()
+            .collect();
+        HistorySnapshot { rows, latest_seq: inner.committed_seq, oldest_seq, closed: inner.closed }
+    }
+
+    pub fn since(&self, after_seq: u64) -> (Vec<(u64, Dir, Arc<LogLine>)>, u64) {
+        let snap = self.since_snapshot(after_seq);
+        (snap.rows, snap.latest_seq)
+    }
+
     pub fn latest_seq(&self) -> u64 {
-        self.seq.load(Ordering::SeqCst)
+        self.lock().committed_seq
     }
 
-    /// buffer 内现存最旧一行的序号(空 buffer 返回 None)。
-    ///
-    /// 用途:让调用方识别"游标已被容量淘汰"。ring buffer 满后 push 会丢最旧行,
-    /// 此后 since(旧游标) 只能返回残余部分且**无任何丢失提示**——agent 会把
-    /// 有空洞的数据当成完整对话流。比对 oldest_seq 与游标即可判定空洞。
+    /// 从现在开始等待时，在同一临界区确认 reader 仍开放并取得游标。
+    pub fn open_cursor(&self) -> Option<u64> {
+        let inner = self.lock();
+        (!inner.closed).then_some(inner.committed_seq)
+    }
+
     pub fn oldest_seq(&self) -> Option<u64> {
-        self.inner.lock().ok().and_then(|buf| buf.front().map(|(s, _, _)| *s))
+        self.lock().buf.front().map(|row| row.0)
     }
 
-    /// 供 MCP 侧异步等待:notify.notified().await。
+    pub fn close(&self) {
+        self.lock().closed = true;
+        self.notify.notify_waiters();
+    }
+
+    /// 等待者先 enable，再取快照，以免在检查游标和等待之间漏掉广播。
     pub fn notify(&self) -> &tokio::sync::Notify {
         &self.notify
     }
 
-    /// 清空历史(测试用)。
     #[cfg(test)]
     pub fn clear(&self) {
-        if let Ok(mut buf) = self.inner.lock() {
-            buf.clear();
-        }
+        self.lock().buf.clear();
     }
 }
 
@@ -126,6 +137,109 @@ mod tests {
     }
     fn tx(content: &[u8]) -> LogLine {
         LogLine::new("08:00:00.000".into(), Dir::Tx, content.to_vec(), &[], 0)
+    }
+
+    #[test]
+    fn concurrent_push_and_push_many_publish_contiguous_committed_seqs() {
+        const ROUNDS: usize = 128;
+        const BATCH: usize = 16;
+        let total = ROUNDS * (BATCH + 1);
+        let h = RxHistory::new(total);
+        let start = std::sync::Barrier::new(3);
+        std::thread::scope(|scope| {
+            let batches = scope.spawn(|| {
+                start.wait();
+                for _ in 0..ROUNDS {
+                    h.push_many(Dir::Rx, vec![rx(b"rx"); BATCH]);
+                }
+            });
+            let singles = scope.spawn(|| {
+                start.wait();
+                for _ in 0..ROUNDS {
+                    h.push(Dir::Tx, tx(b"tx"));
+                }
+            });
+            start.wait();
+            let mut cursor = 0;
+            loop {
+                let finished = batches.is_finished() && singles.is_finished();
+                let published = h.latest_seq();
+                let (rows, latest) = h.since(cursor);
+                for (seq, _, _) in rows {
+                    cursor += 1;
+                    assert_eq!(seq, cursor);
+                }
+                assert_eq!(latest, cursor);
+                assert!(published <= cursor, "latest_seq exposed an uncommitted row");
+                if finished {
+                    assert_eq!(cursor, total as u64);
+                    break;
+                }
+                std::thread::yield_now();
+            }
+        });
+    }
+
+    #[test]
+    fn push_wakes_both_registered_waiters() {
+        let h = RxHistory::new(2);
+        let first = h.notify().notified();
+        let second = h.notify().notified();
+        tokio::pin!(first, second);
+        assert!(!first.as_mut().enable());
+        assert!(!second.as_mut().enable());
+        h.push(Dir::Rx, rx(b"RDY"));
+        assert!(first.as_mut().enable());
+        assert!(second.as_mut().enable());
+    }
+
+    #[test]
+    fn close_wakes_waiters_and_preserves_the_final_row() {
+        let h = RxHistory::new(2);
+        assert_eq!(h.open_cursor(), Some(0));
+        h.push(Dir::Rx, rx(b"RDY"));
+        assert_eq!(h.open_cursor(), Some(1));
+        let first = h.notify().notified();
+        let second = h.notify().notified();
+        tokio::pin!(first, second);
+        assert!(!first.as_mut().enable());
+        assert!(!second.as_mut().enable());
+        h.close();
+        assert!(first.as_mut().enable());
+        assert!(second.as_mut().enable());
+        h.close(); // monitor fallback
+        assert_eq!(h.open_cursor(), None);
+        let snap = h.since_snapshot(0);
+        assert!(snap.closed);
+        assert_eq!(snap.latest_seq, 1);
+        assert_eq!(snap.oldest_seq, Some(1));
+        assert_eq!(snap.rows.len(), 1);
+        assert_eq!(snap.rows[0].2.ascii, "RDY");
+    }
+
+    #[test]
+    fn range_snapshot_shares_rows_and_reports_whole_buffer_bounds() {
+        let h = RxHistory::new(3);
+        h.push_many(Dir::Rx, vec![rx(b"a"), rx(b"b"), rx(b"c"), rx(b"d")]);
+        let since = h.since_snapshot(1);
+        let range = h.range_snapshot(Some(2), Some(3));
+        assert!(!range.closed);
+        assert_eq!(range.oldest_seq, Some(2));
+        assert_eq!(range.latest_seq, 4);
+        assert_eq!(range.rows.len(), 1);
+        assert_eq!(range.rows[0].0, 3);
+        assert!(std::sync::Arc::ptr_eq(&range.rows[0].2, &since.rows[1].2));
+        assert_eq!(h.range_snapshot(None, Some(2)).rows.len(), 1);
+        assert_eq!(h.range_snapshot(Some(3), None).rows.len(), 1);
+        assert_eq!(h.range_snapshot(None, None).rows.len(), 3);
+        assert!(h.range_snapshot(Some(4), Some(3)).rows.is_empty());
+        assert!(h.since_snapshot(u64::MAX).rows.is_empty());
+        h.clear();
+        assert_eq!(range.rows[0].2.ascii, "c");
+        let empty = h.since_snapshot(0);
+        assert!(empty.rows.is_empty());
+        assert_eq!(empty.oldest_seq, None);
+        assert_eq!(empty.latest_seq, 4);
     }
 
     #[test]

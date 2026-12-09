@@ -225,7 +225,7 @@ url = "http://127.0.0.1:34594/mcp"
 
 这里只观察 MCP 调用，不改变共享权限，不表示 AI 独占控制、客户端在线或正在思考。“发送已提交”不代表设备执行成功；启动序列调用完成后，后台序列仍可能运行。调用完成、失败或取消后清除执行中状态；清空 MCP 日志只清历史，不停止正在执行的调用。活动仅保留在内存中，最近结果最多保存 64 个端口/应用级作用域；事件实时更新，并每 5 秒及窗口获得焦点时校准快照，查询失败显示“状态暂不可用”。
 
-### 工具（19 个）
+### 工具（21 个）
 
 工具执行结果返回 `{ ok: bool, ... }`，`ok=false` 时 `error` 字段给出中文原因，并标记 `isError=true`；成功结果为 `isError=false`。文本 JSON 与 `structuredContent` 内容一致。参数结构错误（如缺少必填字段、字段类型错误）和未知工具名返回 JSON-RPC `-32602` 错误，不包含工具 `result`。
 
@@ -235,7 +235,9 @@ url = "http://127.0.0.1:34594/mcp"
 | `connect` / `disconnect` | 连接 / 断开。端口已被 GUI 或之前的连接占用时直接复用，返回 `reused`、实际 `baud` 和 `owner`（gui / agent） |
 | `get_status` | 连接状态、收发字节数、当前序号；硬件流控时附带 `cts` / `dsr` |
 | `send` | 只发送，不读响应 |
-| `send_and_read` | 发送后阻塞读取响应；`timeout_ms` 是静默间隙超时，只返回接收到的行 |
+| `send_and_read` | 发送并读取 Rx。默认等待静默间隙，传入 `expect` 后改为总超时，任一条件命中立即返回 |
+| `wait_for` | 只读等待 Rx 条件。可用 `since_seq` 先扫描已到达的 URC，再等新行；命中后的 `seq1` 可用于续读 |
+| `search_history` | 在当前连接中按关键词、正则或 HEX 检索，支持排噪、前后文和分页 |
 | `get_history_since` | 拉取某序号之后的收发历史（带方向、`ts` / `ts_ms` 时间戳），被截断时可以续读，不会丢行 |
 | `reset_stats` | 清零收发字节统计 |
 | `send_file` | 发送文件，二进制安全，用于固件烧录；阻塞到全部写完才返回 |
@@ -246,6 +248,8 @@ url = "http://127.0.0.1:34594/mcp"
 
 ### agent 使用约定
 
+- **异步回包**：用 `send_and_read(port="COM5", text="AT", expect=["^OK$","^ERROR$"], regex=true, timeout_ms=3000)` 等待一整行终结符。若先发送再单独等 URC，先记下 `get_status(port).seq`，再发送，把该值交给 `wait_for.since_seq`，这样发送后立即到达的行也能被匹配。
+- **长日志**：用 `search_history(port="COM5", query="ERROR", context_lines=2)` 同时查看报错和邻近的 Tx。结果中 `dropped` 表示查询范围曾被淘汰，`text_truncated` 标记超长行片段。翻页时使用返回的 `next_since_seq` 或 `next_until_seq`。
 - **发现实例**：读 `%APPDATA%\neoserial\mcp-registry.json`（路径固定，便携模式也写在这里），取 `heartbeat_at` 在 30 秒内的条目，用它的 `port`；`connections` 里列出了已连的 COM 和波特率。没有有效条目说明 NeoSerial 没在运行，可以启动它再等它登记；也可以从 34594 起逐个端口调用 `get_status` 探测。
 - **波特率不一致会报错**：`connect` 已连着的端口时，如果请求的波特率和现有连接不同会直接报错，不会悄悄沿用旧值。要改波特率得先 `disconnect`，这会断开用户正在用的连接，应先征得用户同意。
 - **重连**：`disconnect` 后立即 `connect` 同一端口，极少数情况下驱动还没释放，会提示"端口被占用"，等 0.5–1 秒重试即可。

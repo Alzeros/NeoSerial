@@ -1,5 +1,10 @@
 pub mod state;
 pub mod tools;
+mod matcher;
+mod search;
+mod wait;
+#[cfg(test)]
+mod wait_tests;
 pub mod registry;
 pub mod server;
 pub mod call_log;

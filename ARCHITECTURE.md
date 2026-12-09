@@ -97,7 +97,7 @@ TX 回显统一走 `emit_tx_line`：手动发送、脚本序列、文件发送�
 
 ## 每个连接的收发历史
 
-每个 `ConnectionHandle` 持有一个 `Arc<RxHistory>`，存 `(seq, Dir, LogLine)`，tx 和 rx 共用同一个序号；等待通知用 `tokio::sync::Notify`。`send_and_read` 和 `get_history_since` 都只读该连接自己的历史，多个连接互不干扰。
+每个 `ConnectionHandle` 持有一个 `Arc<RxHistory>`。Tx 和 Rx 在同一临界区分配并提交序号。读取方在锁内取得行引用、游标边界和关闭状态，在锁外匹配和格式化。`send_and_read` 和 `wait_for` 先注册广播通知再取快照。reader 退出时提交无换行残尾后发布关闭，等待者可以先检查末行。历史查询按连接隔离。
 
 `get_history_since` 的游标约定：
 

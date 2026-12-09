@@ -356,8 +356,8 @@ fn modern_headers(method: &str, tool_name: Option<&str>) -> Vec<(String, String)
 
 // ============ 工具清单契约 ============
 
-/// 19 个工具的顺序快照。顺序变了就是破坏性变更,必须显式改这里。
-const EXPECTED_TOOL_ORDER: [&str; 19] = [
+/// 工具的顺序快照。顺序变了就是破坏性变更,必须显式改这里。
+const EXPECTED_TOOL_ORDER: [&str; 21] = [
     "list_ports",
     "connect",
     "disconnect",
@@ -377,6 +377,8 @@ const EXPECTED_TOOL_ORDER: [&str; 19] = [
     "kb_search",
     "kb_get",
     "kb_manuals",
+    "wait_for",
+    "search_history",
 ];
 
 #[test]
@@ -395,7 +397,7 @@ fn tool_list_has_cache_metadata_for_strict_clients() {
 }
 
 #[test]
-fn build_tools_keeps_the_19_tools_in_fixed_order() {
+fn build_tools_keeps_the_21_tools_in_fixed_order() {
     let tools = build_tools();
     let names: Vec<&str> = tools.iter().map(|t| t.name.as_ref()).collect();
     assert_eq!(names, EXPECTED_TOOL_ORDER.to_vec());
@@ -404,6 +406,33 @@ fn build_tools_keeps_the_19_tools_in_fixed_order() {
         assert!(!t.name.is_empty(), "工具名不能为空");
         assert!(t.description.as_ref().is_some_and(|d| !d.is_empty()), "{} 缺描述", t.name);
         assert!(t.input_schema.get("type").is_some(), "{} 缺 inputSchema.type", t.name);
+    }
+}
+
+#[test]
+fn read_tools_advertise_matching_options_and_response_contracts() {
+    let tools = build_tools();
+    for (name, required, optional, case_sensitive) in [
+        ("send_and_read", vec!["port", "text", "timeout_ms"], vec!["expect", "regex", "case_sensitive"], true),
+        ("wait_for", vec!["port", "expect", "timeout_ms"], vec!["since_seq", "regex", "case_sensitive", "is_hex", "max_lines"], true),
+        ("search_history", vec!["port"], vec!["query", "exclude", "regex", "case_sensitive", "dir", "errors_only",
+            "since_seq", "until_seq", "context_lines", "order", "max_matches", "is_hex"], false),
+    ] {
+        let tool = tools.iter().find(|tool| tool.name == name).unwrap();
+        let input = &tool.input_schema;
+        let required_fields = input["required"].as_array().unwrap();
+        assert_eq!(required_fields.len(), required.len(), "{name}");
+        for key in required {
+            assert!(required_fields.contains(&json!(key)), "{name}: {key} must be required");
+        }
+        for key in optional {
+            assert!(input["properties"][key].is_object(), "{name} must advertise {key}");
+        }
+        assert_eq!(input["properties"]["regex"]["default"], false, "{name}");
+        assert_eq!(input["properties"]["case_sensitive"]["default"], case_sensitive, "{name}");
+        let output = super::server::output_schema(name);
+        assert_eq!(output["required"], json!(["ok"]), "{name}");
+        assert_eq!(output["additionalProperties"], false, "{name}");
     }
 }
 
@@ -1345,6 +1374,8 @@ fn call_args_for(tool: &str) -> Value {
         }
         "send" => json!({"port": "COM-no-such-port", "text": "AT"}),
         "send_and_read" => json!({"port": "COM-no-such-port", "text": "AT", "timeout_ms": 100}),
+        "wait_for" => json!({"port": "COM-no-such-port", "expect": ["RDY"], "timeout_ms": 100}),
+        "search_history" => json!({"port": "COM-no-such-port"}),
         "get_history_since" => json!({"port": "COM-no-such-port", "seq": 0}),
         "send_file" => json!({"port": "COM-no-such-port", "path": "/tmp/neoserial-no-such-file"}),
         "start_logging" => json!({}),
@@ -1356,7 +1387,7 @@ fn call_args_for(tool: &str) -> Value {
     }
 }
 
-/// 19 个工具全部同时给文本与结构化两种表示,且两者内容一致。
+/// 所有工具同时给文本与结构化两种表示,且两者内容一致。
 /// 业务失败也算——失败路径同样走统一构造器。
 #[tokio::test]
 async fn every_tool_returns_matching_text_and_structured_content() {
@@ -1409,6 +1440,9 @@ async fn argument_errors_and_unknown_tools_return_protocol_errors() {
         .collect();
     cases.push(("start_logging".to_string(), json!({"path": 123})));
     cases.push(("send".to_string(), json!({"port": "COM-not-open", "text": 123})));
+    cases.push(("send_and_read".to_string(), json!({"port": "COM-test", "text": "AT", "expect": "OK", "timeout_ms": 50})));
+    cases.push(("wait_for".to_string(), json!({"port": "COM-test", "expect": "RDY", "timeout_ms": 50})));
+    cases.push(("search_history".to_string(), json!({"port": "COM-test", "max_matches": "1"})));
     cases.push(("no_such_tool".to_string(), json!({})));
 
     for legacy in [false, true] {
@@ -1434,7 +1468,7 @@ async fn argument_errors_and_unknown_tools_return_protocol_errors() {
     assert!(records.iter().all(|record| !record.ok && !record.error.contains("早返回")));
 }
 
-/// 19 个工具都要有**有效**的 outputSchema:不能宽到只写 {},也不能严到拒绝合法响应。
+/// 所有工具都要有**有效**的 outputSchema:不能宽到只写 {},也不能严到拒绝合法响应。
 /// 用 tools/list 里真实下发的 schema 校验**真实调用结果**——
 /// 只做文本快照的话,schema 和实际响应漂移不会被发现。
 #[tokio::test]
@@ -1451,7 +1485,7 @@ async fn every_tool_result_validates_against_its_output_schema() {
     .await;
     assert_eq!(list.status, 200, "tools/list 应成功: {}", list.body_text());
     let tools = list.result().expect("应有 result")["tools"].as_array().cloned().unwrap();
-    assert_eq!(tools.len(), 19, "工具数应仍是 19");
+    assert_eq!(tools.len(), EXPECTED_TOOL_ORDER.len());
 
     let mut schemas: HashMap<String, Value> = HashMap::new();
     for tool in &tools {
@@ -1524,11 +1558,159 @@ async fn business_error_results_validate_against_the_tool_schema() {
         .unwrap_or_else(|error| panic!("business error violates outputSchema: {error}"));
 }
 
+/// Exercise the real tools/call path and validate both representations of its result.
+async fn call_read_tool(port: u16, tool: &str, args: Value, ok: bool) -> Value {
+    let request = RawRequest::new("POST", "/mcp")
+        .with_headers(modern_headers("tools/call", Some(tool)))
+        .body(modern_body(1, "tools/call", json!({"name": tool, "arguments": args})));
+    let response = send_raw(port, &request).await;
+    assert_eq!(response.status, 200, "{tool}: {}", response.body_text());
+    let result = response.result().unwrap_or_else(|| panic!("{tool}: {}", response.body_text()));
+    let data = &result["structuredContent"];
+    let from_text: Value = serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(&from_text, data, "{tool}");
+    assert_eq!(result["isError"], !ok, "{tool}: {data}");
+    assert_eq!(data["ok"], ok, "{tool}: {data}");
+    let schema = super::server::output_schema(tool);
+    validate_schema(&schema, data, &schema, "$").unwrap_or_else(|e| panic!("{tool}: {e} ({data})"));
+    data.clone()
+}
+
+#[tokio::test]
+async fn read_tools_wait_and_search_validate_live_and_empty_results() {
+    use crate::buffer::log_line::{Dir, LogLine};
+
+    let shared = test_shared();
+    let (handle, writes) = fake_connection("COM-read");
+    let history = handle.rx_history.clone();
+    shared.connections.lock().unwrap().insert("COM-read".into(), handle);
+    let port = spawn_test_endpoint_with(shared).await;
+
+    let empty = call_read_tool(port, "search_history", json!({"port": "COM-read"}), true).await;
+    assert_eq!(empty.get("oldest_seq"), Some(&Value::Null));
+    assert_eq!(empty["lines"], json!([]));
+    assert_eq!(empty["total_matches"], 0);
+    let timeout = call_read_tool(port, "wait_for", json!({
+        "port": "COM-read", "expect": ["RDY"], "timeout_ms": 50
+    }), true).await;
+    assert_eq!(timeout["timed_out"], true);
+    assert_eq!(timeout["matched"], false);
+    assert_eq!(timeout["lines"], json!([]));
+
+    for (i, (dir, bytes)) in [(Dir::Tx, "RDY"), (Dir::Rx, "RDY"), (Dir::Rx, "rdy again")].into_iter().enumerate() {
+        history.push(dir, LogLine::now(dir, bytes.as_bytes().to_vec(), &[], 41 + i as u64));
+    }
+    let found = call_read_tool(port, "wait_for", json!({
+        "port": "COM-read", "expect": ["RDY"], "timeout_ms": 100, "since_seq": 0
+    }), true).await;
+    assert_eq!(found["matched"], true);
+    assert_eq!(found["matched_pattern"], "RDY");
+    assert_eq!(found["matched_line"], "RDY");
+    assert_eq!(found["matched_seq"], 2);
+    assert_eq!(found["seq1"], 2);
+    assert_eq!(found["lines"][0]["index"], 42);
+    let page = call_read_tool(port, "search_history", json!({
+        "port": "COM-read", "query": "rdy", "dir": "rx", "order": "oldest",
+        "max_matches": 1, "context_lines": 1
+    }), true).await;
+    assert_eq!(page["total_matches"], 2);
+    assert_eq!(page["returned_matches"], 1);
+    assert_eq!(page["next_since_seq"], 2);
+    assert_eq!(page["lines"][0]["dir"], "tx");
+    assert_eq!(page["lines"][1]["matched"], true);
+    assert_eq!(page["lines"][2]["matched"], false);
+    assert_eq!(page["lines"][2]["seq"], 3);
+    let mut long_line = vec![b'x'; 4096];
+    long_line.extend_from_slice(b"RDY");
+    history.push(Dir::Rx, LogLine::now(Dir::Rx, long_line, &[], 44));
+    let newest = call_read_tool(port, "search_history", json!({
+        "port": "COM-read", "query": "RDY", "max_matches": 1
+    }), true).await;
+    assert_eq!(newest["next_until_seq"], 3);
+    assert_eq!(newest["lines"][0]["text_truncated"], true);
+    assert!(newest["lines"][0]["text"].as_str().unwrap().contains("RDY"));
+    history.close();
+    let closed = call_read_tool(port, "wait_for", json!({
+        "port": "COM-read", "expect": ["MISSING"], "since_seq": 3, "timeout_ms": 100
+    }), false).await;
+    assert_eq!(closed["disconnected"], true);
+    assert_eq!(closed["seq1"], 4);
+    assert_eq!(closed["lines"][0]["seq"], 4);
+    assert!(writes.is_empty(), "read-only calls wrote to the device");
+}
+
+#[tokio::test]
+async fn read_tools_send_and_read_preserves_legacy_shape_and_returns_expect_match() {
+    use crate::buffer::log_line::{Dir, LogLine};
+
+    let shared = test_shared();
+    let (handle, writes) = fake_connection("COM-read");
+    let history = handle.rx_history.clone();
+    shared.connections.lock().unwrap().insert("COM-read".into(), handle);
+    let port = spawn_test_endpoint_with(shared).await;
+    let legacy = call_read_tool(port, "send_and_read", json!({
+        "port": "COM-read", "text": "AT", "timeout_ms": 50
+    }), true).await;
+    assert_eq!(legacy, json!({
+        "ok": true, "sent": true, "timed_out": true, "responses": [], "seq0": 0, "seq1": 0
+    }));
+    writes.try_recv().unwrap();
+    let device = tokio::task::spawn_blocking(move || {
+        writes.recv_timeout(std::time::Duration::from_secs(3)).unwrap();
+        history.push(Dir::Rx, LogLine::now(Dir::Rx, b"ok".to_vec(), &[], 1));
+    });
+    let matched = call_read_tool(port, "send_and_read", json!({
+        "port": "COM-read", "text": "AT", "expect": ["^OK$"], "regex": true,
+        "case_sensitive": false, "timeout_ms": 2000
+    }), true).await;
+    device.await.unwrap();
+    assert_eq!(matched["matched"], true);
+    assert_eq!(matched["matched_pattern"], "^OK$");
+    assert_eq!(matched["matched_line"], "ok");
+    assert_eq!(matched["responses"], json!(["ok"]));
+    assert!(matched["elapsed_ms"].is_u64());
+}
+
+#[tokio::test]
+async fn read_tools_validate_business_errors_and_use_the_normal_tool_gate() {
+    let shared = test_shared();
+    let (handle, writes) = fake_connection("COM-read");
+    shared.connections.lock().unwrap().insert("COM-read".into(), handle);
+    let port = spawn_test_endpoint_with(shared.clone()).await;
+    for (tool, args, reason) in [
+        ("search_history", json!({"port": "COM-read", "max_matches": 0}), "max_matches"),
+        ("search_history", json!({"port": "COM-read", "since_seq": 5, "until_seq": 5}), "until_seq"),
+        ("wait_for", json!({"port": "COM-read", "expect": ["("], "regex": true, "timeout_ms": 50}), "正则"),
+        ("send_and_read", json!({"port": "COM-read", "text": "AT", "expect": ["("], "regex": true, "timeout_ms": 50}), "正则"),
+    ] {
+        let error = call_read_tool(port, tool, args, false).await;
+        assert!(error["error"].as_str().unwrap().contains(reason), "{error}");
+    }
+    assert!(writes.is_empty());
+    let args = [
+        ("send_and_read", call_args_for("send_and_read")),
+        ("send_and_read", json!({"port":"COM-no-such-port", "text":"AT", "expect":["OK"], "timeout_ms":50})),
+        ("wait_for", call_args_for("wait_for")),
+        ("search_history", call_args_for("search_history")),
+    ];
+    for (tool, input) in &args {
+        let error = call_read_tool(port, tool, input.clone(), false).await;
+        assert!(error["error"].as_str().unwrap().contains("未连接"), "{error}");
+    }
+    let _permits = shared.tool_gate.clone().acquire_many_owned(
+        super::server::MCP_MAX_CONCURRENT_REQUESTS as u32,
+    ).await.unwrap();
+    for (tool, input) in args {
+        let error = call_read_tool(port, tool, input, false).await;
+        assert!(error["error"].as_str().unwrap().contains("服务忙"), "{error}");
+    }
+}
+
 // ============ 工具注解(2026-07-28 annotations) ============
 
-/// 19 个工具的期望注解表:(名称, readOnly, destructive, idempotent, openWorld)。
+/// 工具的期望注解表:(名称, readOnly, destructive, idempotent, openWorld)。
 /// 与 server.rs 的 `annotations()` 一一对应——改注解必须显式改这里,表本身就是审查对象。
-const EXPECTED_ANNOTATIONS: [(&str, bool, bool, bool, bool); 19] = [
+const EXPECTED_ANNOTATIONS: [(&str, bool, bool, bool, bool); 21] = [
     // 名称与顺序同 EXPECTED_TOOL_ORDER
     ("list_ports", true, false, true, false),
     ("connect", false, false, true, true),
@@ -1549,9 +1731,11 @@ const EXPECTED_ANNOTATIONS: [(&str, bool, bool, bool, bool); 19] = [
     ("kb_search", true, false, true, false),
     ("kb_get", true, false, true, false),
     ("kb_manuals", true, false, true, false),
+    ("wait_for", true, false, true, true),
+    ("search_history", true, false, true, false),
 ];
 
-/// 19 个工具都有注解,序列化名是 MCP 规范的 readOnlyHint/destructiveHint/
+/// 所有工具都有注解,序列化名是 MCP 规范的 readOnlyHint/destructiveHint/
 /// idempotentHint/openWorldHint,四个 hint 与注解表逐项一致;
 /// 加注解不挤掉 tools/list 的其他字段(顺序/描述/schema/缓存字段)。
 #[test]
@@ -1560,7 +1744,7 @@ fn tool_annotations_match_the_reviewed_table_with_spec_names() {
     assert_eq!(value["ttlMs"], 0, "缓存字段不受注解影响");
     assert_eq!(value["cacheScope"], "private");
     let tools = value["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 19, "工具数应仍是 19");
+    assert_eq!(tools.len(), EXPECTED_TOOL_ORDER.len());
 
     for (tool, expected) in tools.iter().zip(EXPECTED_ANNOTATIONS.iter()) {
         let name = tool["name"].as_str().unwrap();
@@ -1610,6 +1794,16 @@ fn annotation_invariants_hold_across_the_tool_set() {
 /// - 调用日志留下一条记录,ok=false,错误说明指路 `get_history_since` 续读而不是重发。
 #[tokio::test]
 async fn cancelling_an_in_flight_call_stops_it_and_is_logged_as_cancelled() {
+    assert_cancelled_read("send_and_read", json!({"text": "AT"}), "get_history_since").await;
+}
+
+#[tokio::test]
+async fn read_tools_cancel_wait_for_and_expect_over_mcp() {
+    assert_cancelled_read("wait_for", json!({"expect": ["RDY"]}), "取消").await;
+    assert_cancelled_read("send_and_read", json!({"text": "AT", "expect": ["OK"]}), "get_history_since").await;
+}
+
+async fn assert_cancelled_read(tool: &'static str, mut args: Value, expected_error: &str) {
     let shared = test_shared();
     let (handle, _rx) = fake_connection("COM-live");
     shared.connections.lock().unwrap().insert("COM-live".to_string(), handle);
@@ -1619,18 +1813,16 @@ async fn cancelling_an_in_flight_call_stops_it_and_is_logged_as_cancelled() {
 
     // 发起一个会等很久的调用(timeout_ms=10000)
     let session_for_call = session.clone();
+    args["port"] = json!("COM-live");
+    args["timeout_ms"] = json!(10000);
     let call = tokio::spawn(async move {
-        legacy_call(
-            port,
-            &session_for_call,
-            42,
-            "send_and_read",
-            json!({"port": "COM-live", "text": "AT", "timeout_ms": 10000}),
-        )
-        .await
+        legacy_call(port, &session_for_call, 42, tool, args).await
     });
-    // 等它真的进到工具里
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        while shared.tool_gate.available_permits() == super::server::MCP_MAX_CONCURRENT_REQUESTS {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }).await.expect("工具应已开始执行");
 
     // 取消它
     let cancel = send_raw(
@@ -1668,12 +1860,12 @@ async fn cancelling_an_in_flight_call_stops_it_and_is_logged_as_cancelled() {
 
     // 调用记录:一条,标记为失败(不是成功),并指路续读
     let log = shared.call_log.lock().unwrap().snapshot();
-    let records: Vec<_> = log.iter().filter(|r| r.tool == "send_and_read").collect();
+    let records: Vec<_> = log.iter().filter(|r| r.tool == tool).collect();
     assert_eq!(records.len(), 1, "取消只应留一条调用记录,实际 {}", records.len());
     assert!(!records[0].ok, "取消的调用不能记成成功");
     assert!(
-        records[0].error.contains("get_history_since"),
-        "调用记录的错误说明要指路续读: {}",
+        records[0].error.contains(expected_error),
+        "{tool} 的取消记录应包含 {expected_error}: {}",
         records[0].error
     );
 }
@@ -1732,7 +1924,7 @@ async fn legacy_initialize_issues_session_and_tools_list_works() {
     .await;
     assert_eq!(list.status, 200, "带 session 的 tools/list 应成功: {}", list.body_text());
     let result = list.result().expect("tools/list 应有 result");
-    assert_eq!(result["tools"].as_array().unwrap().len(), 19);
+    assert_eq!(result["tools"].as_array().unwrap().len(), EXPECTED_TOOL_ORDER.len());
 
     // 删掉 session 后,新版无状态请求仍然正常
     let del = send_raw(
@@ -2086,6 +2278,9 @@ async fn success_shapes_validate_against_output_schema() {
                 timeout_ms: 80,
                 ending: None,
                 is_hex: None,
+                expect: None,
+                regex: None,
+                case_sensitive: None,
             },
             None,
         )

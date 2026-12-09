@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager};
 use tokio::time::timeout;
 
+use crate::buffer::log_line::{Dir, LogLine};
 use crate::buffer::rx_history::RxHistory;
 use crate::commands::send::emit_tx_line;
 use crate::config::command_index::{CommandParameter, ManualDocument, MergedEntry};
@@ -13,6 +14,8 @@ use crate::util::codec::{ascii_to_bytes, hex_to_bytes, LineEnding};
 
 use super::registry::ConnInfo;
 use super::state::McpShared;
+pub use super::wait::{wait_for, WaitForReq};
+use super::wait::{Condition, WaitEnd};
 
 // ============ 通用响应 ============
 
@@ -390,9 +393,12 @@ pub struct SendAndReadReq {
     pub timeout_ms: u64,
     pub ending: Option<String>,
     pub is_hex: Option<bool>,
+    pub expect: Option<Vec<String>>,
+    pub regex: Option<bool>,
+    pub case_sensitive: Option<bool>,
 }
 
-#[derive(Serialize)]
+#[derive(Default, Serialize)]
 pub struct SendAndReadResp {
     pub ok: bool,
     pub sent: bool,
@@ -400,6 +406,16 @@ pub struct SendAndReadResp {
     pub timed_out: bool,
     pub seq0: u64,
     pub seq1: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub matched: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub matched_pattern: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub matched_line: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub elapsed_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disconnected: Option<bool>,
     /// 本次调用被取消(客户端取消通知或断开连接)。取消 = true 时不该重发命令。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cancelled: Option<bool>,
@@ -431,15 +447,19 @@ fn parse_send_data(text: &str, ending: &Option<String>, is_hex: &Option<bool>) -
 /// 供 send_and_read 后续 latest_seq/since/notify 使用——**不持有 connections 锁跨 await**。
 /// 锁只在取 handle + push tx + 发写命令的同步段持有,返回前释放;send_and_read
 /// 后续用返回的 Arc 直接调 rx_history 的方法,无需再锁 connections(避免长 await 持锁)。
-fn do_send(shared: &McpShared, port: &str, data: Vec<u8>) -> Result<Arc<RxHistory>, String> {
+fn do_send(shared: &McpShared, port: &str, data: Vec<u8>) -> Result<(Arc<RxHistory>, u64), String> {
     let conn = shared.connections.lock().map_err(|e| e.to_string())?;
     let handle = conn.get(port).ok_or_else(|| format!("端口 {} 未连接", port))?;
+    if !handle.running.load(std::sync::atomic::Ordering::SeqCst) || handle.rx_history.open_cursor().is_none() {
+        return Err(format!("端口 {} 未连接", port));
+    }
     // 没有 GUI 上下文(协议测试夹具)时跳过 tx 回显,发送本身照常。
     if let Some(app) = shared.app() {
         emit_tx_line(app, &handle.rx_history, &handle.window_label, &handle.line_index, data.clone());
     }
+    let seq0 = handle.rx_history.latest_seq();
     handle.write_tx.send(WriteCommand::SendSilent(data)).map_err(|e| format!("发送队列写入失败: {}", e))?;
-    Ok(handle.rx_history.clone())
+    Ok((handle.rx_history.clone(), seq0))
 }
 
 pub fn send(shared: &McpShared, req: SendReq) -> Result<SendResp, ErrorResp> {
@@ -480,6 +500,19 @@ pub struct HistoryLine {
     /// 该行的全局序号,与请求参数 `seq` 同一空间(index 是 per-conn 行号,不能当游标用)。
     /// agent 可拿任意一行的 seq 当下次查询游标,实现精确续读与去重。
     pub seq: u64,
+}
+
+impl HistoryLine {
+    pub(super) fn from_record(seq: u64, dir: Dir, line: &LogLine, is_hex: bool) -> Self {
+        Self {
+            seq,
+            dir: match dir { Dir::Rx => "rx", Dir::Tx => "tx" }.into(),
+            text: if is_hex { line.hex() } else { line.ascii.clone() },
+            ts: line.ts.clone(),
+            ts_ms: line.ts_ms,
+            index: line.line_index,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -535,43 +568,20 @@ fn build_history_resp(
     max_lines: Option<usize>,
     is_hex: bool,
 ) -> GetHistorySinceResp {
-    let (rows, latest) = rx_history.since(req_seq);
-    // 空洞检测:buffer 内最旧行已经跳过了游标的下一条(req.seq + 1),说明中间那些行
-    // 被容量挤出、永久取不回。不报的话 agent 无法区分"完整续读"与"中间掉了一段"。
-    let dropped = matches!(rx_history.oldest_seq(), Some(oldest) if oldest > req_seq.saturating_add(1));
-    // 旧历史(连接前,line_index=0)按返回顺序回填递增,保证连续;
-    // 新数据(连接后)用真实 line_index。
-    let mut fill_idx: u64 = 0;
-    let mut lines: Vec<HistoryLine> = rows
-        .into_iter()
-        .map(|(seq, dir, l)| {
-            let idx = if l.line_index == 0 {
-                fill_idx += 1;
-                fill_idx
-            } else {
-                l.line_index
-            };
-            HistoryLine {
-                dir: match dir {
-                    crate::buffer::log_line::Dir::Rx => "rx".to_string(),
-                    crate::buffer::log_line::Dir::Tx => "tx".to_string(),
-                },
-                text: if is_hex { l.hex() } else { l.ascii },
-                ts: l.ts,
-                ts_ms: l.ts_ms,
-                index: idx,
-                seq,
-            }
-        })
-        .collect();
-    // 最旧优先:截断保留前 max 条(先进先出,不跳过早期数据)
-    let truncated = match max_lines {
-        Some(max) if lines.len() > max => {
-            lines.truncate(max);
-            true
+    let snap = rx_history.since_snapshot(req_seq);
+    let latest = snap.latest_seq;
+    let dropped = snap.oldest_seq.is_some_and(|seq| seq > req_seq.saturating_add(1));
+    let limit = max_lines.unwrap_or(usize::MAX);
+    let truncated = snap.rows.len() > limit;
+    let mut fill_idx = 0;
+    let lines: Vec<_> = snap.rows.into_iter().take(limit).map(|(seq, dir, line)| {
+        let mut row = HistoryLine::from_record(seq, dir, &line, is_hex);
+        if row.index == 0 {
+            fill_idx += 1;
+            row.index = fill_idx;
         }
-        _ => false,
-    };
+        row
+    }).collect();
     // 截断后游标只能推进到"实际返回的最后一行",不能返回全量最大序号:
     // 否则末行与 latest 之间那批行(agent 从没见过)会被游标跳过而永久丢失,
     // 且响应里没有任何线索能把游标退回去 —— 对话流出现无法察觉的空洞。
@@ -587,156 +597,93 @@ fn build_history_resp(
 
 // ============ send_and_read (async) ============
 
-/// 发后阻塞读:发数据 → 记 seq0 → async 等 timeout 内的新 rx 行。
-/// 超时语义:静默间隙超时——每次收到新行刷新截止时间,持续有数据时阻塞可远超 timeout_ms。
-///
-/// **断连超时语义(per-conn history)**: send_and_read 阻塞在
-/// `rx_history.notify().timeout(...)` 期间,若该 port 被 disconnect,reader 线程
-/// 退出不再 push,notify 不再触发 → 最终静默超时返回空 responses(无死锁)。
-/// 与旧全局 history 行为差异:旧实现读全局 history,disconnect 后全局仍可能被
-/// 其他连接的 reader push 唤醒(数据串连);新实现 per-conn history 隔离,断连后
-/// 该 history 静默,纯超时返回空——符合多连接隔离语义。
-///
-/// **取消语义(S6)**:客户端取消通知或断开连接 → rmcp cancel 请求令牌 →
-/// 这里停止等待,**保留已收到的 responses 与游标**。
-/// 取消检查同时覆盖收数据分支与等待分支:设备持续输出、静默间隙迟迟不出现时,
-/// 收数据分支的检查保证取消照样能生效。
-/// 命令已经发出去了,取消**不撤回**它,也**绝不自动重发**:
-/// 返回 cancelled=true / retryable=false,并在 error 里指路
-/// `get_history_since(port, seq1)` 续读。发送前就被取消的(命令没出去)
-/// 单独标记 retryable=true。
+/// 先校验条件并取得发送前游标，再按指定模式收集本连接的 Rx。
 pub async fn send_and_read(
     shared: &McpShared,
     req: SendAndReadReq,
     ct: Option<&tokio_util::sync::CancellationToken>,
 ) -> Result<SendAndReadResp, ErrorResp> {
-    let data = match parse_send_data(&req.text, &req.ending, &req.is_hex) {
-        Ok(d) => d,
-        Err(e) => return Err(ErrorResp::new(e)),
+    let data = parse_send_data(&req.text, &req.ending, &req.is_hex).map_err(ErrorResp::new)?;
+    let is_hex = req.is_hex.unwrap_or(false);
+    let regex = req.regex.unwrap_or(false);
+    let condition = match &req.expect {
+        Some(patterns) => Some(Condition::compile(patterns, req.timeout_ms, regex, req.case_sensitive.unwrap_or(true), is_hex)?),
+        None if regex => return Err(ErrorResp::new("regex=true 需要同时提供 expect")),
+        None => None,
     };
-    // 发送前先看取消:已经取消就别发命令——发出去没人读,还可能把设备搞懵。
-    if ct.is_some_and(|c| c.is_cancelled()) {
+    let ct = ct.cloned().unwrap_or_default();
+    if ct.is_cancelled() {
         return Ok(SendAndReadResp {
-            ok: false,
-            sent: false,
-            responses: Vec::new(),
-            timed_out: false,
-            seq0: 0,
-            seq1: 0,
-            cancelled: Some(true),
-            retryable: Some(true),
-            error: Some("调用在发送前被取消:命令未发出,没有数据需要续读,可按需重发".to_string()),
+            matched: condition.as_ref().map(|_| false),
+            cancelled: Some(true), retryable: Some(true),
+            error: Some("调用在发送前被取消:命令未发出,没有数据需要续读,可按需重发".into()),
+            ..Default::default()
         });
     }
-    // do_send 内取该 port 的 per-conn rx_history 并返回 Arc,锁不跨 await。
-    let rx_history = match do_send(shared, &req.port, data) {
-        Ok(h) => h,
-        Err(e) => return Err(ErrorResp::new(e)),
-    };
-    // 先记基准 seq0(发之前),这样发送后到达的响应都 > seq0
-    let seq0 = rx_history.latest_seq();
-    let gap = Duration::from_millis(req.timeout_ms.max(50));
-
-    let mut responses: Vec<String> = Vec::new();
-    let mut cur_seq = seq0;
-    let mut timed_out = false;
-    let mut cancelled = false;
-
-    loop {
-        // 先查:有没有 seq > cur_seq 的新行(tx+rx 都会触发,但只收集 rx)
-        let (rows, latest) = rx_history.since(cur_seq);
-        let new_rx: Vec<_> = rows.iter()
-            .filter(|(_, dir, _)| *dir == crate::buffer::log_line::Dir::Rx)
-            .collect();
-        if !new_rx.is_empty() {
-            for (_, _, l) in &new_rx {
-                let text = if req.is_hex.unwrap_or(false) { l.hex() } else { l.ascii.clone() };
-                responses.push(text);
+    let (history, seq0) = do_send(shared, &req.port, data).map_err(ErrorResp::new)?;
+    let mut resp = SendAndReadResp { ok: true, sent: true, seq0, seq1: seq0, ..Default::default() };
+    if let Some(condition) = condition {
+        let outcome = condition.read(&history, seq0, &ct, |_, line| {
+            resp.responses.push(if is_hex { line.hex() } else { line.ascii.clone() });
+        }).await;
+        resp.seq1 = outcome.seq1;
+        resp.elapsed_ms = Some(outcome.elapsed_ms);
+        resp.matched = Some(matches!(outcome.end, WaitEnd::Matched(_)));
+        match outcome.end {
+            WaitEnd::Matched(pattern) => {
+                resp.matched_pattern = Some(pattern);
+                resp.matched_line = resp.responses.last().cloned();
             }
-            cur_seq = latest; // 推进到最新(含已跳过的 tx)
-            // 取消检查必须也在收数据分支:设备持续输出时这里是唯一反复经过的地方,
-            // 只靠等待分支的 select 会让取消一直轮不到处理。先收下已到的行再退出,
-            // 不丢数据;游标停在已收的末行,取消后新到的数据用 get_history_since 续读。
-            if ct.is_some_and(|c| c.is_cancelled()) {
-                cancelled = true;
-                break;
+            WaitEnd::TimedOut => resp.timed_out = true,
+            WaitEnd::Cancelled => resp.cancelled = Some(true),
+            WaitEnd::Closed => {
+                resp.ok = false;
+                resp.disconnected = Some(true);
+                resp.retryable = Some(false);
+                resp.error = Some(format!("等待期间端口 {} 已断开，命令已入队，请勿重发", req.port));
             }
-            continue; // 拿到新 rx,刷新静默窗口:回循环顶重新等 gap
         }
-        // 无新 rx 行:等 Notify,带 gap 超时;同时盯着取消令牌。
-        // 取消时 select! 直接丢掉 notified future——不会留下"后台还在等"的任务。
-        let notified = rx_history.notify().notified();
-        let waited: Option<Result<(), tokio::time::error::Elapsed>> = match ct {
-            Some(c) => {
-                tokio::select! {
-                    r = timeout(gap, notified) => Some(r),
-                    _ = c.cancelled() => None,
+    } else {
+        let gap = Duration::from_millis(req.timeout_ms.max(50));
+        let mut elapsed = false;
+        let mut cursor = seq0;
+        loop {
+            let notified = history.notify().notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            let snap = history.since_snapshot(cursor);
+            let before = resp.responses.len();
+            for (_, dir, line) in snap.rows {
+                if dir == Dir::Rx {
+                    resp.responses.push(if is_hex { line.hex() } else { line.ascii.clone() });
                 }
             }
-            None => Some(timeout(gap, notified).await),
-        };
-        match waited {
-            Some(Ok(_)) => {
-                // 被唤醒(有新行 push,可能是 tx 或 rx),回循环顶重查
-                continue;
+            cursor = snap.latest_seq;
+            if resp.responses.len() > before {
+                resp.seq1 = cursor;
+                elapsed = false;
             }
-            Some(Err(_)) | None => {
-                // 静默超时或被取消:都再查一次(防止唤醒与查询的竞态漏数据)
-                let (rows, latest) = rx_history.since(cur_seq);
-                let new_rx: Vec<_> = rows.iter()
-                    .filter(|(_, dir, _)| *dir == crate::buffer::log_line::Dir::Rx)
-                    .collect();
-                if !new_rx.is_empty() {
-                    for (_, _, l) in &new_rx {
-                        let text = if req.is_hex.unwrap_or(false) { l.hex() } else { l.ascii.clone() };
-                        responses.push(text);
-                    }
-                    cur_seq = latest;
-                    if waited.is_none() {
-                        // 取消时又收到新行:收下再退出,别丢数据
-                        cancelled = true;
-                        break;
-                    }
-                    continue;
-                }
-                if waited.is_none() {
-                    cancelled = true;
-                } else {
-                    timed_out = true;
-                }
+            if ct.is_cancelled() {
+                resp.cancelled = Some(true);
                 break;
+            }
+            if elapsed {
+                resp.timed_out = true;
+                break;
+            }
+            // 到期/取消后仍回循环取最后一次快照。静默模式保持原有的断连返回形态。
+            tokio::select! {
+                r = timeout(gap, notified) => elapsed = r.is_err(),
+                _ = ct.cancelled() => {},
             }
         }
     }
-
-    if cancelled {
-        return Ok(SendAndReadResp {
-            ok: false,
-            sent: true,
-            responses,
-            timed_out: false,
-            seq0,
-            seq1: cur_seq,
-            cancelled: Some(true),
-            retryable: Some(false),
-            error: Some(format!(
-                "已发送后被取消:命令可能已被设备接收,不要重发;用 get_history_since({}, {}) 续读已到达的数据",
-                req.port, cur_seq
-            )),
-        });
+    if resp.cancelled == Some(true) {
+        resp.ok = false;
+        resp.retryable = Some(false);
+        resp.error = Some(format!("已发送后被取消:命令可能已被设备接收,不要重发;用 get_history_since({}, {}) 续读已到达的数据", req.port, resp.seq1));
     }
-
-    Ok(SendAndReadResp {
-        ok: true,
-        sent: true,
-        responses,
-        timed_out,
-        seq0,
-        seq1: cur_seq,
-        cancelled: None,
-        retryable: None,
-        error: None,
-    })
+    Ok(resp)
 }
 
 // ============ reset_stats ============
@@ -1237,6 +1184,27 @@ mod tests {
                 timeout_ms: 5000,
                 ending: None,
                 is_hex: None,
+                expect: None,
+                regex: None,
+                case_sensitive: None,
+            }
+        }
+
+        #[tokio::test]
+        async fn invalid_expect_is_rejected_before_enqueue() {
+            let shared = test_shared();
+            let (handle, rx) = fake_connection("COM-expect");
+            shared.connections.lock().unwrap().insert("COM-expect".into(), handle);
+            for args in [
+                serde_json::json!({"expect":["("], "regex":true}),
+                serde_json::json!({"regex":true}),
+                serde_json::json!({"expect":[]}),
+                serde_json::json!({"expect":["OK"], "timeout_ms":600001}),
+            ] {
+                let mut r = serde_json::json!({"port":"COM-expect","text":"AT","timeout_ms":50});
+                r.as_object_mut().unwrap().extend(args.as_object().unwrap().clone());
+                assert!(send_and_read(&shared, serde_json::from_value(r).unwrap(), None).await.is_err());
+                assert!(rx.try_recv().is_err());
             }
         }
 

@@ -217,7 +217,7 @@ The bottom **AI/MCP activity summary** is shown only when MCP Service is enabled
 
 This is observation only: it does not change shared permissions or imply exclusive control, an online AI client, or model thinking. A submitted send is not device execution success, and a completed sequence-start call does not mean its background sequence finished. Completion, failure and cancellation remove the active call; clearing the MCP log preserves running calls. Activity is in memory only, with latest results bounded to 64 port/application scopes. Events update immediately; snapshots reconcile every five seconds and on window focus. Query failures show an unavailable state instead of stale activity.
 
-### Tools (19)
+### Tools (21)
 
 Tool execution results return `{ ok: bool, ... }`: `ok=false` includes an `error` reason (in Chinese) and sets `isError=true`; successful results set `isError=false`. Text JSON and `structuredContent` contain the same payload. Malformed argument structures (such as missing required fields or incorrect field types) and unknown tool names return JSON-RPC error `-32602`, without a tool `result`.
 
@@ -227,7 +227,9 @@ Tool execution results return `{ ok: bool, ... }`: `ok=false` includes an `error
 | `connect` / `disconnect` | Connect / disconnect. A port already open in the GUI or by an earlier call is reused, returning `reused`, the actual `baud` and `owner` (gui / agent) |
 | `get_status` | Connection state, byte counters, current sequence number; `cts` / `dsr` with hardware flow control |
 | `send` | Send only, without reading a response |
-| `send_and_read` | Send, then block reading the response; `timeout_ms` is a silence-gap timeout, and only received lines are returned |
+| `send_and_read` | Send and read Rx lines. By default the timeout measures a silence gap. With `expect` it bounds the whole wait and the first match ends the call |
+| `wait_for` | Wait for an Rx condition without writing. Pass `since_seq` to include URCs already received. Resume after the returned `seq1` |
+| `search_history` | Search this connection’s history by text, regex or hex with noise exclusion, context lines and pagination |
 | `get_history_since` | Fetch Tx/Rx history after a sequence number (with direction and `ts` / `ts_ms` timestamps); truncated results can be resumed without losing lines |
 | `reset_stats` | Reset byte counters |
 | `send_file` | Send a file, binary-safe for firmware flashing; blocks until everything is written |
@@ -238,6 +240,8 @@ Tool execution results return `{ ok: bool, ... }`: `ok=false` includes an `error
 
 ### Conventions for agents
 
+- **Asynchronous responses.** Use `send_and_read(port="COM5", text="AT", expect=["^OK$","^ERROR$"], regex=true, timeout_ms=3000)` to wait for a complete AT terminator line. For a separate send followed by a URC, capture `get_status(port).seq` before sending and pass it to `wait_for.since_seq` to include immediate replies.
+- **Long logs.** Use `search_history(port="COM5", query="ERROR", context_lines=2)` to see an error with nearby Tx lines. Inspect `dropped` for an evicted range and `text_truncated` for a long-line excerpt. Page with the returned `next_since_seq` or `next_until_seq`.
 - **Finding the instance**: read `%APPDATA%\neoserial\mcp-registry.json` (fixed path, also used in portable mode) and take an entry whose `heartbeat_at` is within the last 30 seconds; use its `port`. `connections` lists the open COM ports and their baud rates. No fresh entry means NeoSerial is not running: start it and wait for it to register, or probe ports upward from 34594 with `get_status`.
 - **Baud rate mismatches are errors**: calling `connect` on an already-open port with a different baud rate fails instead of silently keeping the old one. Changing the baud rate requires `disconnect` first, which drops the connection the user is working on, so ask the user before doing it.
 - **Reconnecting**: connecting to the same port right after `disconnect` can, in rare cases, report "port in use" because the driver has not released it yet. Wait 0.5–1 s and retry.
