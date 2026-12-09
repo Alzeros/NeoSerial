@@ -68,9 +68,8 @@ pub fn send(
     Ok(len)
 }
 
-/// 发送方向的即时回显 + 文件日志。与脚本序列（sequence.rs）共用同一逻辑。
+/// 提交发送行并回显、写文件日志。命令、脚本序列和写完的文件块共用此路径。
 /// - log_send=false 时不回显也不记录（"记录发送"开关）
-/// - 与 write 线程解耦：发起即打时间戳，不受串口写阻塞影响
 /// - tx-line 定向到该连接归属的窗口(emit_to 读 window_label RwLock),多窗口下不串流
 pub fn emit_tx_line(app_handle: &tauri::AppHandle, rx_history: &Arc<RxHistory>, window_label: &Arc<RwLock<String>>, line_index: &Arc<std::sync::atomic::AtomicU64>, data: Vec<u8>) {
     let (cfg, sender) = match app_handle.try_state::<AppState>() {
@@ -97,16 +96,25 @@ pub fn emit_tx_line(app_handle: &tauri::AppHandle, rx_history: &Arc<RxHistory>, 
     if log_send {
         let idx = line_index.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         let line = LogLine::now(Dir::Tx, data, &[], idx);
-        let wl = window_label.read().map(|s| s.clone()).unwrap_or_default();
-        let _ = app_handle.emit_to(&wl, "tx-line", line.clone());
-        // 喂后端收发历史(tx),供 agent 经 get_history_since 读用户/自己发过的命令。
-        // 与 emit tx-line 同步:log_send=false 时不进 history(与 GUI 一致,尊重"不记录发送")。
-        rx_history.push(Dir::Tx, line.clone());
-        if let (Some(c), Some(tx)) = (cfg, sender) {
-            let formatted = format_line_for_file(&line, &c, false);
-            if !formatted.is_empty() {
-                let _ = tx.send(formatted);
-            }
+        record_tx_line(rx_history, line, cfg.zip(sender), |committed| {
+            let wl = window_label.read().map(|s| s.clone()).unwrap_or_default();
+            let _ = app_handle.emit_to(&wl, "tx-line", committed);
+        });
+    }
+}
+
+fn record_tx_line(
+    history: &RxHistory,
+    line: LogLine,
+    file_log: Option<(DisplayConfig, crossbeam_channel::Sender<String>)>,
+    emit: impl FnOnce(&LogLine),
+) {
+    let committed = history.push(Dir::Tx, line);
+    emit(committed.as_ref());
+    if let Some((cfg, tx)) = file_log {
+        let formatted = format_line_for_file(&committed, &cfg, false);
+        if !formatted.is_empty() {
+            let _ = tx.send(formatted);
         }
     }
 }
@@ -157,4 +165,35 @@ fn send_file_impl(
 pub struct FileSendProgress {
     pub sent: usize,
     pub total: usize,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tx_event_borrows_the_committed_line_and_preserves_file_output() {
+        let history = RxHistory::with_conn_id(4, "sender.1".into());
+        history.push(Dir::Rx, LogLine::now(Dir::Rx, b"ready".to_vec(), &[], 1));
+        let line = LogLine::now(Dir::Tx, b"AT\r\n".to_vec(), &[], 8);
+        let (sender, receiver) = crossbeam_channel::unbounded();
+        let cfg = DisplayConfig {
+            show_timestamp: false,
+            log_send: true,
+            dir_label: crate::util::log_format::DirLabel::Short,
+        };
+        let mut emitted = false;
+        record_tx_line(&history, line, Some((cfg, sender)), |event| {
+            let snapshot = history.since_snapshot(1);
+            assert_eq!(snapshot.rows.len(), 1, "tx-line emitted before commit");
+            assert!(std::ptr::eq(snapshot.rows[0].2.as_ref(), event));
+            let payload = serde_json::to_value(event).unwrap();
+            assert_eq!(payload["seq"], 2);
+            assert_eq!(payload["conn_id"], "sender.1");
+            assert_eq!(payload["line_index"], 8);
+            emitted = true;
+        });
+        assert!(emitted);
+        assert_eq!(receiver.try_recv().unwrap(), "#8 [Tx] | AT");
+    }
 }

@@ -88,6 +88,8 @@ NeoSerial is **single-instance**: launching it again just brings the existing wi
 
 Snippet copying and file export are both limited to 32 MiB of UTF-8 text. Oversized snippets ask you to narrow the range without modifying an existing file.
 
+**Copy AI reference (复制 AI 引用).** Enable MCP, select text in the log, choose **复制 AI 引用** from the context menu and paste into a connected agent. The reference identifies the connection and selected rows, including sparse selections after filtering. For more than 12 separate ranges, the menu explicitly offers the whole interval. References expire on reconnect or restart, and buffered rows can be evicted. Use ordinary **Copy** for text still visible in the window.
+
 Connection, send, sequence, configuration and file-logging failures appear as dismissible nonmodal notifications with copyable details. Commands are never automatically resent. A submitted send is not confirmation that the device executed it or returned success.
 
 ### Logging to file
@@ -240,6 +242,7 @@ Tool execution results return `{ ok: bool, ... }`: `ok=false` includes an `error
 
 ### Conventions for agents
 
+- **Reading an AI reference.** Pass the clipboard’s `expected_conn_id` on the initial search, each selected range, each page and every context lookup. Request a new reference if the connection has expired. Report an incomplete range when a page returns `dropped=true`.
 - **Asynchronous responses.** Use `send_and_read(port="COM5", text="AT", expect=["^OK$","^ERROR$"], regex=true, timeout_ms=3000)` to wait for a complete AT terminator line. For a separate send followed by a URC, capture `get_status(port).seq` before sending and pass it to `wait_for.since_seq` to include immediate replies.
 - **Long logs.** Use `search_history(port="COM5", query="ERROR", context_lines=2)` to see an error with nearby Tx lines. Inspect `dropped` for an evicted range and `text_truncated` for a long-line excerpt. Page with the returned `next_since_seq` or `next_until_seq`.
 - **Finding the instance**: read `%APPDATA%\neoserial\mcp-registry.json` (fixed path, also used in portable mode) and take an entry whose `heartbeat_at` is within the last 30 seconds; use its `port`. `connections` lists the open COM ports and their baud rates. No fresh entry means NeoSerial is not running: start it and wait for it to register, or probe ports upward from 34594 with `get_status`.

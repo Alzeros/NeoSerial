@@ -4,7 +4,7 @@ import { withHeadlessBrowser } from './headless.mjs';
 await withHeadlessBrowser(async ({ base, call, evaluate, until, delay, screenshot }) => {
   for (const label of ['main', 'settings', 'theme-editor']) {
     await call('Page.navigate', { url: `${base}/tests/browser/frontend-diagnostics.html?window=${label}` });
-    await until('Boolean(window.diagTest)');
+    await until(`new URL(location.href).searchParams.get('window') === ${JSON.stringify(label)} && Boolean(window.diagTest)`);
     await evaluate('diagTest.flushFrontendDiagnostics()');
     const start = await evaluate('diagTest.records.find(record => record.kind === "frontend.start")');
     assert.equal(start.data.window, label);
@@ -83,8 +83,8 @@ await withHeadlessBrowser(async ({ base, call, evaluate, until, delay, screensho
   await until(`diagTest.records.some(record => record.kind === 'performance.longtask' && record.data.duration_ms >= 200)`);
   await screenshot('/tmp/neoserial-frontend-diagnostics.png');
   for (const label of ['main', 'settings']) {
-    await call('Page.navigate', { url: `${base}/tests/browser/persistence-regressions.html?window=${label}&entry=1` });
-    await until('Boolean(window.persistenceTest)');
+    await call('Page.navigate', { url: `${base}/tests/browser/persistence-regressions.html?window=${label}&entry=1&run=${label}` });
+    await until(`window.persistenceTest?.run === ${JSON.stringify(label)}`);
     await until(`persistenceTest.calls.filter(call => call.cmd === 'append_frontend_diagnostics').flatMap(call => call.args.records).some(record => record.kind === 'frontend.mounted')`);
     const entries = await evaluate(`persistenceTest.calls.filter(call => call.cmd === 'append_frontend_diagnostics').flatMap(call => call.args.records)`);
     assert.equal(entries[0].kind, 'frontend.start', 'Diagnostics start before the UI imports and IPC');

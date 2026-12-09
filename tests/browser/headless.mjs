@@ -32,6 +32,9 @@ export async function withHeadlessBrowser(test, { timeoutMs = 90000 } = {}) {
   try {
     server = await createServer({
       root, logLevel: 'silent', cacheDir: join(profile, 'vite-cache'),
+      // Discover the app and fixture imports together so a later navigation does
+      // not trigger dependency optimization and reload a mounted test page.
+      optimizeDeps: { entries: ['src/main.ts', 'tests/browser/*.html'] },
       server: { host: '127.0.0.1', port: 0, strictPort: false },
     });
     await server.listen();

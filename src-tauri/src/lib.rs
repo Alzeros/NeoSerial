@@ -512,6 +512,7 @@ pub fn run() {
             open_theme_editor,
             get_window_conn_state,
             get_window_history,
+            commands::connection::validate_ai_log_ref,
             get_mcp_only_connections,
             get_modem_status,
             take_pending_takeover,

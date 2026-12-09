@@ -18,7 +18,7 @@ use crate::util::log_format::{DisplayConfig, format_line_for_file};
 ///
 /// 批量 emit(旧版逐行 rx-line):每行一次 IPC 序列化/跨线程派发,高吞吐下
 /// 前端被事件洪泛。批量化后行内容/顺序/时间戳语义不变,前端一次循环入 store。
-fn emit_lines(app_handle: &tauri::AppHandle, batch: &[LogLine], window_label: &Arc<RwLock<String>>) {
+fn emit_lines(app_handle: &tauri::AppHandle, batch: &[&LogLine], window_label: &Arc<RwLock<String>>) {
     // 一次性从 state 取出文件日志 sender、显示配置（全局共享,不从 connection 取）
     let (cfg, sender) = match app_handle.try_state::<AppState>() {
         Some(state) => {
@@ -148,14 +148,15 @@ fn read_loop(
     rx_history: &RxHistory,
     line_index: &AtomicU64,
     load_keywords: impl Fn() -> Vec<String>,
-    mut emit_lines: impl FnMut(&[LogLine]),
+    mut emit_lines: impl FnMut(&[&LogLine]),
     emit_update: impl Fn(),
     retry_read_error: impl Fn(&std::io::Error) -> bool,
 ) {
     let mut flush_lines = |lines: &mut Vec<LogLine>| {
         if !lines.is_empty() {
-            emit_lines(lines);
-            rx_history.push_many(Dir::Rx, lines.drain(..).collect());
+            let committed = rx_history.push_many(Dir::Rx, std::mem::take(lines));
+            let batch: Vec<&LogLine> = committed.iter().map(Arc::as_ref).collect();
+            emit_lines(&batch);
         }
     };
     // 4KB 读缓冲:高波特率下减少 read 系统调用次数(1KB 在 921600 波特率下
@@ -244,11 +245,11 @@ mod tests {
 
     #[test]
     fn read_error_flushes_unterminated_rdy_before_closing_history() {
-        let history = RxHistory::new(4);
+        let history = RxHistory::with_conn_id(4, "reader.1".into());
         let running = AtomicBool::new(true);
         let count = AtomicU64::new(0);
         let line_index = AtomicU64::new(0);
-        let mut input = Some(b"boot\nRDY".as_slice());
+        let mut input = Some(b"boot\nOK\nRDY".as_slice());
         let mut emitted = Vec::new();
 
         read_loop(
@@ -261,6 +262,14 @@ mod tests {
             || vec!["RDY".to_owned()],
             |batch| {
                 assert!(history.open_cursor().is_some(), "reader closed before final flush");
+                let payload = serde_json::to_value(batch).unwrap();
+                let snapshot = history.since_snapshot(emitted.len() as u64);
+                assert_eq!(snapshot.rows.len(), batch.len(), "rx-lines emitted before commit");
+                for (event, (seq, _, stored)) in payload.as_array().unwrap().iter().zip(snapshot.rows) {
+                    assert_eq!(event["seq"], seq);
+                    assert_eq!(event["conn_id"], "reader.1");
+                    assert_eq!(*event, serde_json::to_value(stored.as_ref()).unwrap());
+                }
                 emitted.extend(batch.iter().map(|line| line.ascii.clone()));
             },
             || {},
@@ -271,13 +280,13 @@ mod tests {
         );
 
         assert!(!running.load(Ordering::SeqCst));
-        assert_eq!(count.load(Ordering::SeqCst), 8);
-        assert_eq!(emitted, ["boot", "RDY"]);
+        assert_eq!(count.load(Ordering::SeqCst), 11);
+        assert_eq!(emitted, ["boot", "OK", "RDY"]);
         let snap = history.since_snapshot(0);
         assert!(snap.closed);
-        assert_eq!(snap.rows.len(), 2);
-        let (seq, dir, tail) = &snap.rows[1];
-        assert_eq!((*seq, *dir, tail.line_index), (2, Dir::Rx, 2));
+        assert_eq!(snap.rows.len(), 3);
+        let (seq, dir, tail) = &snap.rows[2];
+        assert_eq!((*seq, *dir, tail.line_index), (3, Dir::Rx, 3));
         assert_eq!(tail.raw, b"RDY");
         assert!(tail.is_error);
     }

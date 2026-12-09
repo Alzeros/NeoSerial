@@ -22,6 +22,13 @@ use crate::config::settings::{DataBits, FlowControl, Parity, StopBits};
 /// 事件 emit_to 到这个 label 没有接收者(等于丢弃),GUI 窗口挂上去时改成该窗口 label。
 const DETACHED_LABEL_PREFIX: &str = "mcp-";
 
+/// References survive in clipboards across restarts. A COM name and per-process counter alone can repeat.
+pub(crate) fn new_connection_id() -> String {
+    static INSTANCE: std::sync::LazyLock<u128> = std::sync::LazyLock::new(rand::random);
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    format!("{:032x}.{}", *INSTANCE, NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+}
+
 /// 无窗口连接的 label:`COM3` → `mcp-COM3`。
 pub fn detached_label(port: &str) -> String {
     format!("{}{}", DETACHED_LABEL_PREFIX, port)
@@ -91,6 +98,15 @@ pub struct ConnectionHandle {
 }
 
 impl ConnectionHandle {
+    pub fn connection_state(&self, connected: bool) -> ConnectionState {
+        ConnectionState {
+            connected,
+            port: Some(self.port.clone()),
+            baud_rate: connected.then_some(self.baud),
+            conn_id: self.rx_history.conn_id().map(str::to_owned),
+        }
+    }
+
     /// 当前 (CTS, DSR) 电平。不是硬件流控 / 非 Windows / 驱动读取失败 → None。
     /// Tauri 命令 get_modem_status 与 MCP get_status 共用,判据只此一处。
     pub fn modem_status(&self) -> Option<(bool, bool)> {
@@ -139,9 +155,10 @@ pub struct ModemStatus {
 
 /// 连接状态变化事件。
 #[derive(Clone, Serialize)]
-/// 连接状态变化事件。
 pub struct ConnectionState {
     pub connected: bool,
+    /// 建立和断开事件都标识各自的物理连接，包括已被同端口新连接取代的旧连接。
+    pub conn_id: Option<String>,
     pub port: Option<String>,
     /// 波特率(连接成功时带;断开为 None)。供前端回填端口/波特率下拉框。
     pub baud_rate: Option<u32>,
@@ -376,7 +393,7 @@ pub fn spawn_connection(
     let tx_bytes = Arc::new(AtomicU64::new(0));
     let rx_bytes = Arc::new(AtomicU64::new(0));
     let exit = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
-    let rx_history = Arc::new(RxHistory::new(10_000));
+    let rx_history = Arc::new(RxHistory::with_conn_id(10_000, new_connection_id()));
     // window_label 用 Arc<RwLock>:reader/writer 持 clone,emit 时读;GUI 接管时改值,线程自动用新 label
     let window_label = Arc::new(std::sync::RwLock::new(window_label));
     // per-conn 行号计数器(开端口=0,每行 +1,新建连接自然重置)
@@ -484,6 +501,7 @@ pub fn spawn_connection(
 
     // 监控线程：等待读/写线程都退出后，清理状态并通知前端
     let port_name = params.port.clone();
+    let disconnect_event = handle.connection_state(false);
     let window_label_clone = window_label.clone();
     let app_handle_clone = app_handle.clone();
     let running_clone = running.clone();
@@ -545,24 +563,11 @@ pub fn spawn_connection(
                 let _ = app_handle_clone.emit_to(&*wl, "sequence-done",
                     crate::commands::sequence::SequenceDone { aborted: true });
             }
-            let _ = app_handle_clone.emit_to(&*wl, "connection-state", ConnectionState {
-                connected: false,
-                port: Some(port_name),
-                baud_rate: None,
-            });
+            let _ = app_handle_clone.emit_to(&*wl, "connection-state", disconnect_event);
         }
     });
 
-    // 发送连接成功事件(定向到该连接归属的窗口)
-    {
-        let wl = window_label.read().map_err(|e| e.to_string())?;
-        let _ = app_handle.emit_to(&*wl, "connection-state", ConnectionState {
-            connected: true,
-            port: Some(params.port.clone()),
-            baud_rate: Some(params.baud_rate),
-        });
-    }
-
+    // 调用方把 handle 登记到连接表后才通知窗口，确保事件触发的回填能查到这份历史。
     Ok((handle, mode_str))
 }
 

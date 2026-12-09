@@ -28,6 +28,10 @@ pub struct LogLine {
     pub ascii: String,
     pub is_error: bool,
     pub line_index: u64,
+    /// 所属历史的提交序号，从 1 开始。尚未提交时为 0。
+    pub seq: u64,
+    /// 提交该行的连接实例。尚未提交或历史未绑定连接时为空。
+    pub conn_id: Option<String>,
 }
 
 impl LogLine {
@@ -65,6 +69,8 @@ impl LogLine {
             ascii,
             is_error,
             line_index,
+            seq: 0,
+            conn_id: None,
         }
     }
 
@@ -98,6 +104,18 @@ mod tests {
 
         let fixed = LogLine::new("08:00:00.000".into(), Dir::Rx, b"OK".to_vec(), &kws(), 0);
         assert_eq!(fixed.ts_ms, 0, "手工 ts 的构造不猜 ts_ms");
+    }
+
+    #[test]
+    fn uncommitted_lines_have_no_history_coordinates() {
+        for line in [
+            LogLine::new("08:00:00.000".into(), Dir::Rx, vec![], &[], 9),
+            LogLine::now(Dir::Tx, vec![], &[], 10),
+        ] {
+            let payload = serde_json::to_value(line).unwrap();
+            assert_eq!(payload["seq"], 0);
+            assert_eq!(payload.get("conn_id"), Some(&serde_json::Value::Null));
+        }
     }
 
     #[test]

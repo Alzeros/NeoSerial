@@ -1,11 +1,12 @@
 <script lang="ts">
   import { ChevronUp, ChevronDown, X, WholeWord } from 'lucide-svelte';
   import { onDestroy, tick } from 'svelte';
-  import { cachedSettings, displayMode, textEncoding, logLines, logVersion, logActivity, autoScroll, logSendContent, logDirLabelStyle, showTimestamp, showLineIndex, scrollContainerRef, clearLogLines, paused, connected, currentPort, connectionParams } from '$lib/stores';
+  import { cachedSettings, displayMode, textEncoding, logLines, logVersion, logActivity, autoScroll, logSendContent, logDirLabelStyle, showTimestamp, showLineIndex, scrollContainerRef, clearLogLines, paused, connected, currentPort, currentConnId, connectionParams } from '$lib/stores';
   import type { LogLine } from '$lib/types';
-  import { selectedLogText } from '$lib/logSelection';
+  import { partialLogContents, selectedLogRowIds, selectedLogText } from '$lib/logSelection';
+  import { formatAiLogRef, logLocator, resolveAiLogSelection, snapshotAiLogRef, type AiLogMenuRef } from '$lib/aiLogRef';
   import { matchesLog, snippetLines, elapsedMilliseconds, formatDiagnosticSnippet, type LogFilter } from '$lib/logDiagnostics';
-  import { exportLogSnippet, saveFileDialog } from '$lib/tauri';
+  import { exportLogSnippet, saveFileDialog, validateAiLogRef } from '$lib/tauri';
   import { notifyError, notifySuccess } from '$lib/notifications.svelte';
   import LogToolbar from './LogToolbar.svelte';
 
@@ -341,7 +342,7 @@
       openSearch();
     }
     if (e.key === 'Escape') {
-      if (ctxMenu.show) { ctxMenu.show = false; return; }
+      if (ctxMenu) { closeCtxMenu(); return; }
       if (searchOpen) { closeSearch(); return; }
     }
     if (searchOpen && e.key === 'F3') {
@@ -351,9 +352,22 @@
   }
 
   // ============ 右键菜单 ============
-  let ctxMenu = $state<{ x: number; y: number; show: boolean; hasSelection: boolean }>({
-    x: 0, y: 0, show: false, hasSelection: false,
-  });
+  let ctxMenu = $state.raw<{ x: number; y: number; hasSelection: boolean; aiRef: AiLogMenuRef | null } | null>(null);
+
+  function snapshotAiRef(container: HTMLElement, selection: Selection | null, ids: number[]): AiLogMenuRef {
+    const selected = new Set(ids);
+    const lines = renderedLines.filter(line => selected.has(rowId(line)));
+    if (lines.length !== ids.length) return { ok: false, reason: '所选日志已变化，请重新选择' };
+    const ref = resolveAiLogSelection(lines, connected.value ? currentPort.value : null, currentConnId.value);
+    if (!ref.ok) return ref;
+
+    const mode = displayMode.value === 'hex' ? 'hex' : textEncoding.value;
+    const parts = partialLogContents(container, selection);
+    return snapshotAiLogRef(ref, lines, mode, markerLookup, line => {
+      const part = parts.get(rowId(line));
+      return part && logLocator(line, mode, part, cachedRecord(line).hexColumns());
+    });
+  }
 
   function handleContextMenu(e: MouseEvent) {
     // 输入框/文本域保留浏览器默认菜单（复制/粘贴）
@@ -361,18 +375,48 @@
     if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') return;
     e.preventDefault();
     e.stopPropagation();
-    const sel = window.getSelection();
-    ctxMenu.hasSelection = !!(sel && sel.toString().length > 0);
-    // 边界检测：靠近底部翻到上方，靠近右边左移
-    const MW = 110, MH = 140;
-    const vw = window.innerWidth, vh = window.innerHeight;
-    ctxMenu.x = e.clientX + MW > vw ? Math.max(4, vw - MW - 4) : e.clientX;
-    ctxMenu.y = e.clientY + MH > vh ? Math.max(4, e.clientY - MH) : e.clientY;
-    ctxMenu.show = true;
+    const selection = window.getSelection();
+    const ids = scrollContainer ? selectedLogRowIds(scrollContainer, selection) : [];
+    ctxMenu = { x: e.clientX, y: e.clientY, hasSelection: ids.length > 0,
+      aiRef: scrollContainer && ids.length ? snapshotAiRef(scrollContainer, selection, ids) : null };
+  }
+
+  function positionMenu(node: HTMLElement, anchor: { x: number; y: number }) {
+    const place = () => {
+      const { width, height } = node.getBoundingClientRect();
+      node.style.left = `${Math.max(4, Math.min(anchor.x, window.innerWidth - width - 4))}px`;
+      node.style.top = `${Math.max(4, Math.min(anchor.y, window.innerHeight - height - 4))}px`;
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(node);
+    window.addEventListener('resize', place);
+    return {
+      update(next: typeof anchor) { anchor = next; place(); },
+      destroy() { observer.disconnect(); window.removeEventListener('resize', place); },
+    };
   }
 
   function closeCtxMenu() {
-    ctxMenu.show = false;
+    ctxMenu = null;
+  }
+
+  async function ctxCopyAiRef() {
+    const ref = ctxMenu?.aiRef;
+    closeCtxMenu();
+    if (!ref?.ok) return;
+    const { port, connId, minSeq, maxSeq } = ref;
+    try {
+      const res = await validateAiLogRef({ port, connId, minSeq, maxSeq });
+      if (!res.ok) {
+        notifyError('无法复制 AI 引用', res.error);
+        return;
+      }
+      await navigator.clipboard.writeText(formatAiLogRef(ref));
+      notifySuccess('AI 引用已复制', `${port} seq:${minSeq}${minSeq === maxSeq ? '' : `-${maxSeq}`}`);
+    } catch (error) {
+      notifyError('复制 AI 引用失败', error);
+    }
   }
 
   async function ctxCopy() {
@@ -410,10 +454,9 @@
   }
 
   $effect(() => {
-    if (!ctxMenu.show) return;
-    const close = () => { ctxMenu.show = false; };
-    document.addEventListener('mousedown', close);
-    return () => document.removeEventListener('mousedown', close);
+    if (!ctxMenu) return;
+    document.addEventListener('mousedown', closeCtxMenu);
+    return () => document.removeEventListener('mousedown', closeCtxMenu);
   });
 
   function handleSearchInputKeydown(e: KeyboardEvent) {
@@ -863,17 +906,25 @@
     </button>
   {/if}
 
-  {#if ctxMenu.show}
+  {#if ctxMenu}
     <div
-      class="fixed z-[200] py-1 rounded-md border shadow-lg min-w-[100px]"
-      style="background: var(--background-elevated); border-color: var(--border); left: {ctxMenu.x}px; top: {ctxMenu.y}px;"
-      onmousedown={(e) => e.stopPropagation()}
+      use:positionMenu={ctxMenu}
+      class="fixed z-[200] w-max max-w-[calc(100vw-8px)] max-h-[calc(100vh-8px)] overflow-auto py-1 rounded-md border shadow-lg min-w-[100px]"
+      style="background: var(--background-elevated); border-color: var(--border);"
+      onmousedown={(e) => { e.preventDefault(); e.stopPropagation(); }}
     >
       {#if ctxMenu.hasSelection}
         <button
           class="block w-full text-left px-3 py-1.5 text-[13px] hover:bg-[var(--overlay-hover)] transition-colors cursor-pointer"
           onclick={ctxCopy}
         >复制</button>
+        <button
+          data-log-ctx-copy-ai-ref
+          disabled={!ctxMenu.aiRef?.ok}
+          title={ctxMenu.aiRef?.ok ? '复制单行 MCP 指针，供 AI 经 search_history 读取日志与前后文' : ctxMenu.aiRef?.reason}
+          class="block w-full text-left px-3 py-1.5 text-[13px] transition-colors {ctxMenu.aiRef?.ok ? 'hover:bg-[var(--overlay-hover)] cursor-pointer' : 'opacity-45 cursor-not-allowed'}"
+          onclick={ctxCopyAiRef}
+        >{ctxMenu.aiRef?.ok && ctxMenu.aiRef.wholeRange ? `复制整个区间的 AI 引用（含未选行，已选 ${ctxMenu.aiRef.selectedCount}/${ctxMenu.aiRef.span}）` : '复制 AI 引用'}</button>
       {/if}
       <button
         class="block w-full text-left px-3 py-1.5 text-[13px] hover:bg-[var(--overlay-hover)] transition-colors cursor-pointer"

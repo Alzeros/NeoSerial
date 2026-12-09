@@ -12,6 +12,7 @@
 //!   避免"测试通过但线上配置没生效"。
 
 use std::collections::HashMap;
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use serde_json::{json, Value};
@@ -23,6 +24,7 @@ use super::server::{
 };
 use super::state::test_support::{fake_connection, test_shared};
 use super::state::McpShared;
+use crate::buffer::rx_history::RxHistory;
 
 /// 连接表里的端口名快照。
 ///
@@ -415,7 +417,7 @@ fn read_tools_advertise_matching_options_and_response_contracts() {
     for (name, required, optional, case_sensitive) in [
         ("send_and_read", vec!["port", "text", "timeout_ms"], vec!["expect", "regex", "case_sensitive"], true),
         ("wait_for", vec!["port", "expect", "timeout_ms"], vec!["since_seq", "regex", "case_sensitive", "is_hex", "max_lines"], true),
-        ("search_history", vec!["port"], vec!["query", "exclude", "regex", "case_sensitive", "dir", "errors_only",
+        ("search_history", vec!["port"], vec!["expected_conn_id", "query", "exclude", "regex", "case_sensitive", "dir", "errors_only",
             "since_seq", "until_seq", "context_lines", "order", "max_matches", "is_hex"], false),
     ] {
         let tool = tools.iter().find(|tool| tool.name == name).unwrap();
@@ -427,6 +429,11 @@ fn read_tools_advertise_matching_options_and_response_contracts() {
         }
         for key in optional {
             assert!(input["properties"][key].is_object(), "{name} must advertise {key}");
+        }
+        if name == "search_history" {
+            let id = &input["properties"]["expected_conn_id"];
+            assert_eq!(id["type"], "string");
+            assert_eq!(id["minLength"], 1);
         }
         assert_eq!(input["properties"]["regex"]["default"], false, "{name}");
         assert_eq!(input["properties"]["case_sensitive"]["default"], case_sensitive, "{name}");
@@ -1576,6 +1583,111 @@ async fn call_read_tool(port: u16, tool: &str, args: Value, ok: bool) -> Value {
     data.clone()
 }
 
+async fn assert_stale_search(port: u16, args: Value) {
+    let error = call_read_tool(port, "search_history", args, false).await;
+    assert_eq!(error, json!({
+        "ok": false, "error": "AI 引用已失效：原连接已断开或更换，请重新复制引用"
+    }));
+}
+
+fn install_search_connection(
+    shared: &McpShared,
+    id: &str,
+    lines: &[&str],
+) -> (Arc<RxHistory>, Arc<AtomicBool>) {
+    use crate::buffer::log_line::{Dir, LogLine};
+
+    let (mut handle, _) = fake_connection("COM-ref");
+    let history = Arc::new(RxHistory::with_conn_id(lines.len(), id.to_owned()));
+    for text in lines {
+        history.push(Dir::Rx, LogLine::now(Dir::Rx, text.as_bytes().to_vec(), &[], 0));
+    }
+    handle.rx_history = history.clone();
+    let running = handle.running.clone();
+    shared.connections.lock().unwrap().insert(handle.port.clone(), handle);
+    (history, running)
+}
+
+#[tokio::test]
+async fn guarded_search_rejects_missing_stopped_and_closed_connections() {
+    let shared = test_shared();
+    let port = spawn_test_endpoint_with(shared.clone()).await;
+    let args = json!({"port": "COM-ref", "expected_conn_id": "original"});
+    assert_stale_search(port, args.clone()).await;
+
+    let (_, running) = install_search_connection(&shared, "original", &["stopped reader"]);
+    running.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert_stale_search(port, args).await;
+    let legacy = call_read_tool(port, "search_history", json!({"port": "COM-ref"}), true).await;
+    assert_eq!(legacy["lines"][0]["text"], "stopped reader");
+
+    let (history, _) = install_search_connection(&shared, "next", &["closed history"]);
+    history.close();
+    assert_stale_search(port, json!({"port": "COM-ref", "expected_conn_id": "next"})).await;
+    let legacy = call_read_tool(port, "search_history", json!({"port": "COM-ref"}), false).await;
+    assert_eq!(legacy["error"], "端口 COM-ref 未连接");
+}
+
+#[tokio::test]
+async fn guarded_search_rejects_original_range_and_cursor_after_same_port_reconnect() {
+    let shared = test_shared();
+    let port = spawn_test_endpoint_with(shared.clone()).await;
+    let id_a = "11111111111111111111111111111111.1";
+    let id_b = "11111111111111111111111111111111.2";
+    install_search_connection(&shared, id_a, &["A first", "A second"]);
+    let original = json!({
+        "port": "COM-ref", "expected_conn_id": id_a, "since_seq": 0, "until_seq": 2,
+        "order": "oldest", "max_matches": 1
+    });
+    let first = call_read_tool(port, "search_history", original.clone(), true).await;
+    assert_eq!(first["lines"][0]["seq"], 1);
+    assert_eq!(first["lines"][0]["text"], "A first");
+    assert_eq!(first["truncated"], true);
+    assert_eq!(first["next_since_seq"], 1);
+    let mut continuation = original.clone();
+    continuation["since_seq"] = first["next_since_seq"].clone();
+    let second = call_read_tool(port, "search_history", continuation.clone(), true).await;
+    assert_eq!(second["lines"][0]["seq"], 2);
+    assert_eq!(second["lines"][0]["text"], "A second");
+
+    install_search_connection(&shared, id_b, &["B first", "B second"]);
+    assert_stale_search(port, original).await;
+    assert_stale_search(port, continuation.clone()).await;
+    // A different process can reuse the connection counter as well as the port and seq.
+    continuation["expected_conn_id"] = json!("22222222222222222222222222222222.2");
+    assert_stale_search(port, continuation.clone()).await;
+    continuation["expected_conn_id"] = json!(id_b);
+    let current = call_read_tool(port, "search_history", continuation, true).await;
+    assert_eq!(current["lines"][0]["seq"], 2);
+    assert_eq!(current["lines"][0]["text"], "B second");
+}
+
+#[tokio::test]
+async fn guarded_search_reports_eviction_between_pages_of_the_same_connection() {
+    use crate::buffer::log_line::{Dir, LogLine};
+
+    let shared = test_shared();
+    let (history, _) = install_search_connection(&shared, "original", &["one", "two", "three"]);
+    let port = spawn_test_endpoint_with(shared).await;
+    let mut args = json!({
+        "port": "COM-ref", "expected_conn_id": "original", "since_seq": 0, "until_seq": 3,
+        "order": "oldest", "max_matches": 1
+    });
+    let first = call_read_tool(port, "search_history", args.clone(), true).await;
+    assert_eq!(first["dropped"], false);
+    assert_eq!(first["next_since_seq"], 1);
+    args["since_seq"] = first["next_since_seq"].clone();
+    for text in ["four", "five"] {
+        history.push(Dir::Rx, LogLine::now(Dir::Rx, text.as_bytes().to_vec(), &[], 0));
+    }
+    let next = call_read_tool(port, "search_history", args, true).await;
+    assert_eq!(next["dropped"], true);
+    assert_eq!(next["oldest_seq"], 3);
+    assert_eq!(next["latest_seq"], 5);
+    assert_eq!(next["lines"].as_array().unwrap().len(), 1);
+    assert_eq!(next["lines"][0]["text"], "three");
+}
+
 #[tokio::test]
 async fn read_tools_wait_and_search_validate_live_and_empty_results() {
     use crate::buffer::log_line::{Dir, LogLine};
@@ -1678,6 +1790,7 @@ async fn read_tools_validate_business_errors_and_use_the_normal_tool_gate() {
     shared.connections.lock().unwrap().insert("COM-read".into(), handle);
     let port = spawn_test_endpoint_with(shared.clone()).await;
     for (tool, args, reason) in [
+        ("search_history", json!({"port": "COM-read", "expected_conn_id": ""}), "expected_conn_id"),
         ("search_history", json!({"port": "COM-read", "max_matches": 0}), "max_matches"),
         ("search_history", json!({"port": "COM-read", "since_seq": 5, "until_seq": 5}), "until_seq"),
         ("wait_for", json!({"port": "COM-read", "expect": ["("], "regex": true, "timeout_ms": 50}), "正则"),

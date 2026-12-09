@@ -12,6 +12,50 @@ function selectedRange(element: Element, selection: Range): Range | null {
   return range.collapsed ? null : range;
 }
 
+function logRange(container: HTMLElement, selection: Selection | null): Range | null {
+  if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return null;
+  const range = selection.getRangeAt(0);
+  return container.contains(range.startContainer) && container.contains(range.endContainer) ? range : null;
+}
+
+function* selectedRows(container: HTMLElement, range: Range) {
+  for (const row of container.querySelectorAll<HTMLElement>('[data-log-row]')) {
+    if (selectedRange(row, range)) yield row;
+  }
+}
+
+export function selectedLogRowIds(container: HTMLElement, selection: Selection | null): number[] {
+  const range = logRange(container, selection);
+  return range ? Array.from(selectedRows(container, range), row => Number(row.dataset.logId)) : [];
+}
+
+export interface PartialLogContent { start: number; text: string }
+
+/** Only the two range boundaries can partially select a body. Offsets are in
+ * rendered UTF-16 text, including nested highlights and actual HEX newlines. */
+export function partialLogContents(container: HTMLElement, selection: Selection | null) {
+  const parts = new Map<number, PartialLogContent>();
+  const range = logRange(container, selection);
+  if (!range) return parts;
+  for (const node of [range.startContainer, range.endContainer]) {
+    const element = node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement;
+    const body = element?.closest('[data-log-content]');
+    const row = body?.closest<HTMLElement>('[data-log-row]');
+    if (!body || !row) continue;
+    const id = Number(row.dataset.logId);
+    if (parts.has(id)) continue;
+    const selected = selectedRange(body, range);
+    if (!selected) continue;
+    const text = selected.toString();
+    if (!text || text.length === body.textContent?.length) continue;
+    const prefix = body.ownerDocument.createRange();
+    prefix.selectNodeContents(body);
+    prefix.setEnd(selected.startContainer, selected.startOffset);
+    parts.set(id, { start: prefix.toString().length, text });
+  }
+  return parts;
+}
+
 /**
  * Copy the visible, selected log fields in row order. Range.toString() preserves
  * actual text (including HEX line breaks and search highlights), whereas
@@ -21,13 +65,11 @@ function selectedRange(element: Element, selection: Range): Range | null {
  * null leaves selections outside this log to the browser's normal copy behavior.
  */
 export function selectedLogText(container: HTMLElement, selection: Selection | null): string | null {
-  if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return null;
-  const range = selection.getRangeAt(0);
-  if (!container.contains(range.startContainer) || !container.contains(range.endContainer)) return null;
+  const range = logRange(container, selection);
+  if (!range) return null;
 
   const lines: string[] = [];
-  for (const row of container.querySelectorAll('[data-log-row]')) {
-    if (!selectedRange(row, range)) continue;
+  for (const row of selectedRows(container, range)) {
     const meta: string[] = [];
     const content: string[] = [];
     for (const field of row.querySelectorAll('[data-log-field]')) {

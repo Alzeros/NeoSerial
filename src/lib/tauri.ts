@@ -3,6 +3,7 @@ import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { mergePresetModules, type FrameConfig } from './dataProcessing';
 import type {
+  AiLogRefValidation,
   AutoConnectBinding,
   CommandIndexCache,
   CommandIndexRefreshDocResult,
@@ -118,9 +119,15 @@ export async function getWindowConnState(): Promise<WindowConnState> {
 }
 
 /** 本窗口挂上一个已有连接(agent 建的 / 后台留下的)后,拉该连接的收发历史回填日志区。
- *  新建的连接历史为空。去重见 App.svelte 的 backfillHistory。 */
-export async function getWindowHistory(port: string): Promise<LogLine[]> {
-  return await invoke<LogLine[]>('get_window_history', { port });
+ *  新建的连接历史为空。 */
+export async function getWindowHistory(port: string, connId?: string | null): Promise<LogLine[]> {
+  return await invoke<LogLine[]>('get_window_history', { port, expectedConnId: connId ?? null });
+}
+
+export async function validateAiLogRef(args: {
+  port: string; connId: string; minSeq: number; maxSeq: number;
+}): Promise<AiLogRefValidation> {
+  return await invoke<AiLogRefValidation>('validate_ai_log_ref', args);
 }
 
 /** 没有窗口显示的连接列表:agent 建的、或后台模式下窗口关掉留在后台的(window_label 为 mcp-*)。 */

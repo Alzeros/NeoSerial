@@ -6,6 +6,9 @@ export type { FrameConfig, DataTool, FrameBuilderTool, FrameTemplate } from './d
 export type Dir = 'rx' | 'tx';
 
 export interface LogLine {
+  /** RxHistory commit coordinates, absent on legacy or uncommitted records. */
+  seq?: number;
+  conn_id?: string | null;
   ts: string;
   /** 到达时间 Unix 毫秒(与 ts 同一次取钟)。前端暂不使用,MCP get_history_since 用它给 agent 做时间轴。 */
   ts_ms: number;
@@ -21,6 +24,7 @@ export interface LogLine {
 
 export interface ConnectionState {
   connected: boolean;
+  conn_id: string | null;
   port: string | null;
   /** 波特率(连接成功时带;断开为 null)。供回填波特率下拉框。 */
   baud_rate: number | null;
@@ -59,11 +63,19 @@ export interface ConnectionMode {
  *  main 窗口(port=null)返回 connected:false,由它自己 connect 流程管理。 */
 export interface WindowConnState {
   ok: boolean;
+  conn_id: string | null;
   port: string | null;
   connected: boolean;
   baud: number | null;
   tx_bytes: number | null;
   rx_bytes: number | null;
+}
+
+export interface AiLogRefValidation {
+  ok: boolean;
+  error?: string;
+  oldest_seq?: number;
+  latest_seq?: number;
 }
 
 export type Parity = 'None' | 'Odd' | 'Even';

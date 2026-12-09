@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use crate::buffer::log_line::{Dir, LogLine};
@@ -20,6 +21,8 @@ type Row = (u64, Dir, Arc<LogLine>);
 #[serde(deny_unknown_fields)]
 pub struct SearchHistoryReq {
     pub port: String,
+    #[serde(default, deserialize_with = "deserialize_expected_conn_id")]
+    pub expected_conn_id: Option<String>,
     pub query: Option<String>,
     pub exclude: Option<String>,
     pub regex: Option<bool>,
@@ -32,6 +35,13 @@ pub struct SearchHistoryReq {
     pub order: Option<String>,
     pub max_matches: Option<usize>,
     pub is_hex: Option<bool>,
+}
+
+// Only omission opts into a port-only search. An explicit null is an invalid ID.
+fn deserialize_expected_conn_id<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    String::deserialize(deserializer).map(Some)
 }
 
 #[derive(Debug, Serialize)]
@@ -67,6 +77,10 @@ pub fn search_history(
     shared: &McpShared,
     req: SearchHistoryReq,
 ) -> Result<SearchHistoryResp, ErrorResp> {
+    let expected_id = req.expected_conn_id.as_deref();
+    if expected_id == Some("") {
+        return Err(ErrorResp::new("expected_conn_id 必须为非空字符串"));
+    }
     let dir = match req
         .dir
         .as_deref()
@@ -113,16 +127,23 @@ pub fn search_history(
     };
     let query = req.query.as_deref().map(compile).transpose()?;
     let exclude = req.exclude.as_deref().map(compile).transpose()?;
-    let history = shared
+    let disconnected = || match expected_id {
+        Some(_) => ErrorResp::new("AI 引用已失效：原连接已断开或更换，请重新复制引用"),
+        None => ErrorResp::new(format!("端口 {} 未连接", req.port)),
+    };
+    let (history, running) = shared
         .connections
         .lock()
         .map_err(|_| ErrorResp::new("无法读取端口连接表"))?
         .get(&req.port)
-        .map(|h| Arc::clone(&h.rx_history))
-        .ok_or_else(|| ErrorResp::new(format!("端口 {} 未连接", req.port)))?;
+        .map(|h| (Arc::clone(&h.rx_history), Arc::clone(&h.running)))
+        .ok_or_else(disconnected)?;
+    if expected_id.is_some_and(|id| history.conn_id() != Some(id)) {
+        return Err(disconnected());
+    }
     let snapshot = history.range_snapshot(req.since_seq, req.until_seq);
-    if snapshot.closed {
-        return Err(ErrorResp::new(format!("端口 {} 未连接", req.port)));
+    if snapshot.closed || (expected_id.is_some() && !running.load(Ordering::SeqCst)) {
+        return Err(disconnected());
     }
     let mut rows = snapshot.rows;
     if let Some(exclude) = exclude {
@@ -520,19 +541,21 @@ mod tests {
     }
 
     #[test]
-    fn validates_before_port_lookup_and_rejects_phase_two_identity() {
-        for id in [json!("old-instance"), Value::Null] {
-            let result = serde_json::from_value::<SearchHistoryReq>(
-                json!({"port":"COM7","expected_conn_id":id}),
-            );
-            assert!(result
-                .err()
-                .unwrap()
-                .to_string()
-                .contains("expected_conn_id"));
+    fn expected_conn_id_accepts_an_opaque_string_and_rejects_explicit_non_strings() {
+        assert_eq!(request(json!({})).expected_conn_id, None);
+        let req = request(json!({"expected_conn_id":"Old-instance"}));
+        assert_eq!(req.expected_conn_id.as_deref(), Some("Old-instance"));
+        for id in [Value::Null, json!(7)] {
+            let args = json!({"port":"COM7", "expected_conn_id":id});
+            assert!(serde_json::from_value::<SearchHistoryReq>(args).is_err());
         }
+    }
+
+    #[test]
+    fn validates_before_port_lookup() {
         let shared = test_shared();
         for args in [
+            json!({"expected_conn_id":""}),
             json!({"dir":"both"}),
             json!({"order":"desc"}),
             json!({"context_lines":21}),

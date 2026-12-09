@@ -19,12 +19,14 @@
     cachedSettings,
     connected,
     connectionParams,
+    currentConnId,
     currentPort,
     displayMode,
     fileSendProgress,
     lineEnding,
     logLines,
     logSendContent,
+    paused,
     theme,
     customTheme,
     applyTheme,
@@ -43,7 +45,9 @@
     txBytes,
     windowPort,
   } from '$lib/stores';
-  import type { LogLine, Settings } from '$lib/types';
+  import type { Settings } from '$lib/types';
+  import { resolveLogLimits } from '$lib/logRetention';
+  import { WindowLogBackfill } from '$lib/windowLogBackfill';
   import { normalizeCustomTheme } from '$lib/customTheme';
   import { initCommandIndex } from '$lib/commandIndex';
   import { loadSettingsOnce } from '$lib/startup';
@@ -72,46 +76,6 @@
   } from '$lib/tauri';
   import { connect as connectPort } from '$lib/tauri';
   import { notifyError } from '$lib/notifications.svelte';
-
-  async function handleRxLines(lines: LogLine[]) {
-    // 自动滚动由 LogView 内部 $effect + requestAnimationFrame 处理
-    // 这里只负责把数据塞进 logLines，无需再 tick + 读 scrollHeight
-    // 回填历史后 reader 再发来的批次里若含历史已覆盖的行(line_index <= backfillMaxIndex),丢弃
-    const fresh = backfillMaxIndex > 0
-      ? lines.filter((l) => !(l.line_index > 0 && l.line_index <= backfillMaxIndex))
-      : lines;
-    appendLogLines(fresh);
-  }
-
-  // ============ 挂上已有连接时回填历史 ============
-  // 后台连接(agent 建的 / 窗口关掉留下的)被本窗口挂上时,把后端 rx_history 灌进日志区,
-  // 让"重新打开"名副其实。新建的连接历史为空,调用无害。
-  // 去重靠 line_index(每个连接内单调唯一,tx+rx 共用):
-  //  - insertAt:收到 connected 时记下的位置,历史插在这里,之后到的实时行接在后面;
-  //  - 接管瞬间 reader 可能已往新 label 发了一批 → 插入前过滤掉 insertAt 之后已有的 index;
-  //  - 历史拉回后 reader 再发的批次里含 <= backfillMaxIndex 的行 → 历史里已有,handleRxLines 丢弃。
-  let backfillMaxIndex = 0;
-  async function backfillHistory(port: string, insertAt: number) {
-    try {
-      const hist = await getWindowHistory(port);
-      if (hist.length > 0) {
-        const at = Math.min(insertAt, logLines.length);
-        const seen = new Set(logLines.slice(at).map((l) => l.line_index));
-        insertLogLines(at, hist.filter((l) => !seen.has(l.line_index)));
-        for (const l of hist) {
-          if (l.line_index > backfillMaxIndex) backfillMaxIndex = l.line_index;
-        }
-      }
-      // 收发字节数也从后端同步,不然要等下一次收发事件才从 0 跳到真实值
-      const st = await getWindowConnState();
-      if (st.connected && st.port === port) {
-        if (st.tx_bytes != null) txBytes.value = st.tx_bytes;
-        if (st.rx_bytes != null) rxBytes.value = st.rx_bytes;
-      }
-    } catch (e) {
-      console.error('回填连接历史失败:', e);
-    }
-  }
 
   // 主题编辑器窗口(label=theme-editor)只渲染 ThemeEditor,不跑串口逻辑
   const currentWindowLabel = getCurrentWebview().label;
@@ -226,44 +190,24 @@
     // 主题编辑器窗口:不加载串口连接等设置,ThemeEditor 组件自行加载主题
     if (isThemeEditorWindow || isSettingsWindow) return;
 
-    // 所有窗口(main + 副窗口)都是完整串口界面。
-    // 副窗口(win-{port})按 label 反推 port 存 windowPort;main 的 label="main" 后端返回 port=None,
-    // windowPort 保持 null,等连接成功后从 connection-state 事件同步。
-    // 若 MCP 已先连了该 port(副窗口场景),回填已连状态。
-    getWindowConnState()
-      .then((s) => {
-        if (s.port) windowPort.value = s.port;
-        connected.value = s.connected;
-        if (s.connected) {
-          currentPort.value = s.port;
-          if (s.baud) connectionParams.baudRate = s.baud;
-        }
-      })
-      .catch((e) => console.error('获取窗口连接状态失败:', e));
-
-    // 若本窗口是被"快捷打开接管某 MCP 端口"创建的(openPortWindow(port) 记了 pending),
-    // 取走后自动 connect 接管。用 pending 而非事件:窗口 JS 加载有先后,事件可能早于监听丢失。
-    // 接管走 connect 的"已存在 mcp 连接"分支,只改 window_label 不重开串口,参数不实际用。
-    takePendingTakeover()
-      .then((t) => {
-        if (t) {
-          // 先把下拉框选成目标 port,避免接管后下拉框还显别的端口
-          connectionParams.port = t.port;
-          connectionParams.baudRate = t.baud;
-          connectPort({
-            port: t.port,
-            baud_rate: t.baud,
-            data_bits: connectionParams.dataBits,
-            parity: connectionParams.parity,
-            stop_bits: connectionParams.stopBits,
-            flow_control: connectionParams.flowControl,
-          }).catch((e) => {
-            console.error('自动接管失败:', e);
-            notifyError('接管连接失败', e);
-          });
-        }
-      })
-      .catch((e) => console.error('查询待接管失败:', e));
+    let mounted = true;
+    async function takeOverOnMount() {
+      const t = await takePendingTakeover();
+      if (!t || !mounted) return;
+      connectionParams.port = t.port;
+      connectionParams.baudRate = t.baud;
+      await connectPort({
+        port: t.port,
+        baud_rate: t.baud,
+        data_bits: connectionParams.dataBits,
+        parity: connectionParams.parity,
+        stop_bits: connectionParams.stopBits,
+        flow_control: connectionParams.flowControl,
+      }).catch((e) => {
+        console.error('自动接管失败:', e);
+        notifyError('接管连接失败', e);
+      });
+    }
 
     // 持久化设置:main.ts 在挂载前已发起加载并回填 store(首帧就是按它画的),单飞,这里只是兜底。
     // 设置到位后记下开关快照,之后只回写相对它的改动(预取超时、设置晚到的情况也能接上)
@@ -275,44 +219,50 @@
     // 手册索引那份(几百 KB)不在这儿载,由用到的地方按需要(ensureCommandIndexLoaded)。
     const cleanupCommandIndex = initCommandIndex();
 
-    const unlistenRxLine = onRxLines(handleRxLines);
-    const unlistenTxLine = onTxLine((line) => handleRxLines([line]));
-    const unlistenTx = onTxUpdate((u) => (txBytes.value = u.total));
-    const unlistenRx = onRxUpdate((u) => (rxBytes.value = u.total));
-    const unlistenState = onConnectionState((s) => {
-      connected.value = s.connected;
-      currentPort.value = s.port;
-      // 每次连接成功都尝试回填(挂上已有连接才有内容);断开时清掉去重水位
-      backfillMaxIndex = 0;
-      if (s.connected && s.port) {
-        backfillHistory(s.port, logLines.length);
-      }
-      // windowPort 跟随当前连接的 port:连接成功时锁定,供所有 invoke(send/disconnect/sequence)定位连接。
-      // 断开时清空,避免下次连接用残留 windowPort 连错端口(用户会重新选 port)。
-      if (s.connected && s.port) {
-        windowPort.value = s.port;
-      } else {
-        windowPort.value = null;
-      }
-      // 连接成功时回填端口/波特率下拉框——MCP connect 走后端,顶部的 connectionParams
-      // 不会自动更新,这里同步避免"连了 COM2 但下拉框还显 COM1";并记为下次启动的默认值。
-      if (s.connected) {
-        if (s.port) connectionParams.port = s.port;
-        if (s.baud_rate) connectionParams.baudRate = s.baud_rate;
-        if (s.port) persistConnectionDefaults(s.port, s.baud_rate ?? connectionParams.baudRate);
-      }
-      // 断开时文件发送进度随连接作废(中途断开的那次不会再有结果)
-      if (!s.connected) {
-        fileSendProgress.value = 0;
-        // 正在跑的序列随连接一起没了。后端被动断开时也会发 sequence-done{aborted},
-        // 这里不等它:窗口不该有"未连接却还在运行"的状态,停止按钮此时也已无处可停。
-        if (scriptRunning.value) {
-          scriptRunning.value = false;
-          scriptCurrentRow.value = -1;
-          scriptRunState.finished = 'aborted';
+    const logs = new WindowLogBackfill({
+      lines: logLines,
+      limits: () => resolveLogLimits(cachedSettings.value?.ui),
+      paused: () => paused.value,
+      append: appendLogLines,
+      insert: insertLogLines,
+      getHistory: getWindowHistory,
+      getState: getWindowConnState,
+      setBytes(dir, total) {
+        (dir === 'rx' ? rxBytes : txBytes).value = total;
+      },
+      setConnection(s, initial) {
+        connected.value = s.connected;
+        currentPort.value = s.port ?? null;
+        currentConnId.value = s.connected ? s.conn_id : null;
+        windowPort.value = s.connected || initial ? s.port ?? null : null;
+        if (s.connected) {
+          if (s.port) connectionParams.port = s.port;
+          if (s.baud_rate) connectionParams.baudRate = s.baud_rate;
+          if (s.port && !initial) persistConnectionDefaults(s.port, s.baud_rate ?? connectionParams.baudRate);
+        } else if (!initial) {
+          fileSendProgress.value = 0;
+          if (scriptRunning.value) {
+            scriptRunning.value = false;
+            scriptCurrentRow.value = -1;
+            scriptRunState.finished = 'aborted';
+          }
         }
-      }
+      },
     });
+    const unlistenRxLine = onRxLines(lines => logs.receive(lines));
+    const unlistenTxLine = onTxLine(line => logs.receive([line]));
+    const unlistenTx = onTxUpdate(u => logs.updateBytes('tx', u));
+    const unlistenRx = onRxUpdate(u => logs.updateBytes('rx', u));
+    const unlistenState = onConnectionState(s => {
+      logs.change(s).catch(e => console.error('回填连接历史失败:', e));
+    });
+    // Subscribe before either the startup snapshot or an MCP takeover can produce live rows.
+    Promise.all([unlistenState, unlistenRxLine, unlistenTxLine, unlistenRx, unlistenTx]).then(() => {
+      if (!mounted) return;
+      logs.initialize().catch(e => console.error('恢复窗口连接失败:', e));
+      takeOverOnMount().catch(e => console.error('查询待接管失败:', e));
+    }).catch(e => console.error('监听窗口连接失败:', e));
+
     const unlistenSeqDone = onSequenceDone((d) => {
       scriptRunning.value = false;
       scriptCurrentRow.value = -1;
@@ -419,6 +369,8 @@
     });
 
     return () => {
+      mounted = false;
+      logs.dispose();
       cleanupCommandIndex();
       unlistenGuard.then((f) => f());
       unlistenSettings.then((f) => f());

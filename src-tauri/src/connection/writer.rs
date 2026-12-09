@@ -3,14 +3,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::RwLock;
 
 use crossbeam_channel::Receiver;
-use tauri::{Emitter, Manager};
+use tauri::Emitter;
 
-use crate::buffer::log_line::{Dir, LogLine};
 use crate::buffer::rx_history::RxHistory;
+use crate::commands::send::emit_tx_line;
 use crate::connection::WriteCommand;
 use crate::connection::port_wrapper::PortWriter;
-use crate::state::AppState;
-use crate::util::log_format::{DisplayConfig, format_line_for_file};
 
 /// 启动串口写入线程。从 channel 接收命令并写入端口。
 pub fn spawn_writer(
@@ -64,40 +62,7 @@ pub fn spawn_writer(
                     match write_err {
                         None => {
                             if emit_line {
-                                let (cfg, sender) = match app_handle.try_state::<AppState>() {
-                                    Some(state) => {
-                                        let cfg = state.settings.lock().ok().map(|s| DisplayConfig {
-                                            show_timestamp: s.ui.show_timestamp,
-                                            log_send: s.ui.log_send,
-                                            dir_label: if s.ui.log_dir_label == "full" {
-                                                crate::util::log_format::DirLabel::Full
-                                            } else {
-                                                crate::util::log_format::DirLabel::Short
-                                            },
-                                        });
-                                        let sender = state
-                                            .line_sender
-                                            .lock()
-                                            .ok()
-                                            .and_then(|ls| ls.as_ref().cloned());
-                                        (cfg, sender)
-                                    }
-                                    None => (None, None),
-                                };
-                                let log_send = cfg.map(|c| c.log_send).unwrap_or(true);
-                                if log_send {
-                                    let idx = line_index.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-                                    let line = LogLine::now(Dir::Tx, data, &[], idx);
-                                    let wl = window_label.read().map(|s| s.clone()).unwrap_or_default();
-                                    let _ = app_handle.emit_to(&wl, "tx-line", line.clone());
-                                    rx_history.push(Dir::Tx, line.clone());
-                                    if let (Some(c), Some(tx)) = (cfg, sender) {
-                                        let formatted = format_line_for_file(&line, &c, false);
-                                        if !formatted.is_empty() {
-                                            let _ = tx.send(formatted);
-                                        }
-                                    }
-                                }
+                                emit_tx_line(&app_handle, &rx_history, &window_label, &line_index, data);
                             }
                         }
                         Some(e) => {

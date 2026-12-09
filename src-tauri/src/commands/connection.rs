@@ -142,14 +142,9 @@ fn connect_impl(
                 // 回传该连接**实际**的波特率(MCP 建连时用的),不是本次请求的
                 // params.baud_rate——接管不重开串口,请求参数并未生效;若回传请求值,
                 // UI 会显示 9600 而硬件实际跑 115200,用户按错的波特率排查问题。
-                let actual_baud = existing.baud;
                 // 接管成功:发连接成功事件到当前窗口,让 UI 显示已连
+                let _ = app_handle.emit_to(&caller_label, "connection-state", existing.connection_state(true));
                 drop(conns);
-                let _ = app_handle.emit_to(&caller_label, "connection-state", crate::connection::ConnectionState {
-                    connected: true,
-                    port: Some(port.clone()),
-                    baud_rate: Some(actual_baud),
-                });
                 // 接管让一个 mcp-only 连接消失(window_label 从 mcp- 改成 GUI label),
                 // 通知所有窗口刷新 chip。
                 let _ = app_handle.emit("mcp-connections-changed", ());
@@ -167,7 +162,7 @@ fn connect_impl(
     }; // conns 锁在此释放,只有 guard 还占着位
 
     // 锁外执行阻塞的打开操作。任何 return 路径上 guard 都会析构并清掉占位。
-    let (handle, _mode) = match spawn_connection(params, app_handle.clone(), caller_label, state.connections.clone(), state.registry.clone(), false) {
+    let (handle, _mode) = match spawn_connection(params, app_handle.clone(), caller_label.clone(), state.connections.clone(), state.registry.clone(), false) {
         Ok(h) => h,
         Err(e) => {
             // 端口被占用类:Windows "Access is denied" / "being used by another process"
@@ -186,7 +181,12 @@ fn connect_impl(
     // 重取锁 insert + 取快照。占位期间没有别的 connect 能走到 spawn,这里必然是空位。
     let snapshot: Vec<crate::mcp::registry::ConnInfo> = {
         let mut conns = state.connections.lock().map_err(|e| e.to_string())?;
+        if is_zombie(&handle) {
+            return Err(format!("端口 {} 在连接过程中已断开", port));
+        }
+        let event = handle.connection_state(true);
         conns.insert(port.clone(), handle);
+        let _ = app_handle.emit_to(&caller_label, "connection-state", event);
         conns.values()
             .map(|h| crate::mcp::registry::ConnInfo { com: h.port.clone(), baud: h.baud })
             .collect()
@@ -334,11 +334,7 @@ pub fn disconnect_port(state: &AppState, app_handle: &tauri::AppHandle, port: &s
     // 定向通知该连接归属的窗口:主动断开完成。spawn_connection 的监控线程也会发一条
     // connected:false,但那是线程退净后发的;这里已同步等过线程退出,
     // 先发一条让窗口即时响应(幂等,前端取 connected:false 即可)。
-    let _ = app_handle.emit_to(&wl, "connection-state", crate::connection::ConnectionState {
-        connected: false,
-        port: Some(port.to_string()),
-        baud_rate: None,
-    });
+    let _ = app_handle.emit_to(&wl, "connection-state", handle.connection_state(false));
     // 连接被移除,mcp-only 集合可能变化,通知所有窗口刷新 chip。
     let _ = app_handle.emit("mcp-connections-changed", ());
     Ok(())
@@ -456,16 +452,72 @@ fn agent_connected_ports_in(conns: &HashMap<String, ConnectionHandle>) -> Vec<St
 
 /// 本窗口挂上一个已有连接(agent 建的 / 后台留下的)后拉历史回填日志区:
 /// 该连接 rx_history 里的全部行(tx+rx,按序)。新建的连接历史为空,调用无害。
-/// 前端按 line_index 与已到达的实时行去重,见 App.svelte。
+/// 前端按物理连接和提交序号与实时事件去重。
 #[tauri::command]
-pub fn get_window_history(state: State<'_, AppState>, port: String) -> Result<Vec<crate::buffer::log_line::LogLine>, String> {
+pub fn get_window_history(
+    state: State<'_, AppState>, port: String, expected_conn_id: Option<String>,
+) -> Result<Vec<crate::buffer::log_line::LogLine>, String> {
     let history = {
         let conns = state.connections.lock().map_err(|e| e.to_string())?;
-        conns.get(&port).map(|h| h.rx_history.clone())
+        match (conns.get(&port), expected_conn_id.as_deref()) {
+            (Some(h), Some(id)) if h.rx_history.conn_id() == Some(id) && !is_zombie(h) => h.rx_history.clone(),
+            (_, Some(_)) => return Err("回填连接已断开或更换".into()),
+            (Some(h), None) => h.rx_history.clone(),
+            (None, None) => return Ok(Vec::new()),
+        }
     };
-    let Some(history) = history else { return Ok(Vec::new()) };
-    let (lines, _) = history.since(0);
-    Ok(lines.into_iter().map(|(_, _, line)| (*line).clone()).collect())
+    let snapshot = history.since_snapshot(0);
+    if expected_conn_id.is_some() && snapshot.closed {
+        return Err("回填连接已断开或更换".into());
+    }
+    Ok(snapshot.rows.into_iter().map(|(_, _, line)| (*line).clone()).collect())
+}
+
+#[derive(Default, serde::Serialize)]
+pub struct AiLogRefValidation {
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub oldest_seq: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latest_seq: Option<u64>,
+}
+
+fn validate_ref(
+    mcp_running: bool, handle: Option<&ConnectionHandle>, conn_id: &str, min_seq: u64, max_seq: u64,
+) -> AiLogRefValidation {
+    let invalid = |message: &str| AiLogRefValidation { error: Some(message.into()), ..Default::default() };
+    if min_seq == 0 || max_seq < min_seq {
+        return invalid("所选日志缺少有效序号，请改用普通复制");
+    }
+    if !mcp_running {
+        return invalid("MCP 服务未运行，请在设置中启用或改用普通复制");
+    }
+    let disconnected = "所选日志所属连接已断开或重连，请改用普通复制";
+    let Some(h) = handle.filter(|h| !is_zombie(h) && h.rx_history.conn_id() == Some(conn_id)) else {
+        return invalid(disconnected);
+    };
+    let (oldest_seq, latest_seq, closed) = h.rx_history.bounds_snapshot();
+    if closed {
+        return invalid(disconnected);
+    }
+    let error = match oldest_seq {
+        None => Some("当前连接没有可读取的历史，请改用普通复制".into()),
+        Some(first) if min_seq < first => Some(format!("所选区间已被淘汰（最早可查 seq: {first}），请改用普通复制")),
+        _ if max_seq > latest_seq => Some("所选序号超出当前连接范围，请改用普通复制".into()),
+        _ => None,
+    };
+    AiLogRefValidation { ok: error.is_none(), error, oldest_seq, latest_seq: Some(latest_seq) }
+}
+
+#[tauri::command]
+pub fn validate_ai_log_ref(
+    state: State<'_, AppState>, port: String, conn_id: String, min_seq: u64, max_seq: u64,
+) -> Result<AiLogRefValidation, String> {
+    let running = state.mcp_port.lock().map_err(|e| e.to_string())?.is_some();
+    let conns = state.connections.lock().map_err(|e| e.to_string())?;
+    Ok(validate_ref(running, conns.get(&port), &conn_id, min_seq, max_seq))
 }
 
 /// 前端调用:开一个新串口窗口(完整界面的复制品)。
@@ -556,6 +608,7 @@ pub struct WindowConnState {
     /// 本窗口已连的 port(未连为 None)
     pub port: Option<String>,
     pub connected: bool,
+    pub conn_id: Option<String>,
     pub baud: Option<u32>,
     pub tx_bytes: Option<u64>,
     pub rx_bytes: Option<u64>,
@@ -570,13 +623,14 @@ pub fn get_window_conn_state(
     let conns = state.connections.lock().map_err(|e| e.to_string())?;
     // 遍历找 window_label == 本窗口 label 的连接(读 RwLock 比较)
     let found = conns.values().find(|h| {
-        h.window_label.read().map(|wl| wl.as_str() == label).unwrap_or(false)
+        !is_zombie(h) && h.window_label.read().map(|wl| wl.as_str() == label).unwrap_or(false)
     });
     match found {
         Some(h) => Ok(WindowConnState {
             ok: true,
             port: Some(h.port.clone()),
             connected: true,
+            conn_id: h.rx_history.conn_id().map(str::to_owned),
             baud: Some(h.baud),
             tx_bytes: Some(h.tx_bytes.load(std::sync::atomic::Ordering::SeqCst)),
             rx_bytes: Some(h.rx_bytes.load(std::sync::atomic::Ordering::SeqCst)),
@@ -585,6 +639,7 @@ pub fn get_window_conn_state(
             ok: true,
             port: None,
             connected: false,
+            conn_id: None,
             baud: None,
             tx_bytes: None,
             rx_bytes: None,
@@ -664,6 +719,40 @@ mod tests {
         let mut h = mock_handle(port);
         h.running.store(false, std::sync::atomic::Ordering::SeqCst);
         h
+    }
+
+    #[test]
+    fn ai_log_ref_requires_live_identity_and_whole_retained_range() {
+        use crate::buffer::log_line::{Dir, LogLine};
+        let mut h = mock_handle("COM3");
+        let id = crate::connection::new_connection_id();
+        h.rx_history = Arc::new(RxHistory::with_conn_id(2, id.clone()));
+        let valid = |port: Option<&ConnectionHandle>, start, end| {
+            validate_ref(true, port, &id, start, end)
+        };
+        assert!(!valid(Some(&h), 0, 1).ok);
+        assert!(!valid(Some(&h), 2, 1).ok);
+        assert!(!valid(None, 1, 1).ok);
+        assert!(!valid(Some(&h), 1, 1).ok);
+        for text in [b"A", b"B", b"C"] {
+            h.rx_history.push(Dir::Rx, LogLine::new(String::new(), Dir::Rx, text.to_vec(), &[], 0));
+        }
+        let expired = valid(Some(&h), 1, 3);
+        assert!(!expired.ok);
+        assert_eq!((expired.oldest_seq, expired.latest_seq), (Some(2), Some(3)));
+        assert!(!valid(Some(&h), 3, 4).ok);
+        assert!(valid(Some(&h), 2, 3).ok);
+        assert!(!validate_ref(false, Some(&h), &id, 2, 3).ok);
+        let other = crate::connection::new_connection_id();
+        assert_ne!(other, id);
+        assert!(!validate_ref(true, Some(&h), &other, 2, 3).ok);
+        assert_eq!(h.connection_state(true).conn_id.as_deref(), Some(id.as_str()));
+        assert_eq!(h.connection_state(false).conn_id.as_deref(), Some(id.as_str()));
+        h.running.store(false, AtomicOrdering::SeqCst);
+        assert!(!valid(Some(&h), 2, 3).ok);
+        h.running.store(true, AtomicOrdering::SeqCst);
+        h.rx_history.close();
+        assert!(!valid(Some(&h), 2, 3).ok);
     }
 
     /// 退出会掐断的 agent 连接 = agent 建的(mcp_origin)且仍存活;GUI 自建的和僵尸不算;

@@ -134,12 +134,8 @@ pub fn disconnect(shared: &McpShared, req: DisconnectReq) -> Result<(), String> 
                 let _ = handle.exit.1.wait_timeout(e, std::time::Duration::from_secs(1));
             }
         }
+        let _ = app_handle.emit_to(&window_label, "connection-state", handle.connection_state(false));
     }
-    let _ = app_handle.emit_to(
-        &window_label,
-        "connection-state",
-        crate::connection::ConnectionState { connected: false, port: Some(req.port.clone()), baud_rate: None },
-    );
     // 更新 registry:用当前剩余连接的完整快照整体替换(辅助发现机制,失败忽略)。
     if let Some(reg) = shared.registry.as_ref() {
         let _ = reg.update_connections(snapshot);

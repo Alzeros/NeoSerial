@@ -184,7 +184,7 @@ async fn wait_for_timeout_and_cancellation_keep_a_resumable_cursor() {
         .lock()
         .unwrap()
         .insert("COM1".into(), handle);
-    let seq = history.push(Dir::Rx, line(Dir::Rx, "OK"));
+    let seq = history.push(Dir::Rx, line(Dir::Rx, "OK")).seq;
     let timed = wait_for(&shared, request(json!({"timeout_ms":50})), None)
         .await
         .unwrap();
@@ -209,7 +209,7 @@ async fn sent_commands_get_immediate_reply_and_leave_following_urc_available() {
         let (handle, rx) = fake_connection("COM1");
         let history = handle.rx_history.clone();
         history.push(Dir::Tx, line(Dir::Tx, "previous command"));
-        let previous_ok = history.push(Dir::Rx, line(Dir::Rx, "OK"));
+        let previous_ok = history.push(Dir::Rx, line(Dir::Rx, "OK")).seq;
         shared
             .connections
             .lock()

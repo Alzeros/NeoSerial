@@ -14,3 +14,5 @@ pub mod activity;
 mod activity_tests;
 #[cfg(test)]
 mod protocol_tests;
+#[cfg(test)]
+mod ai_ref_harness;

@@ -971,11 +971,14 @@ pub fn build_tools() -> Vec<Tool> {
                 SEARCH_HISTORY,
                 "检索当前串口连接的收发历史。仅传 port 时取最近 50 条。exclude 同时去除命中和上下文中的噪声，\
                  matched 区分命中与上下文，各行按 seq 升序返回。truncated 时 oldest 用 next_since_seq 续页，\
-                 可固定首页 latest_seq 为 until_seq；newest 用 next_until_seq 续页。dropped 表示有行已被缓冲挤出，text_truncated 表示单行仅返回片段。",
+                 可固定首页 latest_seq 为 until_seq；newest 用 next_until_seq 续页。读取 AI 引用时，首次查询、续页、定向查找和扩展上下文均须原样传 expected_conn_id。\
+                 引用失效时请用户重新复制，勿仅按 port 重试。dropped 表示查询范围有行被淘汰，请报告 oldest_seq 及原选区或扩展上下文的缺口。\
+                 text_truncated 表示单行仅返回片段。",
                 schema(json!({
                     "type": "object",
                     "properties": {
                         "port": { "type": "string", "description": "串口名，如 COM3" },
+                        "expected_conn_id": { "type": "string", "minLength": 1, "description": "AI 引用中的连接标识。仅在该连接仍处于运行状态且历史未关闭时返回日志。" },
                         "query": { "type": "string", "minLength": 1, "maxLength": 1024, "description": "匹配模式，最多 1024 字节；省略时仅使用其他筛选条件。" },
                         "exclude": { "type": "string", "minLength": 1, "maxLength": 1024, "description": "排除匹配此模式的行，最多 1024 字节。" },
                         "regex": { "type": "boolean", "default": false, "description": "将 query 与 exclude 都解释为正则表达式。" },

@@ -8,6 +8,7 @@ export { DEFAULT_MAX_LOG_LINES, MIN_LOG_LINES, MAX_LOG_LINES_LIMIT,
 // ============ 连接状态 ============
 export const connected = $state<{ value: boolean }>({ value: false });
 export const currentPort = $state<{ value: string | null }>({ value: null });
+export const currentConnId = $state<{ value: string | null }>({ value: null });
 export const autoConnection = $state<{ binding: AutoConnectBinding | null; connecting: boolean; error: string }>({ binding: null, connecting: false, error: '' });
 /** 当前串口下拉的选项(端口号 + 设备名)。设备名可空,前端 hover 提示。 */
 export const availablePorts = $state<{ value: PortEntry[] }>({ value: [] });
