@@ -476,6 +476,20 @@ textarea:focus-visible {
   box-shadow: 0 0 0 3px var(--focus-ring);
 }
 
+/* 页签胶囊(快捷指令 Page / 数据处理工具):无描边无阴影,每页一块淡底以看出各自范围;
+   选中态由 aria-pressed 驱动。底色用 color-mix 按主题色生成,深浅主题通用 */
+.tab-chip {
+  background: color-mix(in srgb, var(--foreground) 6%, transparent);
+  color: var(--muted-foreground);
+}
+.tab-chip:hover {
+  color: var(--foreground);
+}
+.tab-chip[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  color: var(--primary);
+}
+
 /* 日志方向徽标:恒定宽度,Rx/Tx 淡色底+同色文字;底色由 color-mix 按主题色自动生成,深浅主题通用 */
 .dir-badge {
   display: inline-block;

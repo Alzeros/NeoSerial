@@ -37,16 +37,16 @@
 </script>
 
 <div class="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-  <!-- 与快捷指令 Page 栏一致：36px 按钮行、左右 6px 留白、5px 滚动条槽。 -->
+  <!-- 与快捷指令 Page 栏一致：36px 页签行、左右 6px 留白、5px 滚动条槽。 -->
   <div data-data-tool-tabs-strip class="h-[41px] shrink-0 overflow-x-auto overflow-y-hidden"
     style="background: var(--background-elevated); box-shadow: inset 0 -1px 0 var(--border);">
     <div class="flex h-9 w-max min-w-full items-center px-1.5">
       {#if visibleTools.length}
         <div data-data-tool-tabs role="group" aria-label="数据处理工具"
-          class="inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-[var(--background-deep)] p-0.5">
+          class="inline-flex shrink-0 items-center gap-1">
           {#each visibleTools as tool (tool.value)}
             <button type="button" aria-pressed={selected === tool.value}
-              class="h-7 shrink-0 whitespace-nowrap rounded-md border px-3 text-[12px] font-medium leading-none transition-colors cursor-pointer {selected === tool.value ? 'border-[var(--primary)] bg-[var(--background-input)] text-[var(--primary)] shadow-sm' : 'border-[var(--border-strong)] text-[var(--foreground)] hover:border-[var(--primary)] hover:bg-[var(--overlay-hover)]'}"
+              class="tab-chip h-[26px] shrink-0 whitespace-nowrap rounded-md px-2.5 text-[12px] font-medium leading-none transition-colors cursor-pointer"
               onclick={() => (activeDataTool.value = tool.value)}>{tool.label}</button>
           {/each}
         </div>

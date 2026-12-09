@@ -529,16 +529,14 @@
 
   <!-- 页签栏（当前模块的 Page0/Page1...）右键页签可删除 -->
   <!-- 不限页数:页签多到排不下时横向滚动,"+"按钮固定末尾(shrink-0)不被挤掉 -->
-  <!-- 32px 分段按钮组放在 36px 行内，另留 5px 滚动条槽，避免遮挡按钮底部。 -->
+  <!-- 26px 页签胶囊放在 36px 行内，另留 5px 滚动条槽，避免遮挡页签底部。 -->
   <div data-page-tabs use:pageTabWheel class="h-[41px] shrink-0 overflow-x-auto overflow-y-hidden" style="box-shadow: inset 0 -1px 0 var(--border);">
     <div data-page-tabs-row class="flex h-9 w-max min-w-full items-center px-1.5">
-      <div role="group" aria-label="快捷指令页签" class="inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-[var(--background-deep)] p-0.5">
+      <div role="group" aria-label="快捷指令页签" class="inline-flex shrink-0 items-center gap-1">
         {#each currentModulePages() as page, i}
           <button
             type="button" data-page-tab aria-pressed={i === activeScriptPage.value}
-            class="h-7 shrink-0 whitespace-nowrap rounded-md border px-3 text-[12px] leading-none font-medium transition-colors cursor-pointer {i === activeScriptPage.value
-              ? 'border-[var(--primary)] bg-[var(--background-input)] text-[var(--primary)] shadow-sm'
-              : 'border-[var(--border-strong)] text-[var(--foreground)] hover:border-[var(--primary)] hover:bg-[var(--overlay-hover)]'}"
+            class="tab-chip h-[26px] shrink-0 whitespace-nowrap rounded-md px-2.5 text-[12px] leading-none font-medium transition-colors cursor-pointer"
             onclick={() => (activeScriptPage.value = i)}
             oncontextmenu={(e) => handlePageContextMenu(e, i)}
             title="右键可编辑此页签"
@@ -548,7 +546,7 @@
         {/each}
         <button
           type="button"
-          class="h-7 w-7 shrink-0 rounded-md text-[13px] leading-none text-[var(--muted-foreground)] hover:bg-[var(--overlay-hover)] hover:text-[var(--foreground)] cursor-pointer"
+          class="h-[26px] w-[26px] shrink-0 rounded-md text-[13px] leading-none text-[var(--muted-foreground)] hover:bg-[var(--overlay-hover)] hover:text-[var(--foreground)] cursor-pointer"
           onclick={addScriptPage}
           title="新增页签" aria-label="新增页签"
         >
