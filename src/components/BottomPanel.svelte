@@ -408,7 +408,7 @@
       <!-- 第四排：日志保存 -->
       <div class="flex items-center gap-3 px-4 pb-3">
         <button
-          class="flex-1 min-w-0 h-9 rounded px-3 text-left text-sm cursor-pointer transition-colors flex items-center"
+          class="flex-1 min-w-0 h-9 rounded-[var(--radius-sm)] px-3 text-left text-[13px] cursor-pointer transition-colors flex items-center"
           style="background: var(--background-input); border: 1px solid var(--border); color: var(--muted-foreground);"
           onclick={handleSelectLogPath}
           title="点击选择/更换日志文件（新建覆盖）"
@@ -433,7 +433,7 @@
       <!-- 第三排：文件发送（进度内置进按钮） -->
       <div class="flex items-center gap-3 px-4 pb-3">
         <button
-          class="flex-1 min-w-0 h-9 rounded px-3 text-left text-sm cursor-pointer transition-colors flex items-center"
+          class="flex-1 min-w-0 h-9 rounded-[var(--radius-sm)] px-3 text-left text-[13px] cursor-pointer transition-colors flex items-center"
           style="background: var(--background-input); border: 1px solid var(--border); color: var(--muted-foreground);"
           onclick={handleSelectFile}
         >
