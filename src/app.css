@@ -535,6 +535,78 @@ textarea:focus-visible {
   flex-shrink: 0;
 }
 
+/* 主发送输入框容器:用 Flex 承载输入与右侧内嵌模式胶囊(HEX / CRLF),
+   避免绝对定位 + 手算 padding 导致的左右不对称与输入起点跳动 */
+.send-input-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 40px;
+  padding: 0 7px 0 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--background-input);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.send-input-box:focus-within {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+.send-input-box > input[type="text"] {
+  flex: 1 1 0%;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.send-input-box > input[type="text"]:focus {
+  border-color: transparent;
+  box-shadow: none;
+}
+.send-mode-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.send-mode-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted-foreground);
+  opacity: 0.55;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, opacity 0.15s ease;
+}
+.send-mode-chip:hover {
+  background: var(--overlay-hover);
+  color: var(--foreground);
+  opacity: 1;
+}
+.send-mode-chip[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  color: var(--primary);
+  opacity: 1;
+}
+.send-mode-chip[aria-pressed="true"]:hover {
+  background: color-mix(in srgb, var(--primary) 20%, transparent);
+}
+
 /* 页签胶囊(快捷指令 Page / 数据处理工具):无描边无阴影,每页一块淡底以看出各自范围;
    选中态由 aria-pressed 驱动。底色用 color-mix 按主题色生成,深浅主题通用 */
 .tab-chip {

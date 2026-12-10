@@ -359,25 +359,38 @@
           enabled={cachedSettings.value?.command_index?.suggest_enabled ?? true}
           onAccept={handleSuggestAccept}
         />
-        {#if hexSend.value}
-          <!-- HEX发送 收在弹层里，开启时在输入框里常显标记，免得模式被藏起来 -->
-          <span
-            class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 rounded px-1 text-[10px] font-semibold leading-[16px]"
-            style="background: color-mix(in srgb, var(--primary) 14%, transparent); color: var(--primary); font-family: var(--font-mono);"
-          >HEX</span>
-        {/if}
-        <input
-          bind:this={inputEl}
-          type="text"
-          style="width:100%;height:40px;{hexSend.value ? 'padding-left:50px;' : ''}"
-          placeholder="输入要发送的内容..."
-          bind:value={sendText.value}
-          onkeydown={handleKeydown}
-          oninput={() => suggest?.onInput()}
-          onblur={() => suggest?.dismiss()}
-          oncompositionstart={handleCompositionStart}
-          oncompositionend={handleCompositionEnd}
-        />
+        <div class="send-input-box">
+          <input
+            bind:this={inputEl}
+            type="text"
+            placeholder="输入要发送的内容..."
+            bind:value={sendText.value}
+            onkeydown={handleKeydown}
+            oninput={() => suggest?.onInput()}
+            onblur={() => suggest?.dismiss()}
+            oncompositionstart={handleCompositionStart}
+            oncompositionend={handleCompositionEnd}
+          />
+          <!-- 右侧常驻微型模式开关：HEX 与 CRLF 均直接影响实际发出字节，可一眼看清状态并一键切换 -->
+          <div class="send-mode-group">
+            <button
+              type="button"
+              class="send-mode-chip"
+              aria-pressed={hexSend.value}
+              title={hexSend.value ? 'HEX 发送：已开启（点击切换为文本发送）' : 'HEX 发送：已关闭（点击切换为十六进制发送）'}
+              onmousedown={(e) => e.preventDefault()}
+              onclick={() => (hexSend.value = !hexSend.value)}
+            >HEX</button>
+            <button
+              type="button"
+              class="send-mode-chip"
+              aria-pressed={lineEnding.value === 'Crlf'}
+              title={lineEnding.value === 'Crlf' ? '回车换行 (CR LF)：已开启（点击关闭）' : '回车换行 (CR LF)：已关闭（点击开启）'}
+              onmousedown={(e) => e.preventDefault()}
+              onclick={() => (lineEnding.value = lineEnding.value === 'Crlf' ? 'None' : 'Crlf')}
+            >CRLF</button>
+          </div>
+        </div>
       </div>
       <button
         class="btn btn-primary min-w-[96px] h-10 transition-all {sendErrorFlash ? 'bg-[var(--error)] border-[var(--error)]' : ''}"
