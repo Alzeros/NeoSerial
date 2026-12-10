@@ -146,7 +146,7 @@
       {/if}
 
       <div class="flex shrink-0 flex-wrap items-center gap-2">
-        <button type="button" class="btn btn-primary h-7 px-4 text-[12px] leading-none" onclick={run}>{isParse ? '解析' : '生成'}</button>
+        <button type="button" class="btn btn-primary btn-primary-soft h-8 text-[12px] leading-none inline-flex items-center justify-center" style="padding: 0 16px;" onclick={run}>{isParse ? '解析' : '生成'}</button>
         {#if stale}<span class="text-[12px] text-[var(--warning)]">已过期 · 输入已改，请重新{isParse ? '解析' : '生成'}</span>{/if}
       </div>
 
@@ -221,7 +221,7 @@
       </div>
     </div>
   </div>
-  <div class="flex shrink-0 flex-wrap items-center gap-1.5 border-t border-[var(--border)] bg-[var(--background-elevated)] px-4 py-2">
+  <div class="flex min-h-[57px] shrink-0 flex-wrap items-center gap-1.5 border-t border-[var(--border)] px-4 py-2" data-theme-target="background-deep" style="background: var(--background-deep);">
     {#if isParse}
       <button type="button" class="tool-btn sms-action {feedback === '已复制' && copiedKey === 'report' ? 'tool-btn-active' : ''}" disabled={!canCopy} onclick={copyReport}><CopyFeedback label="复制解析结果" copied={feedback === '已复制' && copiedKey === 'report'} icon /></button>
     {:else}

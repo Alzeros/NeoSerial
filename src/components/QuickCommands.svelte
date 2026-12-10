@@ -607,8 +607,8 @@
   <!-- 命令序列表格（独立滚动，不撑开外部布局） -->
   <div class="script-list" bind:this={listEl} onscroll={syncRowBand} style="--qc-font-size: {qcFontSize}px; --qc-input-height: {qcInputHeight}px; --qc-row-gap: {qcRowGap}px;{qcFontFamily !== 'default' ? ` --qc-font-family: ${qcFontFamily};` : ''}">
     <table class="w-full text-[13px] table-fixed">
-      <thead class="sticky top-0" style="background: var(--background-elevated);">
-        <tr class="text-[var(--muted-foreground)]">
+      <thead class="sticky top-0 z-10" style="background: var(--background-elevated); box-shadow: inset 0 -1px 0 var(--border);">
+        <tr class="h-9 text-[var(--muted-foreground)]">
           <th class="w-8 pl-2 pr-1 py-1 text-left font-medium">
             <button
               class="inline-flex w-5 h-5 items-center justify-center rounded-md text-[12px] font-medium transition-colors whitespace-nowrap {(currentModulePages()[activeScriptPage.value]?.commands.every((c: any) => c.enabled) ?? false)
@@ -766,25 +766,25 @@
         <span class="switch-label">调整顺序</span>
       </label>
     </div>
-    <!-- 两层分割线 -->
-    <div class="border-t border-[var(--border-subtle)]"></div>
+    <!-- 两层分割线：与帧构造器 / 编解码 / 短信底栏统一使用 --border，且底栏严格 57px 对齐 -->
+    <div class="border-t border-[var(--border)]"></div>
     <!-- 第二层：主操作（运行 + 状态区 + 参数组），底座底色 -->
     <div class="relative flex items-center gap-3 px-2 py-2.5" data-theme-target="background-deep" style="background: var(--background-deep);">
       {#if scriptRunning.value}
         <button
-          class="btn btn-danger-solid h-9 leading-none inline-flex items-center gap-1.5"
+          class="btn btn-danger-solid w-[84px] h-9 leading-none inline-flex items-center justify-center shrink-0"
+          style="padding: 0;"
           onclick={handleStop}
           title="停止"
-        ><span class="text-[12px]">■</span>停止</button>
+        >停止</button>
       {:else}
         <button
-          class="btn btn-primary h-9 leading-none inline-flex items-center gap-1.5"
+          class="btn btn-primary btn-primary-soft w-[84px] h-9 leading-none inline-flex items-center justify-center shrink-0"
+          style="padding: 0;"
           onclick={handleRun}
           disabled={!canRun}
           title={!connected.value ? '未连接串口' : (enabledRows === 0 ? '未勾选任何指令' : '运行')}
-        >
-          <span class="text-[12px]">▶</span>运行
-        </button>
+        >运行</button>
       {/if}
       <!-- 执行状态区：左对齐紧跟运行按钮，flex-1 撑开 + min-w-0 允许省略号截断，不挤压右侧参数组 -->
       <div class="flex items-center gap-1.5 min-w-0 flex-1 tnum">

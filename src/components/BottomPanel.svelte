@@ -393,7 +393,8 @@
         </div>
       </div>
       <button
-        class="btn btn-primary min-w-[96px] h-10 transition-all {sendErrorFlash ? 'bg-[var(--error)] border-[var(--error)]' : ''}"
+        class="btn btn-primary min-w-[96px] h-9 leading-none inline-flex items-center justify-center transition-all {sendErrorFlash ? 'bg-[var(--error)] border-[var(--error)]' : ''}"
+        style="padding: 0 16px;"
         onclick={handleSend}
         disabled={!connected.value || pendingSend}
       >{pendingSend ? '...' : '发送'}</button>
@@ -407,7 +408,7 @@
       <!-- 第四排：日志保存 -->
       <div class="flex items-center gap-3 px-4 pb-3">
         <button
-          class="flex-1 min-w-0 h-10 rounded px-3 text-left text-sm cursor-pointer transition-colors flex items-center"
+          class="flex-1 min-w-0 h-9 rounded px-3 text-left text-sm cursor-pointer transition-colors flex items-center"
           style="background: var(--background-input); border: 1px solid var(--border); color: var(--muted-foreground);"
           onclick={handleSelectLogPath}
           title="点击选择/更换日志文件（新建覆盖）"
@@ -415,12 +416,12 @@
           <span class="truncate">{loggingPath.value || '点击选择日志保存路径'}</span>
         </button>
         {#if loggingActive.value}
-          <button class="btn btn-secondary min-w-[96px] h-10" onclick={handleStopLogging}>停止</button>
+          <button class="btn btn-secondary min-w-[96px] h-9 leading-none inline-flex items-center justify-center" style="padding: 0 12px;" onclick={handleStopLogging}>停止</button>
         {:else}
           <!-- 写盘失败(磁盘满、U 盘掉了):后端已停掉记录,按钮标红、原因放 title;再点一次照常重新开始 -->
           <button
-            class="btn btn-secondary min-w-[96px] h-10"
-            style={loggingError ? 'background: var(--danger-overlay); color: var(--error); border-color: var(--error);' : ''}
+            class="btn btn-secondary min-w-[96px] h-9 leading-none inline-flex items-center justify-center"
+            style="padding: 0 12px;{loggingError ? 'background: var(--danger-overlay); color: var(--error); border-color: var(--error);' : ''}"
             title={loggingError ? `记录已停止：${loggingError}` : ''}
             onclick={handleStartLogging}
           >
@@ -432,7 +433,7 @@
       <!-- 第三排：文件发送（进度内置进按钮） -->
       <div class="flex items-center gap-3 px-4 pb-3">
         <button
-          class="flex-1 min-w-0 h-10 rounded px-3 text-left text-sm cursor-pointer transition-colors flex items-center"
+          class="flex-1 min-w-0 h-9 rounded px-3 text-left text-sm cursor-pointer transition-colors flex items-center"
           style="background: var(--background-input); border: 1px solid var(--border); color: var(--muted-foreground);"
           onclick={handleSelectFile}
         >
@@ -441,10 +442,10 @@
         <!-- 发送中不用 disabled(:disabled 的 0.45 透明度会把进度填充层压得看不见),靠 handleSendFile 内拒绝重入。
              失败态用内联样式:.btn-secondary 定义在 @tailwind utilities 之后,同权重的 bg-[...] 工具类会被它盖掉 -->
         <button
-          class="relative overflow-hidden min-w-[96px] h-10 btn btn-secondary"
-          style={fileSendError
+          class="relative overflow-hidden min-w-[96px] h-9 leading-none inline-flex items-center justify-center btn btn-secondary"
+          style="padding: 0 12px;{fileSendError
             ? 'background: var(--danger-overlay); color: var(--error); border-color: var(--error);'
-            : fileSendBusy ? 'cursor: progress;' : ''}
+            : fileSendBusy ? 'cursor: progress;' : ''}"
           onclick={handleSendFile}
           disabled={!connected.value || !fileSendPath.value}
           aria-busy={fileSendBusy}

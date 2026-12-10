@@ -148,7 +148,7 @@
       </div>
 
       <div class="flex shrink-0 flex-wrap items-center gap-2">
-        <button type="button" class="btn btn-primary h-7 px-4 text-[12px] leading-none" disabled={running} onclick={run}>{running ? '处理中…' : actionLabel}</button>
+        <button type="button" class="btn btn-primary btn-primary-soft h-8 text-[12px] leading-none inline-flex items-center justify-center" style="padding: 0 16px;" disabled={running} onclick={run}>{running ? '处理中…' : actionLabel}</button>
         {#if stale}<span class="text-[12px] text-[var(--warning)]">已过期 · 输入或设置已改，请重新{actionLabel}</span>{/if}
       </div>
       {#if error}<p role="alert" class="shrink-0 break-words text-[12px] text-[var(--error)]">{error}</p>{/if}
@@ -164,7 +164,7 @@
     </div>
   </div>
 
-  <div class="shrink-0 border-t border-[var(--border)] bg-[var(--background-elevated)] px-4 py-2">
+  <div class="flex min-h-[57px] shrink-0 flex-col justify-center border-t border-[var(--border)] px-4 py-2" data-theme-target="background-deep" style="background: var(--background-deep);">
     <div class="flex flex-wrap items-center gap-1.5">
       <button type="button" class="tool-btn {feedback === '已复制' ? 'tool-btn-active' : ''}" disabled={!usable} onclick={copy}><CopyFeedback label="复制结果" copied={feedback === '已复制'} icon /></button>
       <button type="button" class="tool-btn" disabled={!usable || !result?.value} title={fillHint} onclick={fill}><ArrowDownToLine size={13} />填入发送框</button>

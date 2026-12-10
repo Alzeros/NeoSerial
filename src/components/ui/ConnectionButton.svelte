@@ -50,8 +50,8 @@
 
 <div bind:this={container} class="connection-action flex shrink-0" style="width: 96px;" data-connection-action>
   <button
-    class="btn connection-button inline-flex items-center justify-center gap-1 {active ? 'btn-danger' : 'btn-primary'}"
-    style="width: 72px; padding-left: 8px; padding-right: 8px; border-top-right-radius: 0; border-bottom-right-radius: 0;"
+    class="btn connection-button inline-flex h-9 items-center justify-center gap-1 leading-none {active ? 'btn-danger' : 'btn-primary'}"
+    style="width: 72px; padding: 0 8px; border-top-right-radius: 0; border-bottom-right-radius: 0;"
     disabled={busy}
     {title}
     onclick={() => { closeMenu(); onPrimary(); }}
@@ -62,8 +62,8 @@
   </button>
   <button
     bind:this={trigger}
-    class="btn connection-button relative inline-flex items-center justify-center {active ? 'btn-danger' : 'btn-primary'}"
-    style="width: 24px; padding-left: 0; padding-right: 0; border-left: 0; border-top-left-radius: 0; border-bottom-left-radius: 0;"
+    class="btn connection-button relative inline-flex h-9 items-center justify-center leading-none {active ? 'btn-danger' : 'btn-primary'}"
+    style="width: 24px; padding: 0; border-left: 0; border-top-left-radius: 0; border-bottom-left-radius: 0;"
     aria-label="连接选项"
     aria-haspopup="menu"
     aria-expanded={open}

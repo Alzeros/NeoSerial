@@ -371,21 +371,21 @@
 {/snippet}
 
 <div class="relative flex h-full min-h-0 flex-1 flex-col">
-  <!-- 段开关:复选框控制四段展开/收起;不勾 = 该段不参与构帧(数据域必勾) -->
-  <div class="grid grid-cols-4 border-b border-[var(--border)] text-[13px]" style="background: var(--background-elevated);">
-    <label class="flex items-center justify-center gap-1.5 py-2 cursor-pointer select-none border-r border-[var(--border)] {secOpen.header ? 'text-[var(--foreground)]' : 'text-[var(--muted-foreground)]'}">
+  <!-- 段开关:复选框控制四段展开/收起;定高 36px(h-9)与快捷指令表头底线精确齐平 -->
+  <div class="grid h-9 shrink-0 grid-cols-4 border-b border-[var(--border)] text-[13px]" style="background: var(--background-elevated);">
+    <label class="flex h-full items-center justify-center gap-1.5 cursor-pointer select-none border-r border-[var(--border)] {secOpen.header ? 'text-[var(--foreground)]' : 'text-[var(--muted-foreground)]'}">
       <input type="checkbox" class="h-3.5 w-3.5 rounded accent-[var(--primary)]" checked={secOpen.header} onchange={(e) => secSet('header', (e.target as HTMLInputElement).checked)} />
       帧头
     </label>
-    <label class="flex items-center justify-center gap-1.5 py-2 cursor-pointer select-none border-r border-[var(--border)] {secOpen.length ? 'text-[var(--foreground)]' : 'text-[var(--muted-foreground)]'}">
+    <label class="flex h-full items-center justify-center gap-1.5 cursor-pointer select-none border-r border-[var(--border)] {secOpen.length ? 'text-[var(--foreground)]' : 'text-[var(--muted-foreground)]'}">
       <input type="checkbox" class="h-3.5 w-3.5 rounded accent-[var(--primary)]" checked={secOpen.length} onchange={(e) => secSet('length', (e.target as HTMLInputElement).checked)} />
       长度
     </label>
-    <label class="flex items-center justify-center gap-1.5 py-2 cursor-not-allowed select-none border-r border-[var(--border)] text-[var(--foreground)] opacity-50">
+    <label class="flex h-full items-center justify-center gap-1.5 cursor-not-allowed select-none border-r border-[var(--border)] text-[var(--foreground)] opacity-50">
       <input type="checkbox" class="h-3.5 w-3.5 rounded accent-[var(--primary)]" checked disabled />
       数据
     </label>
-    <label class="flex items-center justify-center gap-1.5 py-2 cursor-pointer select-none {secOpen.checksum ? 'text-[var(--foreground)]' : 'text-[var(--muted-foreground)]'}">
+    <label class="flex h-full items-center justify-center gap-1.5 cursor-pointer select-none {secOpen.checksum ? 'text-[var(--foreground)]' : 'text-[var(--muted-foreground)]'}">
       <input type="checkbox" class="h-3.5 w-3.5 rounded accent-[var(--primary)]" checked={secOpen.checksum} onchange={(e) => secSet('checksum', (e.target as HTMLInputElement).checked)} />
       校验
     </label>
@@ -545,7 +545,7 @@
   </div>
 
   <!-- 生成结果:只渲染算好的 preview,不在模板里现算切片(>64 字节时末段会越界) -->
-  <div class="flex min-h-0 flex-col border-t border-[var(--border)] px-2 pt-1 pb-1.5 {expanded ? 'flex-1' : 'shrink-0'}" style="background: var(--background-deep);">
+  <div class="flex min-h-0 flex-col border-t border-[var(--border)] px-2 pt-1 pb-1.5 {expanded ? 'flex-1' : 'shrink-0'}" style="background: var(--background);">
     {#if buildErr}
       <div
         class="flex items-start gap-1.5 rounded border border-[var(--error)]/40 bg-[var(--error)]/10 px-2 py-1 text-[12px] text-[var(--error)]"
@@ -594,10 +594,10 @@
   </div>
 
 
-  <!-- 操作条:生成 / 填入 / 存模板 / 模板列表 -->
-  <div class="flex min-w-0 shrink-0 items-center gap-2 border-t border-[var(--border)] px-2 py-2" style="background: var(--background-elevated);">
+  <!-- 操作条:生成 / 填入 / 存模板 / 模板列表；py-2.5 保证底栏总高 57px，与快捷指令「运行」条同底座同高 -->
+  <div class="flex min-w-0 shrink-0 items-center gap-2 border-t border-[var(--border)] px-2 py-2.5" data-theme-target="background-deep" style="background: var(--background-deep);">
     <button
-      class="btn btn-primary generate-button"
+      class="btn btn-primary btn-primary-soft generate-button"
       disabled={building}
       title="按当前设置生成一帧(随机模式每次生成新样本)"
       onclick={() => doBuild()}
@@ -648,8 +648,8 @@
     </div>
     <!-- 滚动容器只占剩余宽度；内层不足时右对齐，超宽时从左侧起完整滚动。
          内层留 8px padding，容纳居中于标签右上角的删除按钮。 -->
-    <div use:templateWheel class="frame-template-strip min-w-0 flex-1 overflow-x-auto overflow-y-hidden -my-2">
-      <div class="flex w-max min-w-full items-center justify-end gap-2 p-2">
+    <div use:templateWheel class="frame-template-strip min-w-0 flex-1 overflow-x-auto overflow-y-hidden -my-2.5">
+      <div class="flex w-max min-w-full items-center justify-end gap-2 px-2 py-2.5">
         {#if tool.templates.length === 0}
           <span class="text-[12px] text-[var(--muted-foreground)]">暂无模板</span>
         {/if}
@@ -695,11 +695,11 @@
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
-    width: 64px;
-    height: 32px;
+    width: 84px;
+    height: 36px;
     padding: 0;
     font-size: 13px;
-    line-height: 20px;
+    line-height: 1;
   }
   .data-input {
     width: 100%;
