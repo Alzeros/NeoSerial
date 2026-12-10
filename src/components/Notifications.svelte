@@ -33,8 +33,8 @@
   }
   .error-stack, .toast-slot {
     position: absolute;
-    right: 12px;
-    width: min(460px, calc(100% - 24px));
+    right: 16px;
+    width: min(460px, calc(100% - 32px));
   }
   /* 右上角：搜索栏打开时整体下移，让开它的浮层；窗口很矮时在区域内滚动，不压到下方面板 */
   .error-stack {
@@ -46,7 +46,7 @@
     overflow-y: auto;
   }
   .notification-host.search-open .error-stack { top: 48px; max-height: calc(100% - 56px); }
-  /* 右下角：停止跟随时上移，让开「回到最新」按钮 */
-  .toast-slot { bottom: 12px; display: flex; justify-content: flex-end; }
-  .toast-slot.above-follow { bottom: 52px; }
+  /* 右下角：与日志行同一条右边界和底边界；停止跟随时上移，让开「回到最新」按钮 */
+  .toast-slot { bottom: 16px; display: flex; justify-content: flex-end; }
+  .toast-slot.above-follow { bottom: 56px; }
 </style>

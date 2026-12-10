@@ -878,7 +878,23 @@ input[type="text"],
   overflow-y: auto;       /* 独立垂直滚动：溢出只影响自身不外溢 */
   overflow-x: hidden;
   scrollbar-gutter: stable; /* 无滚动条时也预留槽位，切 Page 不改变表格列宽 */
-  padding-right: 2px;     /* 边界加固：滚动条轨道不遮挡最右侧文字 */
+  /* 表格通栏：行的悬停底色从面板左边缘一直铺到滚动条，不留左侧空白；
+     内容左边距放在首列单元格里(8px)，与右栏其它区块的左边界一致 */
+}
+
+/* 快捷指令行悬停底色通栏：表格行只能铺到滚动条左缘，右侧 8px 滚动条槽由根容器的伪元素补齐。
+   --row-top / --row-h 由 QuickCommands 在悬停和滚动时写入。 */
+.qc-root { position: relative; z-index: 0; }
+.qc-root::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: var(--row-top, -9999px);
+  height: var(--row-h, 0);
+  background: var(--overlay-hover);
+  pointer-events: none;
+  z-index: -1;
 }
 
 /* 脚本列表内的行：禁止挤压成一条线 */

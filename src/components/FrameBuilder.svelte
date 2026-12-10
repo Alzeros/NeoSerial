@@ -392,7 +392,7 @@
   </div>
 
   <!-- 表单区:独立滚动,不挤压底部预览/操作条 -->
-  <div class="flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-3 text-[13px] {expanded && preview ? 'hidden' : ''}">
+  <div class="flex-1 min-h-0 overflow-y-auto px-2 py-3 space-y-3 text-[13px] {expanded && preview ? 'hidden' : ''}">
   <!-- 展开全部 -->
 
     {#if secOpen.header}
@@ -545,7 +545,7 @@
   </div>
 
   <!-- 生成结果:只渲染算好的 preview,不在模板里现算切片(>64 字节时末段会越界) -->
-  <div class="flex min-h-0 flex-col border-t border-[var(--border)] px-4 pt-1 pb-1.5 {expanded ? 'flex-1' : 'shrink-0'}" style="background: var(--background-deep);">
+  <div class="flex min-h-0 flex-col border-t border-[var(--border)] px-2 pt-1 pb-1.5 {expanded ? 'flex-1' : 'shrink-0'}" style="background: var(--background-deep);">
     {#if buildErr}
       <div
         class="flex items-start gap-1.5 rounded border border-[var(--error)]/40 bg-[var(--error)]/10 px-2 py-1 text-[12px] text-[var(--error)]"
@@ -595,7 +595,7 @@
 
 
   <!-- 操作条:生成 / 填入 / 存模板 / 模板列表 -->
-  <div class="flex min-w-0 shrink-0 items-center gap-2 border-t border-[var(--border)] px-3 py-2" style="background: var(--background-elevated);">
+  <div class="flex min-w-0 shrink-0 items-center gap-2 border-t border-[var(--border)] px-2 py-2" style="background: var(--background-elevated);">
     <button
       class="btn btn-primary generate-button"
       disabled={building}

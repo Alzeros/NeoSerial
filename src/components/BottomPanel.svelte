@@ -268,8 +268,8 @@
 </script>
 
 <div class="border-t border-[var(--border)]" data-diagnostic-region="send-and-log" data-theme-target="background-elevated" style="background: var(--background-elevated);">
-  <!-- 工具条 + 输入行：共用同一水平 padding（px-5），保证六点边缘对齐 -->
-  <div class="px-5">
+  <!-- 工具条 + 输入行：共用同一水平 padding（px-4），保证六点边缘对齐 -->
+  <div class="px-4">
     <!-- 工具条：左 3 按钮（窄高，与右侧两行开关等高） + 右两行开关 -->
     <div class="flex items-center gap-2 pt-2 pb-2">
       <button data-m-clear class="btn btn-secondary flex-shrink-0 flex items-center justify-center btn-clear-hover" style="width: 72px; height: 56px; padding: 0;" onclick={clearLogLines}>清空</button>
@@ -357,7 +357,7 @@
   <div class="flex flex-col-reverse">
     {#if extraOpen}
       <!-- 第四排：日志保存 -->
-      <div class="flex items-center gap-3 px-5 pb-3">
+      <div class="flex items-center gap-3 px-4 pb-3">
         <button
           class="flex-1 min-w-0 h-10 rounded px-3 text-left text-sm cursor-pointer transition-colors flex items-center"
           style="background: var(--background-input); border: 1px solid var(--border); color: var(--muted-foreground);"
@@ -382,7 +382,7 @@
       </div>
 
       <!-- 第三排：文件发送（进度内置进按钮） -->
-      <div class="flex items-center gap-3 px-5 pb-3">
+      <div class="flex items-center gap-3 px-4 pb-3">
         <button
           class="flex-1 min-w-0 h-10 rounded px-3 text-left text-sm cursor-pointer transition-colors flex items-center"
           style="background: var(--background-input); border: 1px solid var(--border); color: var(--muted-foreground);"
@@ -417,7 +417,7 @@
     <!-- 折叠标题栏：左侧 3px 主色条提示可点，hover 时整条亮一点。
          显式底色 + 自定义选中色，避免半透明 hover 透出下方路径框、避免默认蓝选中色 -->
     <button
-      class="relative w-full flex items-center gap-1.5 px-5 py-1.5 text-[12px] text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--overlay-hover)] cursor-pointer transition-colors border-t border-[var(--border-subtle)] select-none"
+      class="relative w-full flex items-center gap-1.5 px-4 py-1.5 text-[12px] text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--overlay-hover)] cursor-pointer transition-colors border-t border-[var(--border-subtle)] select-none"
       style="background: var(--background-elevated);"
       onclick={() => (extraOpen = !extraOpen)}
       title={extraOpen ? '收起' : '展开文件发送 / 日志保存'}

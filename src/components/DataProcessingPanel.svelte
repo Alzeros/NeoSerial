@@ -40,7 +40,7 @@
   <!-- 与快捷指令 Page 栏一致：36px 页签行、左右 6px 留白、5px 滚动条槽。 -->
   <div data-data-tool-tabs-strip class="h-[41px] shrink-0 overflow-x-auto overflow-y-hidden"
     style="background: var(--background-elevated); box-shadow: inset 0 -1px 0 var(--border);">
-    <div class="flex h-9 w-max min-w-full items-center px-1.5">
+    <div class="flex h-9 w-max min-w-full items-center px-2">
       {#if visibleTools.length}
         <div data-data-tool-tabs role="group" aria-label="数据处理工具"
           class="inline-flex shrink-0 items-center gap-1">

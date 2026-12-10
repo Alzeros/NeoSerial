@@ -98,7 +98,7 @@
        tab 条里,三个 tab 共用),这里不再重复摆一个。
        输入框只压高度,底色/圆角/聚焦描边都沿用全局 input 样式(白底 + 6px 圆角),
        跟窗口里其他输入框一致;分隔线只在下面真有内容时画,不留一根悬着的线。 -->
-  <div class="flex items-center px-3 py-2 shrink-0" style={hasBody ? 'border-bottom: 1px solid var(--border);' : ''}>
+  <div class="flex items-center px-2 py-2 shrink-0" style={hasBody ? 'border-bottom: 1px solid var(--border);' : ''}>
     <input
       bind:this={searchEl}
       type="text"
@@ -123,7 +123,7 @@
             aria-selected={i === selectedIndex}
             tabindex="-1"
             data-idx={i}
-            class="suggest-row flex items-center gap-2 px-3 cursor-pointer select-none"
+            class="suggest-row flex items-center gap-2 px-2 cursor-pointer select-none"
             style="height: 30px; font-size: 13px; {i === selectedIndex ? 'background: var(--overlay-hover); box-shadow: inset 2px 0 0 var(--primary);' : ''}"
             onclick={() => selectRow(i)}
           >
@@ -147,14 +147,14 @@
         {/each}
       </div>
     {:else if emptyHint}
-      <div class="px-3 py-3 text-[12px]" style="color: var(--muted-foreground);">{emptyHint}</div>
+      <div class="px-2 py-3 text-[12px]" style="color: var(--muted-foreground);">{emptyHint}</div>
     {/if}
 
     {#if record}
       {@const entry = (selected as ManualEntry)}
       <!-- select-text:语法/参数/示例是要往别处抄的正文(全局默认不可选,见 app.css"文本选中范围")。
            tabindex="-1":点一下后 Ctrl+A 只圈这块(范围逻辑在 App.svelte 的 handleSelectAll) -->
-      <div tabindex="-1" class="overflow-y-auto outline-none px-3 py-3 text-[12px] leading-relaxed select-text" style="flex: 1 1 0%; min-height: 0; border-top: 1px solid var(--border); color: var(--foreground);">
+      <div tabindex="-1" class="overflow-y-auto outline-none px-2 py-3 text-[12px] leading-relaxed select-text" style="flex: 1 1 0%; min-height: 0; border-top: 1px solid var(--border); color: var(--foreground);">
         <div class="flex items-baseline gap-2 flex-wrap">
           <span class="text-[14px] font-semibold" style="font-family: var(--font-mono);">{record.command.trim()}</span>
           <span style="color: var(--muted-foreground);">{displayName(record, 60)}</span>

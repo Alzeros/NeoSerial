@@ -751,7 +751,7 @@
       style="font-family: var(--log-font-family); font-size: var(--log-font-size);">00000000</span>
   {/if}
   {#if showLogTools}
-    <div class="flex shrink-0 items-center gap-3 border-b border-[var(--border)] px-3 py-1 text-[12px] text-[var(--muted-foreground)]" style="background: var(--background-elevated);">
+    <div class="flex shrink-0 items-center gap-3 border-b border-[var(--border)] px-4 py-1 text-[12px] text-[var(--muted-foreground)]" style="background: var(--background-elevated);">
       <button data-log-tools-toggle aria-expanded={toolsOpen} class="cursor-pointer hover:text-[var(--foreground)]" onclick={() => toolsOpen = !toolsOpen}>{toolsOpen ? '收起工具' : '筛选 / 工具'}</button>
       <span class="tabular-nums">{filtering ? `显示 ${renderedLines.length} / ${retainedLines.length} 条` : `${retainedLines.length} 条`}</span>
       {#if paused.value}<span>已暂停显示</span>{/if}
@@ -765,7 +765,7 @@
       onclearSelection={() => selectedLines = []} onmark={addMarker} oncopy={copySnippet} onsave={saveSnippet} />
   {/if}
   {#if evictedCount > 0}
-    <div data-log-eviction class="flex shrink-0 items-center gap-2 px-3 py-1 text-[11px] text-[var(--muted-foreground)]" style="background: var(--background-elevated);">
+    <div data-log-eviction class="flex shrink-0 items-center gap-2 px-4 py-1 text-[11px] text-[var(--muted-foreground)]" style="background: var(--background-elevated);">
       <span>缓存达到上限，已淘汰 {evictedCount.toLocaleString()} 条最旧记录；存盘文件不受影响。</span>
       <button aria-label="关闭缓存淘汰提示" class="ml-auto cursor-pointer" onclick={() => evictionBaseline = logActivity.evicted}>×</button>
     </div>
@@ -906,7 +906,7 @@
   {/if}
 
   {#if !autoScroll.value}
-    <button data-log-follow class="absolute bottom-3 right-4 z-10 rounded-md border border-[var(--border)] px-3 py-1.5 text-[12px] shadow-sm cursor-pointer" style="background: var(--background-elevated); color: var(--primary);" title="回到底部并恢复跟随；不解除暂停显示，新增条数包含被筛选隐藏的记录" onclick={returnToLatest}>
+    <button data-log-follow class="absolute bottom-4 right-4 z-10 rounded-md border border-[var(--border)] px-3 py-1.5 text-[12px] shadow-sm cursor-pointer" style="background: var(--background-elevated); color: var(--primary);" title="回到底部并恢复跟随；不解除暂停显示，新增条数包含被筛选隐藏的记录" onclick={returnToLatest}>
       {unreadCount > 0 ? `${unreadCount.toLocaleString()} 条新日志 · ` : ''}回到最新 ↓
     </button>
   {/if}

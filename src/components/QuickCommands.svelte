@@ -54,6 +54,53 @@
     return Array.from(tbodyEl?.querySelectorAll('tr[data-row]') ?? []) as HTMLElement[];
   }
 
+  // ---- 行悬停底色通栏 ----
+  // 表格行本身只能铺到滚动条左缘，右侧 8px（滚动条槽）由根容器的伪元素补齐（见 app.css .qc-root::after）。
+  // 位置按悬停行的实际矩形算，并夹在列表可视区内；滚动时同步。
+  let rootEl: HTMLDivElement | null = null;
+  let listEl: HTMLDivElement | null = null;
+  let hoveredRow: HTMLTableRowElement | null = null;
+
+  function syncRowBand() {
+    if (!rootEl) return;
+    if (!hoveredRow || !hoveredRow.isConnected || !listEl) {
+      rootEl.style.removeProperty('--row-top');
+      rootEl.style.removeProperty('--row-h');
+      return;
+    }
+    const root = rootEl.getBoundingClientRect();
+    const list = listEl.getBoundingClientRect();
+    const row = hoveredRow.getBoundingClientRect();
+    const top = Math.max(row.top, list.top);
+    const bottom = Math.min(row.bottom, list.bottom);
+    rootEl.style.setProperty('--row-top', `${top - root.top}px`);
+    rootEl.style.setProperty('--row-h', `${Math.max(0, bottom - top)}px`);
+  }
+
+  function onRowsOver(e: MouseEvent) {
+    const row = (e.target as HTMLElement).closest<HTMLTableRowElement>('tr[data-row]');
+    if (row === hoveredRow) return;
+    hoveredRow = row;
+    syncRowBand();
+  }
+
+  function onRowsLeave() {
+    hoveredRow = null;
+    syncRowBand();
+  }
+
+  // 用原生监听而不是模板属性：模板上的 mouseover 会多出一条"缺少 focus 事件"的无障碍告警。
+  $effect(() => {
+    const body = tbodyEl;
+    if (!body) return;
+    body.addEventListener('mouseover', onRowsOver);
+    body.addEventListener('mouseleave', onRowsLeave);
+    return () => {
+      body.removeEventListener('mouseover', onRowsOver);
+      body.removeEventListener('mouseleave', onRowsLeave);
+    };
+  });
+
   function onPointerDown(e: PointerEvent, index: number) {
     if (!orderMode.value) return;
     if (e.button !== 0) return;
@@ -506,7 +553,7 @@
   }
 }} />
 
-<div class="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
+<div class="qc-root flex h-full min-h-0 flex-1 flex-col overflow-hidden" bind:this={rootEl}>
   <!-- 模块切换栏：预置功能标题，文字风格（非 tag），当前项加粗+下划线区分。
        仅多个快捷指令模块时显示;当前只有"快捷指令"一个,与顶部 view tab 重名,藏掉避免重复。
        data_processing 不在这一层出现(走顶层「数据处理」页签)。 -->
@@ -531,7 +578,7 @@
   <!-- 不限页数:页签多到排不下时横向滚动,"+"按钮固定末尾(shrink-0)不被挤掉 -->
   <!-- 26px 页签胶囊放在 36px 行内，另留 5px 滚动条槽，避免遮挡页签底部。 -->
   <div data-page-tabs use:pageTabWheel class="h-[41px] shrink-0 overflow-x-auto overflow-y-hidden" style="box-shadow: inset 0 -1px 0 var(--border);">
-    <div data-page-tabs-row class="flex h-9 w-max min-w-full items-center px-1.5">
+    <div data-page-tabs-row class="flex h-9 w-max min-w-full items-center px-2">
       <div role="group" aria-label="快捷指令页签" class="inline-flex shrink-0 items-center gap-1">
         {#each currentModulePages() as page, i}
           <button
@@ -557,13 +604,13 @@
   </div>
 
   <!-- 命令序列表格（独立滚动，不撑开外部布局） -->
-  <div class="script-list" style="--qc-font-size: {qcFontSize}px; --qc-input-height: {qcInputHeight}px; --qc-row-gap: {qcRowGap}px;{qcFontFamily !== 'default' ? ` --qc-font-family: ${qcFontFamily};` : ''}">
+  <div class="script-list" bind:this={listEl} onscroll={syncRowBand} style="--qc-font-size: {qcFontSize}px; --qc-input-height: {qcInputHeight}px; --qc-row-gap: {qcRowGap}px;{qcFontFamily !== 'default' ? ` --qc-font-family: ${qcFontFamily};` : ''}">
     <table class="w-full text-[13px] table-fixed">
       <thead class="sticky top-0" style="background: var(--background-elevated);">
         <tr class="text-[var(--muted-foreground)]">
-          <th class="w-7 px-0.5 py-1 text-center font-medium">
+          <th class="w-8 pl-2 pr-1 py-1 text-left font-medium">
             <button
-              class="w-full rounded-md px-0.5 py-0.5 text-[12px] font-medium transition-colors whitespace-nowrap {(currentModulePages()[activeScriptPage.value]?.commands.every((c: any) => c.enabled) ?? false)
+              class="inline-flex w-5 h-5 items-center justify-center rounded-md text-[12px] font-medium transition-colors whitespace-nowrap {(currentModulePages()[activeScriptPage.value]?.commands.every((c: any) => c.enabled) ?? false)
                 ? 'bg-[var(--primary)] text-[var(--primary-foreground)]'
                 : 'text-[var(--muted-foreground)] hover:bg-[var(--overlay-hover)]'}"
               title="全选/取消选中"
@@ -616,7 +663,7 @@
             class="border-t border-[var(--border-subtle)] hover:bg-[var(--overlay-hover)]"
             oncontextmenu={(e) => handleRowContextMenu(e, cmd)}
           >
-            <td class="px-0.5 py-1 text-center text-[var(--muted-foreground)]">
+            <td class="pl-2 pr-1 py-1 text-left text-[var(--muted-foreground)]">
               {#if orderMode.value}
                 <span
                   class="select-none cursor-grab inline-flex items-center justify-center w-5 h-5 rounded-md border border-[var(--primary)] bg-[var(--primary)]/10 text-[var(--primary)] text-[12px] font-bold transition-colors hover:bg-[var(--primary)]/20"
@@ -682,7 +729,7 @@
       <!-- 第 N+1 行：大 + 号，点击新增一行 -->
       <tfoot>
         <tr>
-          <td colspan="6" class="px-1 py-1">
+          <td colspan="6" class="px-2 py-1">
             <button
               data-add-row
               class="w-full py-1 text-[13px] font-medium text-[var(--muted-foreground)] hover:bg-[var(--primary)]/10 hover:text-[var(--primary)] border border-dashed border-[var(--border)] hover:border-[var(--primary)] cursor-pointer transition-colors rounded-md"
@@ -698,9 +745,9 @@
   <!-- 执行控制：两层布局，上弱（次级操作）下强（主操作），两层左右缘对齐 -->
   <div class="border-t border-[var(--border)]" style="background: var(--background-elevated);">
     <!-- 第一层：次级操作（ghost 文字按钮 + 调整顺序开关） -->
-    <div class="flex items-center gap-2 px-3 py-2">
+    <div class="flex items-center gap-2 px-2 py-2">
       <button
-        class="h-7 -ml-2 px-3 rounded-md text-[12px] font-medium border border-[var(--border-strong)] bg-[var(--background-input)] text-[var(--foreground-secondary)] hover:text-[var(--foreground)] hover:border-[var(--primary)] transition-colors"
+        class="h-7 px-3 rounded-md text-[12px] font-medium border border-[var(--border-strong)] bg-[var(--background-input)] text-[var(--foreground-secondary)] hover:text-[var(--foreground)] hover:border-[var(--primary)] transition-colors"
         onclick={handleSaveConfig}
       >另存为</button>
       <button
@@ -721,7 +768,7 @@
     <!-- 两层分割线 -->
     <div class="border-t border-[var(--border-subtle)]"></div>
     <!-- 第二层：主操作（运行 + 状态区 + 参数组），底座底色 -->
-    <div class="relative flex items-center gap-3 px-3 py-2.5" data-theme-target="background-deep" style="background: var(--background-deep);">
+    <div class="relative flex items-center gap-3 px-2 py-2.5" data-theme-target="background-deep" style="background: var(--background-deep);">
       {#if scriptRunning.value}
         <button
           class="btn btn-danger-solid h-9 leading-none inline-flex items-center gap-1.5"

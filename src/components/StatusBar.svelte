@@ -69,7 +69,7 @@
   });
 </script>
 
-<div class="flex min-w-0 items-center gap-3 border-t border-[var(--border)] px-5 py-1.5" data-theme-target="background-elevated" style="background: var(--background-elevated);">
+<div class="flex min-w-0 items-center gap-3 border-t border-[var(--border)] px-4 py-1.5" data-theme-target="background-elevated" style="background: var(--background-elevated);">
   <!-- 连接状态：已连接 + 正在收发时圆点呼吸 -->
   <span class="flex items-center gap-2 text-[13px] leading-none">
     <span

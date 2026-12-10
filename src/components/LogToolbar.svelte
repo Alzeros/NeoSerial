@@ -30,7 +30,7 @@
   } = $props();
 </script>
 
-<div data-log-tools class="tools border-b border-[var(--border)] px-3 py-2" style="background: var(--background-elevated);">
+<div data-log-tools class="tools border-b border-[var(--border)] px-4 py-2" style="background: var(--background-elevated);">
   <div class="tool-row">
     <label data-log-direction>方向
       <CustomSelect bind:value={filter.direction} options={directionOptions} width="100px" />
