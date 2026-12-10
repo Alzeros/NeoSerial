@@ -1,7 +1,8 @@
 <script lang="ts">
   import { tick, onMount } from 'svelte';
+  import { BookOpen, Search, Settings2, X } from 'lucide-svelte';
   import { commandIndex, ensureCommandIndexLoaded } from '$lib/commandIndex.svelte';
-  import { cachedSettings, requestSuggestFill } from '$lib/stores';
+  import { cachedSettings, requestSuggestFill, settingsRequest } from '$lib/stores';
   import {
     buildManualEntries,
     displayName,
@@ -28,16 +29,20 @@
   const results = $derived(searchCommands(searchQuery, manualEntries));
   const selected = $derived(results[selectedIndex] ?? null);
 
-  // 结果区没东西时的一行提示:只在真的有问题时出(没索引/手册全关/搜不到)。
-  // 空手进来不出——搜索框的 placeholder 已经把用法说了,底下再摆一句是重复。
-  const emptyHint = $derived.by((): string | null => {
+  const enabledDocCount = $derived(new Set(manualEntries.map((e) => e.primary.document_id)).size);
+
+  function openSuggestSettings() {
+    settingsRequest.section = 'extensions';
+    settingsRequest.extModule = 'suggest';
+  }
+
+  // 空态类型：无索引 / 手册全关 / 无匹配 / 待输入
+  const emptyState = $derived.by((): 'no-index' | 'no-docs' | 'no-match' | 'idle' | null => {
     if (results.length) return null;
-    if (!commandIndex.commands.length) return '还没有指令索引。点右上角齿轮填知识库地址,再刷新指令库。';
-    if (!manualEntries.length) return '参与联想的手册都关掉了。点右上角齿轮勾选要用的手册。';
-    return searchQuery.trim() ? '无匹配指令。换个更短或更通用的词试试。' : null;
+    if (!commandIndex.commands.length) return 'no-index';
+    if (!manualEntries.length) return 'no-docs';
+    return searchQuery.trim() ? 'no-match' : 'idle';
   });
-  /** 搜索框下面是否有内容(决定要不要画那条分隔线) */
-  const hasBody = $derived(results.length > 0 || emptyHint !== null);
 
   // 结果集变化(新搜索/输入)时选回第一条,来源复位。读 results.length 触发。
   let prevLen = -1;
@@ -94,22 +99,31 @@
 </script>
 
 <div class="flex flex-col h-full min-h-0">
-  <!-- 搜索框:模糊搜 command/name/summary。去设置的齿轮在面板右上角(ScriptSequencer 的
-       tab 条里,三个 tab 共用),这里不再重复摆一个。
-       输入框只压高度,底色/圆角/聚焦描边都沿用全局 input 样式(白底 + 6px 圆角),
-       跟窗口里其他输入框一致;分隔线只在下面真有内容时画,不留一根悬着的线。 -->
-  <div class="flex items-center px-2 py-2 shrink-0" style={hasBody ? 'border-bottom: 1px solid var(--border);' : ''}>
-    <input
-      bind:this={searchEl}
-      type="text"
-      class="flex-1 min-w-0"
-      style="height: 32px; padding: 0 10px;"
-      placeholder="搜索指令或功能(如 mqtt、信号、CSQ)…"
-      title="↑↓ 选中,Enter 把指令填入发送框"
-      spellcheck="false"
-      bind:value={searchQuery}
-      onkeydown={handleSearchKey}
-    />
+  <!-- 搜索栏：模糊搜 command/name/summary；内置搜索图标与清空按钮 -->
+  <div class="flex items-center px-2 py-2 shrink-0 border-b border-[var(--border)]">
+    <div class="cmd-search-box">
+      <Search size={14} class="shrink-0 text-[var(--muted-foreground)] opacity-75" />
+      <input
+        bind:this={searchEl}
+        type="text"
+        style="flex: 1 1 0%; min-width: 0; height: 100%; border: none; border-radius: 0; background: transparent; padding: 0; box-shadow: none;"
+        placeholder="搜索指令、功能或关键词（如 AT+CSQ、MQTT、信号）"
+        title="↑↓ 选中，Enter 将指令填入发送框"
+        spellcheck="false"
+        bind:value={searchQuery}
+        onkeydown={handleSearchKey}
+      />
+      {#if searchQuery}
+        <button
+          type="button"
+          class="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--muted-foreground)] hover:bg-[var(--overlay-hover)] hover:text-[var(--foreground)] cursor-pointer transition-colors"
+          title="清空搜索"
+          aria-label="清空搜索"
+          onmousedown={(e) => e.preventDefault()}
+          onclick={() => { searchQuery = ''; searchEl?.focus(); }}
+        ><X size={13} /></button>
+      {/if}
+    </div>
   </div>
 
   <!-- 结果列表 + 详情:上下堆叠(避免左右分栏在窄面板里挤压),各自独立滚动 -->
@@ -146,8 +160,42 @@
           </div>
         {/each}
       </div>
-    {:else if emptyHint}
-      <div class="px-2 py-3 text-[12px]" style="color: var(--muted-foreground);">{emptyHint}</div>
+    {:else if emptyState}
+      <div class="flex flex-1 flex-col items-center justify-center px-6 pb-8 text-center select-none">
+        <div
+          class="mb-3 flex h-10 w-10 items-center justify-center rounded-lg"
+          style="background: color-mix(in srgb, var(--foreground) 5%, transparent); color: var(--muted-foreground);"
+        >
+          {#if emptyState === 'no-match'}
+            <Search size={19} strokeWidth={1.75} />
+          {:else}
+            <BookOpen size={19} strokeWidth={1.75} />
+          {/if}
+        </div>
+        {#if emptyState === 'no-index'}
+          <div class="text-[13px] font-medium text-[var(--foreground-secondary)]">尚未加载指令库</div>
+          <p class="mt-1.5 max-w-[270px] text-[12px] leading-relaxed text-[var(--muted-foreground)]">
+            配置知识库地址并刷新后，可在此检索 AT 指令语法与示例。
+          </p>
+          <button type="button" class="tool-btn mt-4" onclick={openSuggestSettings}><Settings2 size={13} />配置指令库</button>
+        {:else if emptyState === 'no-docs'}
+          <div class="text-[13px] font-medium text-[var(--foreground-secondary)]">未启用任何指令手册</div>
+          <p class="mt-1.5 max-w-[270px] text-[12px] leading-relaxed text-[var(--muted-foreground)]">
+            请在设置中勾选需要参与检索的手册。
+          </p>
+          <button type="button" class="tool-btn mt-4" onclick={openSuggestSettings}><Settings2 size={13} />选择手册</button>
+        {:else if emptyState === 'no-match'}
+          <div class="text-[13px] font-medium text-[var(--foreground-secondary)]">未找到匹配的指令</div>
+          <p class="mt-1.5 max-w-[270px] text-[12px] leading-relaxed text-[var(--muted-foreground)]">
+            请尝试缩短关键词或更换更通用的描述。
+          </p>
+        {:else}
+          <div class="text-[13px] font-medium text-[var(--foreground-secondary)]">检索 AT 指令手册</div>
+          <p class="mt-1.5 max-w-[280px] text-[12px] leading-relaxed text-[var(--muted-foreground)]">
+            已载入 {enabledDocCount} 本手册 · 共 {manualEntries.length} 条指令，按 Enter 可将选中指令填入发送框。
+          </p>
+        {/if}
+      </div>
     {/if}
 
     {#if record}
@@ -168,7 +216,7 @@
         {/if}
 
         {#if record.parameters.length}
-          <div class="mt-2 font-medium" style="color: var(--muted-foreground);">参数 <span class="font-normal">(* 必选)</span></div>
+          <div class="mt-2 font-medium" style="color: var(--muted-foreground);">参数 <span class="font-normal">（* 必选）</span></div>
           <div class="overflow-y-auto" style="max-height: 240px;">
             {#each record.parameters as p}
               <div class="flex gap-2 py-0.5" style="border-top: 1px solid var(--border-subtle);">
@@ -180,7 +228,7 @@
         {/if}
 
         {#if record.example.trim()}
-          <div class="mt-2 font-medium" style="color: var(--muted-foreground);">示例 <span class="font-normal">(点指令填入输入框)</span></div>
+          <div class="mt-2 font-medium" style="color: var(--muted-foreground);">示例 <span class="font-normal">（点击指令填入发送框）</span></div>
           <div class="flex flex-col gap-0.5 items-start">
             {#each exampleLines(record.example) as ex}
               {#if ex.fillable}
@@ -215,9 +263,9 @@
         {/if}
 
         <div class="mt-2 flex flex-wrap items-center gap-x-2 gap-y-0.5" style="color: var(--muted-foreground);">
-          <span>来源:{docTitle(commandIndex.documents, record.document_id)}{record.page_no != null ? ` · 第 ${record.page_no} 页` : ''}</span>
+          <span>来源：{docTitle(commandIndex.documents, record.document_id)}{record.page_no != null ? ` · 第 ${record.page_no} 页` : ''}</span>
           {#if entry.alsoIn.length}
-            <span>也见于:</span>
+            <span>也见于：</span>
             {#each [entry.primary, ...entry.alsoIn] as rec, si}
               {#if si !== sourceIndex}
                 <button
@@ -236,6 +284,23 @@
 </div>
 
 <style>
+  .cmd-search-box {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 1 1 0%;
+    min-width: 0;
+    height: 32px;
+    padding: 0 10px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--background-input);
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  }
+  .cmd-search-box:focus-within {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 3px var(--focus-ring);
+  }
   .suggest-row:hover {
     background: var(--overlay-hover);
   }

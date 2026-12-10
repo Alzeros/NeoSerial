@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { Activity, Settings2 } from 'lucide-svelte';
+  import { settingsRequest } from '$lib/stores';
   import {
     clearMcpCallLog,
     getMcpCallLog,
@@ -102,8 +104,22 @@
     style="flex: 1 1 0%; min-height: 0;"
   >
     {#if records.length === 0}
-      <div class="px-4 py-3 text-[12px]" style="color: var(--muted-foreground);">
-        agent 经 MCP 调用工具(list_ports / connect / send …)时,这里实时显示每次调用的工具、入参、结果与耗时。
+      <div class="flex h-full flex-col items-center justify-center px-6 pb-8 text-center select-none">
+        <div
+          class="mb-3 flex h-10 w-10 items-center justify-center rounded-lg"
+          style="background: color-mix(in srgb, var(--foreground) 5%, transparent); color: var(--muted-foreground);"
+        >
+          <Activity size={19} strokeWidth={1.75} />
+        </div>
+        <div class="text-[13px] font-medium text-[var(--foreground-secondary)]">暂无 MCP 调用记录</div>
+        <p class="mt-1.5 max-w-[280px] text-[12px] leading-relaxed text-[var(--muted-foreground)]">
+          当 AI 客户端通过 MCP 调用串口工具时，将在此实时记录工具名称、参数、结果与耗时。
+        </p>
+        <button
+          type="button"
+          class="tool-btn mt-4"
+          onclick={() => { settingsRequest.section = 'extensions'; settingsRequest.extModule = 'mcp'; }}
+        ><Settings2 size={13} />查看接入配置</button>
       </div>
     {:else}
       <table class="w-full text-[12px]" style="table-layout: fixed;">
