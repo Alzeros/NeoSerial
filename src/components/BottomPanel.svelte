@@ -21,6 +21,7 @@
   } from '$lib/stores';
   import { openFileDialog, saveFileDialog, sendFile, sendHistoryPush, startLogging, stopLogging, getLoggingStatus, onLoggingChanged, type LoggingStatus } from '$lib/tauri';
   import { onMount, tick } from 'svelte';
+  import { Pause, Play, Send, SlidersHorizontal, Trash2 } from 'lucide-svelte';
   import SendSuggest from '$components/SendSuggest.svelte';
   import { notifyError } from '$lib/notifications.svelte';
 
@@ -265,62 +266,89 @@
   $effect(() => {
     if (!showFileLogPanel) extraOpen = false;
   });
+
+  // 选项弹层：点外面或按 Esc 收起
+  let optionsOpen = $state(false);
+  let optionsEl = $state<HTMLDivElement | undefined>();
+  function closeOptionsOnOutside(e: MouseEvent) {
+    if (optionsOpen && optionsEl && !optionsEl.contains(e.target as Node)) optionsOpen = false;
+  }
 </script>
 
+<svelte:window onmousedown={closeOptionsOnOutside} onkeydown={(e) => { if (e.key === 'Escape') optionsOpen = false; }} />
+
 <div class="border-t border-[var(--border)]" data-diagnostic-region="send-and-log" data-theme-target="background-elevated" style="background: var(--background-elevated);">
-  <!-- 工具条 + 输入行：共用同一水平 padding（px-4），保证六点边缘对齐 -->
+  <!-- 选项行 + 输入行：共用同一水平 padding（px-4） -->
   <div class="px-4">
-    <!-- 工具条：左 3 按钮（窄高，与右侧两行开关等高） + 右两行开关 -->
-    <div class="flex items-center gap-2 pt-2 pb-2">
-      <button data-m-clear class="btn btn-secondary flex-shrink-0 flex items-center justify-center btn-clear-hover" style="width: 72px; height: 56px; padding: 0;" onclick={clearLogLines}>清空</button>
+    <!-- 选项行：日志操作在左，发送 Ctrl-Z 和选项按钮在右；与上下留白对称（8px），左右与输入行 16px 齐平 -->
+    <div class="flex items-center gap-1.5 py-2">
+      <button data-m-clear class="tool-btn tool-btn-danger" onclick={clearLogLines}><Trash2 size={13} />清空日志</button>
       {#if paused.value}
-        <button data-m-pause class="btn btn-primary flex-shrink-0 flex items-center justify-center" style="width: 72px; height: 56px; padding: 0;" onclick={() => (paused.value = false)}>继续</button>
+        <button data-m-pause class="tool-btn tool-btn-active" onclick={() => (paused.value = false)}><Play size={13} />继续</button>
       {:else}
-        <button data-m-pause class="btn btn-secondary flex-shrink-0 flex items-center justify-center" style="width: 72px; height: 56px; padding: 0;" onclick={() => (paused.value = true)} disabled={!connected.value}>暂停</button>
+        <button data-m-pause class="tool-btn" onclick={() => (paused.value = true)} disabled={!connected.value}><Pause size={13} />暂停</button>
       {/if}
-      <button class="btn btn-secondary flex-shrink-0 flex flex-col items-center justify-center gap-0.5" style="width: 72px; height: 56px; padding: 0; line-height: 1.1;" onclick={handleSendCtrlZ} disabled={!connected.value}>
-        <span>发送</span>
-        <span>Ctrl-Z</span>
-      </button>
-      <div class="ml-auto flex flex-col gap-0 flex-shrink-0">
-        <div class="flex items-center gap-4 h-8">
-          <label data-m-lineidx class="switch flex-shrink-0 min-w-[96px]">
-            <input type="checkbox" bind:checked={showLineIndex.value} />
-            <span class="switch-track"></span>
-            <span class="switch-label">行号</span>
-          </label>
-          <label data-m-hexdisp class="switch flex-shrink-0 min-w-[96px]">
-            <input type="checkbox" checked={displayMode.value === 'hex'} onchange={(e) => (displayMode.value = (e.target as HTMLInputElement).checked ? 'hex' : 'ascii')} />
-            <span class="switch-track"></span>
-            <span class="switch-label">HEX显示</span>
-          </label>
-          <label data-m-hexsend class="switch flex-shrink-0 min-w-[96px]">
-            <input type="checkbox" bind:checked={hexSend.value} />
-            <span class="switch-track"></span>
-            <span class="switch-label">HEX发送</span>
-          </label>
-        </div>
-        <div class="flex items-center gap-4 h-8">
-          <label data-m-ts class="switch flex-shrink-0 min-w-[96px]">
-            <input type="checkbox" bind:checked={showTimestamp.value} />
-            <span class="switch-track"></span>
-            <span class="switch-label">时间戳</span>
-          </label>
-          <label data-m-crlf class="switch flex-shrink-0 min-w-[96px]">
-            <input type="checkbox" checked={lineEnding.value === 'Crlf'} onchange={(e) => lineEnding.value = (e.target as HTMLInputElement).checked ? 'Crlf' : 'None'} />
-            <span class="switch-track"></span>
-            <span class="switch-label">回车换行</span>
-          </label>
-          <label data-m-logsend class="switch flex-shrink-0 min-w-[96px]">
-            <input type="checkbox" bind:checked={logSendContent.value} />
-            <span class="switch-track"></span>
-            <span class="switch-label">记录发送</span>
-          </label>
+
+      <div class="ml-auto flex items-center gap-1.5">
+        <button
+          class="tool-btn"
+          onclick={handleSendCtrlZ}
+          disabled={!connected.value}
+          title="发送 Ctrl-Z (0x1A)，结束文件或短信正文发送"
+        ><Send size={13} />发送 Ctrl-Z</button>
+        <div class="tool-sep" aria-hidden="true"></div>
+        <div class="relative" bind:this={optionsEl}>
+          <button type="button" class="tool-btn" aria-expanded={optionsOpen} onclick={() => (optionsOpen = !optionsOpen)}><SlidersHorizontal size={13} />选项</button>
+          {#if optionsOpen}
+            <div
+              class="absolute right-0 bottom-full mb-1 z-[300] w-[320px] rounded-[var(--radius)] border p-2"
+              style="background: var(--background-elevated); border-color: var(--border); box-shadow: var(--shadow-lg);"
+            >
+              <div class="px-2 pt-1 pb-0.5 text-[11px] text-[var(--muted-foreground)]">显示</div>
+              <label data-m-lineidx class="switch flex w-full items-center gap-2 rounded px-2 h-8 hover:bg-[var(--overlay-hover)]">
+                <input type="checkbox" bind:checked={showLineIndex.value} />
+                <span class="switch-track"></span>
+                <span class="switch-label w-16">行号</span>
+                <span class="text-[12px] text-[var(--muted-foreground)]">日志行前显示序号</span>
+              </label>
+              <label data-m-ts class="switch flex w-full items-center gap-2 rounded px-2 h-8 hover:bg-[var(--overlay-hover)]">
+                <input type="checkbox" bind:checked={showTimestamp.value} />
+                <span class="switch-track"></span>
+                <span class="switch-label w-16">时间戳</span>
+                <span class="text-[12px] text-[var(--muted-foreground)]">每行显示到达时间</span>
+              </label>
+              <label data-m-hexdisp class="switch flex w-full items-center gap-2 rounded px-2 h-8 hover:bg-[var(--overlay-hover)]">
+                <input type="checkbox" checked={displayMode.value === 'hex'} onchange={(e) => (displayMode.value = (e.target as HTMLInputElement).checked ? 'hex' : 'ascii')} />
+                <span class="switch-track"></span>
+                <span class="switch-label w-16">HEX显示</span>
+                <span class="text-[12px] text-[var(--muted-foreground)]">日志以十六进制显示</span>
+              </label>
+              <div class="px-2 pt-2 pb-0.5 text-[11px] text-[var(--muted-foreground)]">发送</div>
+              <label data-m-hexsend class="switch flex w-full items-center gap-2 rounded px-2 h-8 hover:bg-[var(--overlay-hover)]">
+                <input type="checkbox" bind:checked={hexSend.value} />
+                <span class="switch-track"></span>
+                <span class="switch-label w-16">HEX发送</span>
+                <span class="text-[12px] text-[var(--muted-foreground)]">输入框内容按十六进制发送</span>
+              </label>
+              <label data-m-crlf class="switch flex w-full items-center gap-2 rounded px-2 h-8 hover:bg-[var(--overlay-hover)]">
+                <input type="checkbox" checked={lineEnding.value === 'Crlf'} onchange={(e) => lineEnding.value = (e.target as HTMLInputElement).checked ? 'Crlf' : 'None'} />
+                <span class="switch-track"></span>
+                <span class="switch-label w-16">回车换行</span>
+                <span class="text-[12px] text-[var(--muted-foreground)]">发送后追加 CR LF</span>
+              </label>
+              <label data-m-logsend class="switch flex w-full items-center gap-2 rounded px-2 h-8 hover:bg-[var(--overlay-hover)]">
+                <input type="checkbox" bind:checked={logSendContent.value} />
+                <span class="switch-track"></span>
+                <span class="switch-label w-16">记录发送</span>
+                <span class="text-[12px] text-[var(--muted-foreground)]">把发送的内容写进日志</span>
+              </label>
+            </div>
+          {/if}
         </div>
       </div>
     </div>
 
-    <!-- 发送输入（输入框始终可输入，仅发送按钮在未连接时禁用）；与上方工具条同容器同 padding -->
+    <!-- 输入行：输入框 + 发送。输入框与下方文件发送、日志保存的路径框同宽，三者右缘对齐 -->
     <div class="flex items-center gap-3 pb-2">
       <!-- 相对定位容器只包输入框:联想弹层贴输入框上方、与输入框同宽 -->
       <div class="relative" style="flex:1 1 0%;min-width:0;">
@@ -331,10 +359,17 @@
           enabled={cachedSettings.value?.command_index?.suggest_enabled ?? true}
           onAccept={handleSuggestAccept}
         />
+        {#if hexSend.value}
+          <!-- HEX发送 收在弹层里，开启时在输入框里常显标记，免得模式被藏起来 -->
+          <span
+            class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 rounded px-1 text-[10px] font-semibold leading-[16px]"
+            style="background: color-mix(in srgb, var(--primary) 14%, transparent); color: var(--primary); font-family: var(--font-mono);"
+          >HEX</span>
+        {/if}
         <input
           bind:this={inputEl}
           type="text"
-          style="width:100%;height:40px;"
+          style="width:100%;height:40px;{hexSend.value ? 'padding-left:50px;' : ''}"
           placeholder="输入要发送的内容..."
           bind:value={sendText.value}
           onkeydown={handleKeydown}

@@ -476,6 +476,59 @@ textarea:focus-visible {
   box-shadow: 0 0 0 3px var(--focus-ring);
 }
 
+/* 工具按钮(发送区操作行):复用页签胶囊的浅底语言 + 轻图标,28px 高无描边,
+   有明确按键范围又不与输入框抢边框;危险操作悬停浅红底红字,激活/展开态淡主色底 */
+.tool-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: color-mix(in srgb, var(--foreground) 6%, transparent);
+  color: var(--foreground-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.tool-btn svg {
+  flex-shrink: 0;
+  opacity: 0.82;
+  transition: opacity 0.15s ease;
+}
+.tool-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--foreground) 10%, transparent);
+  color: var(--foreground);
+}
+.tool-btn:hover:not(:disabled) svg,
+.tool-btn-active svg,
+.tool-btn[aria-expanded="true"] svg {
+  opacity: 1;
+}
+.tool-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.tool-btn-danger:hover:not(:disabled) {
+  background: var(--danger-overlay);
+  color: var(--error);
+}
+.tool-btn-active,
+.tool-btn-active:hover:not(:disabled),
+.tool-btn[aria-expanded="true"],
+.tool-btn[aria-expanded="true"]:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  color: var(--primary);
+}
+.tool-sep {
+  width: 1px;
+  height: 14px;
+  background: var(--border);
+  margin: 0 2px;
+  flex-shrink: 0;
+}
+
 /* 页签胶囊(快捷指令 Page / 数据处理工具):无描边无阴影,每页一块淡底以看出各自范围;
    选中态由 aria-pressed 驱动。底色用 color-mix 按主题色生成,深浅主题通用 */
 .tab-chip {

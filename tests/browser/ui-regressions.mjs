@@ -70,21 +70,20 @@ await withHeadlessBrowser(async ({ call, evaluate, until, click, fresh, delay, s
   assert.equal(await evaluate(`document.querySelectorAll('tr[data-row] td:last-child button:not([data-add-row]):not(:disabled)').length`), 0, 'row sends stay disabled while disconnected');
   assert.equal(await evaluate(`Boolean(document.querySelector('.send-panel,[data-send-panel]'))`), false, 'no leftover regrouped send panel');
 
+  assert.equal(await evaluate(`document.querySelector('[data-m-lineidx]')===null`), true, 'switches stay out of the toolbar until options open');
+  await click('选项');
   const switches = await evaluate(`(()=>{
     const panel=document.querySelector('[data-m-clear]').closest('[data-theme-target]');
-    const grid=panel.querySelector('.ml-auto');
-    return [...grid.querySelectorAll(':scope > div')].map(row=>
-      [...row.querySelectorAll('label.switch')].map(label=>({
-        text:label.querySelector('.switch-label').textContent.trim(),
-        paired:label.querySelectorAll('input').length===1&&label.querySelector('input').labels[0]===label,
-      }))
-    );
+    return [...panel.querySelectorAll('label.switch')].map(label=>({
+      text:label.querySelector('.switch-label').textContent.trim(),
+      paired:label.querySelectorAll('input').length===1&&label.querySelector('input').labels[0]===label,
+    }));
   })()`);
   assert.deepEqual(switches, [
-    [{ text: '行号', paired: true }, { text: 'HEX显示', paired: true }, { text: 'HEX发送', paired: true }],
-    [{ text: '时间戳', paired: true }, { text: '回车换行', paired: true }, { text: '记录发送', paired: true }],
-  ], 'original 2×3 switch grid keeps one explicit label per switch');
-  console.log('PASS: bottom toolbar keeps the original switch grid, every switch paired with its own label');
+    { text: '行号', paired: true }, { text: '时间戳', paired: true }, { text: 'HEX显示', paired: true },
+    { text: 'HEX发送', paired: true }, { text: '回车换行', paired: true }, { text: '记录发送', paired: true },
+  ], 'options popover keeps one explicit label per switch');
+  console.log('PASS: options popover lists every switch, each paired with its own label');
 
   const initialFlags = await evaluate(`({index:persistenceTest.stores.showLineIndex.value,ts:persistenceTest.stores.showTimestamp.value,logSend:persistenceTest.stores.logSendContent.value,ending:persistenceTest.stores.lineEnding.value})`);
   assert.equal(initialFlags.ending, 'Crlf');
@@ -101,6 +100,8 @@ await withHeadlessBrowser(async ({ call, evaluate, until, click, fresh, delay, s
   await press('[data-m-crlf] .switch-label');
   assert.equal(await evaluate('persistenceTest.stores.lineEnding.value'), 'Crlf');
   console.log('PASS: restored switches toggle their original settings and nothing else');
+  await click('选项');
+  assert.equal(await evaluate(`document.querySelector('[data-m-lineidx]')===null`), true, 'options popover closes again');
 
   await press('tr[data-row] [data-row-toggle]');
   assert.equal(await evaluate(`persistenceTest.stores.scriptModules[0].pages[0].commands[0].enabled`), false);
@@ -167,6 +168,7 @@ await withHeadlessBrowser(async ({ call, evaluate, until, click, fresh, delay, s
   console.log('PASS: reorder drag handles and row data survive order mode round-trips');
 
   await connectMock();
+  await click('选项');
   await press('[data-m-hexsend] .switch-label');
   assert.equal(await evaluate('persistenceTest.stores.displayMode.value'), 'ascii', 'sending mode does not change display mode');
   await input('input[placeholder="输入要发送的内容..."]', '41 54');
@@ -176,6 +178,7 @@ await withHeadlessBrowser(async ({ call, evaluate, until, click, fresh, delay, s
   await evaluate(`(()=>{[...document.querySelectorAll('button')].find(b=>b.textContent.includes('Ctrl-Z')).click();})()`);
   assert.deepEqual(await evaluate(`persistenceTest.calls.filter(c=>c.cmd==='send').at(-1).args`), { port: 'COM3', text: '1A', ending: 'None', isHex: true });
   await press('[data-m-hexsend] .switch-label');
+  await click('选项');
   await evaluate(`persistenceTest.stores.scriptModules[0].pages[0].commands[0].command='ATI';persistenceTest.tick()`);
   await press('tr[data-row] td:last-child button');
   assert.deepEqual(await evaluate(`persistenceTest.calls.filter(c=>c.cmd==='send').at(-1).args`), { port: 'COM3', text: 'ATI', ending: 'Crlf', isHex: false });
