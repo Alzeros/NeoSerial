@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
+  import { RotateCcw, Trash2 } from 'lucide-svelte';
   import CopyFeedback from './ui/CopyFeedback.svelte';
   import CustomSelect from './ui/CustomSelect.svelte';
   import { generateSms, parseSmsBatch, smsDefaultsFromSettings, restoreSmsDefaults,
@@ -82,10 +83,10 @@
 <div class="sms-panel flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
   <div class="min-h-0 flex-1 overflow-y-auto px-4 py-3">
     <div class="sms-content flex h-full flex-col gap-3">
-      <div role="group" aria-label="短信处理方式" class="flex shrink-0 items-center gap-2 text-[12px]">
+      <div role="group" aria-label="短信处理方式" class="flex shrink-0 items-center gap-1.5 text-[12px]">
         {#each [{value:'parse',label:'解析 PDU'}, {value:'generate',label:'生成 PDU'}] as mode}
           <button type="button" aria-pressed={config.mode === mode.value}
-            class="h-7 rounded border px-3 leading-none transition-colors {config.mode === mode.value ? 'border-[var(--primary)] bg-[var(--focus-ring)] text-[var(--primary)]' : 'border-[var(--border)] text-[var(--muted-foreground)] hover:border-[var(--border-strong)] hover:text-[var(--foreground)]'}"
+            class="tab-chip h-7 rounded-md px-3 font-medium leading-none transition-colors cursor-pointer"
             onclick={() => update({mode: mode.value as SmsConfig['mode']})}>{mode.label}</button>
         {/each}
       </div>
@@ -94,7 +95,7 @@
         <div class="shrink-0 space-y-1.5">
           <div class="flex items-center justify-between text-[12px]">
             <label for="sms-pdu-input" class="font-medium">完整 PDU</label>
-            <button type="button" class="text-[var(--muted-foreground)]" onclick={() => update({pdu_input:''})}>清空</button>
+            <button type="button" class="tool-btn tool-btn-sm tool-btn-danger" disabled={!config.pdu_input} onclick={() => update({pdu_input:''})}><Trash2 size={12} />清空</button>
           </div>
           <textarea id="sms-pdu-input" aria-label="短信 PDU 输入" class="sms-text" rows="4" spellcheck="false" value={config.pdu_input}
             oninput={(event) => update({pdu_input:event.currentTarget.value})}
@@ -138,8 +139,8 @@
                 oninput={(event) => update({reference:event.currentTarget.value === '' ? NaN : Number(event.currentTarget.value)})} />
               <span class="text-[11px] text-[var(--muted-foreground)]">0–255，同一条短信各段共用；不同长短信请更换。</span>
             </div>
-            <button type="button" class="sms-copy mt-2" onclick={restoreDefaults}
-              title="恢复设置中的短信中心、编码和有效期，保留接收号码、正文及参考号">恢复默认参数</button>
+            <button type="button" class="tool-btn tool-btn-sm mt-2" onclick={restoreDefaults}
+              title="恢复设置中的短信中心、编码和有效期，保留接收号码、正文及参考号"><RotateCcw size={12} />恢复默认参数</button>
           </details>
         </div>
       {/if}
@@ -158,7 +159,7 @@
                 <div class="sms-card" data-sms-assembly>
                   <div class="mb-1 flex flex-wrap items-center justify-between gap-2">
                     <span class="font-medium">长短信 · {group.complete ? '已合并' : '未合并'} · {group.received}/{group.total} 段</span>
-                    <button type="button" class="sms-copy" disabled={!canCopy || !group.complete} onclick={() => copy(group.text ?? group.dataHex ?? '', `group-${index}`)}><CopyFeedback label={`复制完整${group.encoding === '8bit' ? '数据' : '正文'}`} copied={feedback === '已复制' && copiedKey === `group-${index}`} /></button>
+                    <button type="button" class="tool-btn tool-btn-sm {feedback === '已复制' && copiedKey === `group-${index}` ? 'tool-btn-active' : ''}" disabled={!canCopy || !group.complete} onclick={() => copy(group.text ?? group.dataHex ?? '', `group-${index}`)}><CopyFeedback label={`复制完整${group.encoding === '8bit' ? '数据' : '正文'}`} copied={feedback === '已复制' && copiedKey === `group-${index}`} icon size={12} /></button>
                   </div>
                   <p class="mb-1 break-all text-[11px] text-[var(--muted-foreground)]">{group.peer} · 参考号 {group.reference}</p>
                   {#if group.complete}
@@ -172,7 +173,7 @@
                 <div class="sms-card" data-sms-message>
                   <div class="mb-1 flex flex-wrap items-center justify-between gap-2">
                     <span class="font-medium">第 {index+1} 条 · {message.type === 'SMS-DELIVER' ? '接收短信' : '发送短信'}{#if message.concat} · {message.concat.sequence}/{message.concat.total} 段{/if}</span>
-                    <button type="button" class="sms-copy" disabled={!canCopy} onclick={() => copy(message.text ?? message.dataHex, `message-${index}`)}><CopyFeedback label={`复制${message.text === null ? 'Hex' : '正文'}`} copied={feedback === '已复制' && copiedKey === `message-${index}`} /></button>
+                    <button type="button" class="tool-btn tool-btn-sm {feedback === '已复制' && copiedKey === `message-${index}` ? 'tool-btn-active' : ''}" disabled={!canCopy} onclick={() => copy(message.text ?? message.dataHex, `message-${index}`)}><CopyFeedback label={`复制${message.text === null ? 'Hex' : '正文'}`} copied={feedback === '已复制' && copiedKey === `message-${index}`} icon size={12} /></button>
                   </div>
                   <p class="mb-1 break-all text-[11px] text-[var(--muted-foreground)]">{message.peer} · {encodingLabel(message.encoding)}</p>
                   <textarea class="sms-text" aria-label={`短信正文 ${index+1}`} readonly rows="3" value={message.text ?? message.dataHex} placeholder="空正文"></textarea>
@@ -206,7 +207,7 @@
                 <div class="sms-card" data-sms-generated>
                   <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
                     <span class="font-medium">第 {part.sequence}/{part.total} 段</span>
-                    <button type="button" class="sms-copy" disabled={!canCopy} onclick={() => copy(part.pdu, `part-${part.sequence}`)}><CopyFeedback label="复制 PDU" copied={feedback === '已复制' && copiedKey === `part-${part.sequence}`} /></button>
+                    <button type="button" class="tool-btn tool-btn-sm {feedback === '已复制' && copiedKey === `part-${part.sequence}` ? 'tool-btn-active' : ''}" disabled={!canCopy} onclick={() => copy(part.pdu, `part-${part.sequence}`)}><CopyFeedback label="复制 PDU" copied={feedback === '已复制' && copiedKey === `part-${part.sequence}`} icon size={12} /></button>
                   </div>
                   <p class="mb-2 select-text font-mono">AT+CMGS={part.tpduLength}</p>
                   <textarea class="sms-text" aria-label={`生成 PDU ${part.sequence}`} readonly rows="3" value={part.pdu}></textarea>
@@ -220,11 +221,11 @@
       </div>
     </div>
   </div>
-  <div class="flex shrink-0 flex-wrap items-center gap-2 border-t border-[var(--border)] bg-[var(--background-elevated)] px-4 py-2">
+  <div class="flex shrink-0 flex-wrap items-center gap-1.5 border-t border-[var(--border)] bg-[var(--background-elevated)] px-4 py-2">
     {#if isParse}
-      <button type="button" class="sms-action" disabled={!canCopy} onclick={copyReport}><CopyFeedback label="复制解析结果" copied={feedback === '已复制' && copiedKey === 'report'} /></button>
+      <button type="button" class="tool-btn sms-action {feedback === '已复制' && copiedKey === 'report' ? 'tool-btn-active' : ''}" disabled={!canCopy} onclick={copyReport}><CopyFeedback label="复制解析结果" copied={feedback === '已复制' && copiedKey === 'report'} icon /></button>
     {:else}
-      <button type="button" class="sms-action" disabled={!canCopy} onclick={() => generated && copy(generated.parts.map(part => part.pdu).join('\n'), 'all')}><CopyFeedback label="复制全部 PDU" copied={feedback === '已复制' && copiedKey === 'all'} /></button>
+      <button type="button" class="tool-btn sms-action {feedback === '已复制' && copiedKey === 'all' ? 'tool-btn-active' : ''}" disabled={!canCopy} onclick={() => generated && copy(generated.parts.map(part => part.pdu).join('\n'), 'all')}><CopyFeedback label="复制全部 PDU" copied={feedback === '已复制' && copiedKey === 'all'} icon /></button>
     {/if}
     <span role="status" class="text-[12px] text-[var(--primary)]">{feedback === '已复制' ? '' : feedback}</span>
   </div>
@@ -241,13 +242,9 @@
   .sms-text { display: block; resize: none; overflow: auto; overflow-wrap: anywhere; }
   .sms-text:focus, .sms-input:focus { outline: none; border-color: var(--primary); }
   .sms-card { border: 1px solid var(--border); border-radius: 6px; padding: 10px; font-size: 12px; background: var(--background-data); }
-  .sms-copy { color: var(--primary); cursor: pointer; }
-  .sms-copy:disabled, .sms-action:disabled { opacity: .4; cursor: not-allowed; }
   .sms-details { font-size: 12px; }
   .sms-details summary { color: var(--muted-foreground); cursor: pointer; }
   .sms-fields { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; user-select: text; }
   .sms-fields dt { color: var(--muted-foreground); }
   .sms-fields dd { overflow-wrap: anywhere; }
-  .sms-action { height: 30px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--background-input); font-size: 12px; cursor: pointer; }
-  .sms-action:hover:not(:disabled) { border-color: var(--primary); }
 </style>

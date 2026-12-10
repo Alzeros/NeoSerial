@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ChevronUp, ChevronDown, X, WholeWord } from 'lucide-svelte';
+  import { ChevronUp, ChevronDown, Filter, X, WholeWord } from 'lucide-svelte';
   import { onDestroy, tick } from 'svelte';
   import { cachedSettings, displayMode, textEncoding, logLines, logVersion, logActivity, autoScroll, logSendContent, logDirLabelStyle, showTimestamp, showLineIndex, scrollContainerRef, clearLogLines, paused, connected, currentPort, currentConnId, connectionParams } from '$lib/stores';
   import type { LogLine } from '$lib/types';
@@ -751,11 +751,14 @@
       style="font-family: var(--log-font-family); font-size: var(--log-font-size);">00000000</span>
   {/if}
   {#if showLogTools}
-    <div class="flex shrink-0 items-center gap-3 border-b border-[var(--border)] px-4 py-1 text-[12px] text-[var(--muted-foreground)]" style="background: var(--background-elevated);">
-      <button data-log-tools-toggle aria-expanded={toolsOpen} class="cursor-pointer hover:text-[var(--foreground)]" onclick={() => toolsOpen = !toolsOpen}>{toolsOpen ? '收起工具' : '筛选 / 工具'}</button>
+    <div class="flex shrink-0 items-center gap-2.5 border-b border-[var(--border)] px-4 text-[12px] text-[var(--muted-foreground)]" style="background: var(--background-elevated); padding-top: 5px; padding-bottom: 5px;">
+      <button data-log-tools-toggle aria-expanded={toolsOpen} class="tool-btn tool-btn-sm" onclick={() => toolsOpen = !toolsOpen}><Filter size={12} />{toolsOpen ? '收起工具' : '筛选 / 工具'}</button>
       <span class="tabular-nums">{filtering ? `显示 ${renderedLines.length} / ${retainedLines.length} 条` : `${retainedLines.length} 条`}</span>
       {#if paused.value}<span>已暂停显示</span>{/if}
-      <button data-log-follow-toggle aria-pressed={autoScroll.value} class="ml-auto cursor-pointer hover:text-[var(--foreground)]" title={autoScroll.value ? '停止自动跟随（继续显示日志）' : '恢复跟随到最新（不解除暂停显示）'} onclick={() => autoScroll.value ? autoScroll.value = false : returnToLatest()}>{autoScroll.value ? '跟随中' : '已停止跟随'}</button>
+      <button data-log-follow-toggle aria-pressed={autoScroll.value} class="tool-btn tool-btn-sm ml-auto" title={autoScroll.value ? '停止自动跟随（继续显示日志）' : '恢复跟随到最新（不解除暂停显示）'} onclick={() => autoScroll.value ? autoScroll.value = false : returnToLatest()}>
+        <span class="h-1.5 w-1.5 rounded-full shrink-0" style={autoScroll.value ? 'background: var(--rx);' : 'background: var(--muted-foreground); opacity: 0.45;'}></span>
+        {autoScroll.value ? '跟随中' : '已停止跟随'}
+      </button>
     </div>
   {/if}
   {#if showLogTools && toolsOpen}

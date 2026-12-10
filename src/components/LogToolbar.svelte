@@ -71,11 +71,28 @@
   .tools { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--muted-foreground); max-height: 42%; overflow-y: auto; flex-shrink: 0; }
   .tool-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
   label { display: inline-flex; align-items: center; gap: 5px; }
-  button, input:not([type="checkbox"]) { min-height: 28px; border: 1px solid var(--border); border-radius: 5px; background: var(--background); color: var(--foreground); padding: 3px 7px; font: inherit; }
-  button { cursor: pointer; white-space: nowrap; }
-  button:hover:not(:disabled) { background: var(--overlay-hover); }
+  /* 按钮与主窗口工具条统一为 28px 浅底胶囊（无描边），输入框保持纸白细边 */
+  button {
+    display: inline-flex; align-items: center; justify-content: center;
+    height: 28px; padding: 0 10px;
+    border: 1px solid transparent; border-radius: var(--radius-sm);
+    background: color-mix(in srgb, var(--foreground) 6%, transparent);
+    color: var(--foreground-secondary);
+    font: inherit; font-weight: 500; line-height: 1;
+    cursor: pointer; white-space: nowrap;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+  button:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--foreground) 10%, transparent);
+    color: var(--foreground);
+  }
   button:disabled { opacity: 0.45; cursor: not-allowed; }
-  input:not([type="checkbox"]) { width: 150px; min-width: 0; }
+  input:not([type="checkbox"]) {
+    height: 28px; width: 150px; min-width: 0;
+    border: 1px solid var(--border); border-radius: var(--radius-sm);
+    background: var(--background-input); color: var(--foreground);
+    padding: 0 8px; font: inherit;
+  }
   input[data-log-marker-input] { flex: 1; min-width: 140px; }
   input.context-count { width: 62px; }
   .hint { font-size: 11px; }

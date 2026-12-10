@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
-  import { X } from 'lucide-svelte';
+  import { ArrowDownToLine, BookmarkPlus, X } from 'lucide-svelte';
   // 帧构造器表单 + 实时预览 + 填入/模板。
   // 表单直接 bind tool.config.xxx($state 深响应):SequencePersistence 的自动保存 effect 深度
   // 订阅 scriptModules,改动即落盘,这里不做额外 clone。
@@ -346,25 +346,25 @@
 
 {#snippet copyButton()}
   <button
-    class="inline-flex h-6 shrink-0 items-center justify-center rounded-md border border-[var(--border-strong)] bg-[var(--background-input)] px-2 text-[12px] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed {copied ? 'text-[var(--primary)]' : 'text-[var(--foreground-secondary)] hover:border-[var(--primary)] hover:text-[var(--foreground)]'}"
+    class="tool-btn tool-btn-sm shrink-0 {copied && !isStale ? 'tool-btn-active' : ''}"
     disabled={!built || isStale}
     title={!built ? '请先生成数据' : isStale ? '帧已过期,请重新生成后再复制' : previewMode === 'text' ? '复制完整数据域文本到剪贴板' : '复制整帧 hex 到剪贴板'}
     onclick={copyPreview}
-  ><CopyFeedback copied={copied && !isStale} /></button>
+  ><CopyFeedback copied={copied && !isStale} icon size={12} /></button>
 {/snippet}
 
 {#snippet previewModeSwitch()}
-  <div role="group" aria-label="预览显示模式" class="ml-auto inline-flex h-6 shrink-0 items-center rounded-md border border-[var(--border-strong)] bg-[var(--background-deep)] p-0.5 text-[12px]">
+  <div role="group" aria-label="预览显示模式" class="ml-auto inline-flex shrink-0 items-center gap-1 text-[12px]">
     <button
       type="button"
       aria-pressed={previewMode === 'hex'}
-      class="inline-flex h-full w-10 items-center justify-center rounded border leading-none transition-colors cursor-pointer {previewMode === 'hex' ? 'border-[var(--primary)] bg-[var(--background-input)] text-[var(--primary)] font-medium shadow-sm' : 'border-transparent text-[var(--muted-foreground)] hover:bg-[var(--overlay-hover)] hover:text-[var(--foreground)]'}"
+      class="tab-chip inline-flex h-6 items-center justify-center rounded-md px-2.5 font-medium leading-none transition-colors cursor-pointer"
       onclick={() => { previewMode = 'hex'; copied = false; }}
     >Hex</button>
     <button
       type="button"
       aria-pressed={previewMode === 'text'}
-      class="inline-flex h-full w-16 items-center justify-center rounded border leading-none transition-colors cursor-pointer {previewMode === 'text' ? 'border-[var(--primary)] bg-[var(--background-input)] text-[var(--primary)] font-medium shadow-sm' : 'border-transparent text-[var(--muted-foreground)] hover:bg-[var(--overlay-hover)] hover:text-[var(--foreground)]'}"
+      class="tab-chip inline-flex h-6 items-center justify-center rounded-md px-2.5 font-medium leading-none transition-colors cursor-pointer"
       onclick={() => { previewMode = 'text'; copied = false; }}
     >数据文本</button>
   </div>
@@ -432,7 +432,7 @@
         {#if isRandomText}
           <button
             type="button"
-            class="flex items-center gap-1 rounded px-1.5 py-1 text-[12px] text-[var(--primary)] hover:bg-[var(--overlay-hover)] cursor-pointer"
+            class="tool-btn tool-btn-sm"
             aria-expanded={characterSettingsOpen}
             onclick={() => (characterSettingsOpen = !characterSettingsOpen)}
           >
@@ -603,16 +603,19 @@
       onclick={() => doBuild()}
     ><span>{building ? '生成中…' : '生成'}</span></button>
     <button
-      class="h-8 shrink-0 whitespace-nowrap px-3 rounded text-[12px] font-medium border border-[var(--border-strong)] bg-[var(--background-input)] text-[var(--foreground-secondary)] hover:text-[var(--foreground)] hover:border-[var(--primary)] transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:pointer-events-none"
+      class="tool-btn shrink-0 disabled:pointer-events-none"
+      style="height: 32px;"
       disabled={!canUseFrame}
       title="将完整帧填入主发送框，自动选择文本或 HEX 模式"
       onclick={handleFill}
-    >填入发送框</button>
+    ><ArrowDownToLine size={13} />填入发送框</button>
     <div class="relative shrink-0">
       <button
-        class="h-8 whitespace-nowrap px-3 rounded text-[12px] font-medium border border-[var(--border-strong)] bg-[var(--background-input)] text-[var(--foreground-secondary)] hover:text-[var(--foreground)] hover:border-[var(--primary)] transition-colors"
+        class="tool-btn"
+        style="height: 32px;"
+        aria-expanded={saveOpen}
         onclick={openSave}
-      >存为模板</button>
+      ><BookmarkPlus size={13} />存为模板</button>
       {#if saveOpen}
         <div
           class="absolute bottom-full right-0 z-[300] mb-1.5 w-56 rounded-md border p-2.5 shadow-lg"
@@ -661,7 +664,7 @@
               >确认删除</button>
             {:else}
               <button
-                class="max-w-32 truncate rounded border border-[var(--border)] bg-[var(--overlay-hover)] px-2 py-1 text-[12px] text-[var(--foreground)] transition-colors hover:border-[var(--primary)] hover:text-[var(--primary)] cursor-pointer"
+                class="tab-chip max-w-32 truncate rounded-md px-2.5 h-7 inline-flex items-center text-[12px] font-medium transition-colors cursor-pointer"
                 title="载入模板「{t.name}」"
                 onclick={() => loadTemplate(tool, t.name)}
               >{t.name}</button>

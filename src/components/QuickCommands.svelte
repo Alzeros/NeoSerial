@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import { FolderOpen, Save, Trash2 } from 'lucide-svelte';
   import {
     activeScriptModule,
     activeScriptPage,
@@ -744,21 +745,21 @@
 
   <!-- 执行控制：两层布局，上弱（次级操作）下强（主操作），两层左右缘对齐 -->
   <div class="border-t border-[var(--border)]" style="background: var(--background-elevated);">
-    <!-- 第一层：次级操作（ghost 文字按钮 + 调整顺序开关） -->
-    <div class="flex items-center gap-2 px-2 py-2">
+    <!-- 第一层：次级操作（与左下发送区统一使用 28px 浅底胶囊 + 13px 轻图标） -->
+    <div class="flex items-center gap-1.5 px-2 py-2">
       <button
-        class="h-7 px-3 rounded-md text-[12px] font-medium border border-[var(--border-strong)] bg-[var(--background-input)] text-[var(--foreground-secondary)] hover:text-[var(--foreground)] hover:border-[var(--primary)] transition-colors"
+        class="tool-btn"
         onclick={handleSaveConfig}
-      >另存为</button>
+      ><Save size={13} />另存为</button>
       <button
-        class="h-7 px-3 rounded-md text-[12px] font-medium border border-[var(--border-strong)] bg-[var(--background-input)] text-[var(--foreground-secondary)] hover:text-[var(--foreground)] hover:border-[var(--primary)] transition-colors"
+        class="tool-btn"
         onclick={handleLoadConfig}
-      >加载</button>
-      <div class="w-px h-4 bg-[var(--border)] mx-1"></div>
+      ><FolderOpen size={13} />加载</button>
+      <div class="tool-sep" aria-hidden="true"></div>
       <button
-        class="h-7 px-3 rounded-md text-[12px] font-medium border border-[var(--border-strong)] bg-[var(--background-input)] text-[var(--foreground-secondary)] hover:text-[var(--error)] hover:border-[var(--error)] transition-colors"
+        class="tool-btn tool-btn-danger"
         onclick={handleClearConfig}
-      >清空</button>
+      ><Trash2 size={13} />清空</button>
       <label class="switch ml-auto {scriptRunning.value ? 'opacity-50 pointer-events-none' : ''}">
         <input type="checkbox" bind:checked={orderMode.value} disabled={scriptRunning.value} />
         <span class="switch-track"></span>

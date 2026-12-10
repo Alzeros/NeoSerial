@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
+  import { ArrowDownToLine, RotateCcw, Trash2 } from 'lucide-svelte';
   import CopyFeedback from './ui/CopyFeedback.svelte';
   import CustomSelect from './ui/CustomSelect.svelte';
   import { CODEC_ENCODINGS, codecEncodingLabel, codecUsesEncoding, convertCodec, codecSendPayload, codecDefaultEncoding, restoreCodecEncoding, visibleCodecOperations, type CodecConfig, type CodecResult } from '$lib/codec';
@@ -123,10 +124,10 @@
             <CustomSelect options={CODEC_ENCODINGS} width="120px"
               bind:value={() => config.encoding ?? 'utf8', (value) => update({ encoding: value as CodecConfig['encoding'] })} />
           </div>
-          <button type="button" class="text-[var(--muted-foreground)] hover:text-[var(--foreground)] disabled:opacity-40"
+          <button type="button" class="tool-btn tool-btn-sm"
             disabled={(config.encoding ?? 'utf8') === defaultEncoding}
             title={'使用设置中的默认编码：' + codecEncodingLabel(defaultEncoding)}
-            onclick={() => update(restoreCodecEncoding(config, defaultEncoding))}>使用默认编码</button>
+            onclick={() => update(restoreCodecEncoding(config, defaultEncoding))}><RotateCcw size={12} />使用默认编码</button>
         {/if}
       </div>
       {#if isEscapedInput}
@@ -138,8 +139,8 @@
       <div class="flex min-h-0 flex-1 flex-col gap-1.5">
         <div class="flex shrink-0 items-center justify-between gap-2 text-[12px]">
           <label for="codec-input" class="font-medium">输入 · {inputFormat}</label>
-          <button type="button" class="text-[var(--muted-foreground)] hover:text-[var(--foreground)] disabled:opacity-40"
-            disabled={!config.input} onclick={() => update({ input: '' })}>清空</button>
+          <button type="button" class="tool-btn tool-btn-sm tool-btn-danger"
+            disabled={!config.input} onclick={() => update({ input: '' })}><Trash2 size={12} />清空</button>
         </div>
         <textarea id="codec-input" aria-label="编解码输入" class="codec-text flex-1" spellcheck="false"
           value={config.input} oninput={(event) => update({ input: event.currentTarget.value })}
@@ -164,9 +165,9 @@
   </div>
 
   <div class="shrink-0 border-t border-[var(--border)] bg-[var(--background-elevated)] px-4 py-2">
-    <div class="flex flex-wrap items-center gap-2">
-      <button type="button" class="codec-action" disabled={!usable} onclick={copy}><CopyFeedback label="复制结果" copied={feedback === '已复制'} /></button>
-      <button type="button" class="codec-action" disabled={!usable || !result?.value} title={fillHint} onclick={fill}>填入发送框</button>
+    <div class="flex flex-wrap items-center gap-1.5">
+      <button type="button" class="tool-btn {feedback === '已复制' ? 'tool-btn-active' : ''}" disabled={!usable} onclick={copy}><CopyFeedback label="复制结果" copied={feedback === '已复制'} icon /></button>
+      <button type="button" class="tool-btn" disabled={!usable || !result?.value} title={fillHint} onclick={fill}><ArrowDownToLine size={13} />填入发送框</button>
       <span role="status" class="text-[12px] text-[var(--primary)]">{feedback === '已复制' ? '' : feedback}</span>
     </div>
     {#if usable && (result?.format === 'text' || result?.format === 'escaped') && payload?.hex}
@@ -189,11 +190,4 @@
     overflow-wrap: anywhere;
   }
   .codec-text:focus { outline: none; border-color: var(--primary); }
-  .codec-action {
-    height: 30px; padding: 0 12px; border-radius: 6px; font-size: 12px;
-    border: 1px solid var(--border-strong); background: var(--background-input);
-    color: var(--foreground-secondary); cursor: pointer;
-  }
-  .codec-action:hover:not(:disabled) { border-color: var(--primary); color: var(--foreground); }
-  .codec-action:disabled { opacity: .4; cursor: not-allowed; }
 </style>
