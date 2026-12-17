@@ -149,7 +149,7 @@ This needs a knowledge base service that serves a "manual AT command index" (HTT
 ### Auto update
 
 - Automatic checks are on by default (at most once a day; turn off under Settings → About). When a new version exists, a hint appears next to the version number in the title bar; you can snooze it (7 days) or ignore that version, or check manually under Settings → About.
-- Updates come from a self-hosted mirror `dl.neo.loc.cc` (reachable from mainland China) first, falling back to GitHub Releases. Packages are verified with minisign signatures, and the app restarts after installing.
+- The app checks GitHub Releases first, with the self-hosted mirror `dl.neo.loc.cc` as a fallback. Packages are verified with minisign signatures, and the app restarts after installing.
 
 ### Keyboard shortcuts
 
