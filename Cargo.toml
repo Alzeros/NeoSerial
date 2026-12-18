@@ -1,0 +1,17 @@
+# NeoSerial GPUI 迁移 workspace(v0.1.0 起步)
+# 原 src-tauri 工程保持独立 Cargo 工程与发布链路,显式排除以避免被本 workspace 吸收。
+[workspace]
+resolver = "2"
+members = ["crates/neoserial-gpui"]
+exclude = ["src-tauri"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+# 发布优化与 src-tauri 的 release profile 保持同思路,但独立配置,不影响旧工程
+[profile.release]
+debug = true
+lto = "thin"
+codegen-units = 1

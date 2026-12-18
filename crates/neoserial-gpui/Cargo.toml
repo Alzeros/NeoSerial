@@ -1,0 +1,12 @@
+[package]
+name = "neoserial-gpui"
+description = "NeoSerial GPUI 开发原型(P02 最小宿主)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+# GPUI Kit:官方整合入口,固定 gpui=0.3.0 并 re-export gpui/gpui-base/gpui-component/assets。
+# 选择理由见 docs/superpowers/plans/gpui/results/P02.md。
+gpui-kit = "1.0.0"
