@@ -1,0 +1,564 @@
+//! 数据处理工作台。输入和模板随 sequence.json 共享，结果、光标和预览模式属于当前窗口。
+use super::bottom_panel::BottomPanel;
+use crate::{
+    app_hub::{AppHub, GlobalAppHub, HubNotification},
+    theme::NeoThemeState,
+};
+use gpui_kit::component::{
+    button::{Button, ButtonVariants as _},
+    input::{Input, InputEvent, InputState, Textarea, TextareaState},
+    Disableable as _, Sizable as _,
+};
+use gpui_kit::gpui::{
+    div, prelude::FluentBuilder as _, px, App, AppContext as _, ClipboardItem, Context, Div,
+    Entity, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window,
+};
+use neoserial_core::dataproc::{
+    codec_tool::SendPayload,
+    ui_model::{self, ProcessError, ResultData, Sections, Tool},
+};
+use neoserial_core::GlobalEvent;
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+
+pub(super) mod controls;
+#[cfg(all(test, windows))]
+mod native_test;
+mod preview;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Slot {
+    Frame,
+    Codec,
+    Parse,
+    Generate,
+}
+
+impl Slot {
+    fn of(tool: Tool, cfg: &Value) -> Self {
+        match tool {
+            Tool::Frame => Self::Frame,
+            Tool::Codec => Self::Codec,
+            Tool::Sms if cfg["mode"] == "generate" => Self::Generate,
+            Tool::Sms => Self::Parse,
+        }
+    }
+    fn matches(self, current: &Value, previous: &Value) -> bool {
+        match self {
+            Self::Parse => current["pdu_input"] == previous["pdu_input"],
+            Self::Generate => [
+                "recipient",
+                "smsc",
+                "text",
+                "encoding",
+                "reference",
+                "validity_period",
+            ]
+            .iter()
+            .all(|&k| current[k] == previous[k]),
+            _ => current == previous,
+        }
+    }
+}
+
+struct Snapshot {
+    config: Value,
+    result: Result<ResultData, String>,
+    index: usize,
+}
+struct Work {
+    kind: Tool,
+    config: Value,
+    _job: Task<()>,
+}
+
+const LINES: &[(Tool, &str, &str)] = &[
+    (Tool::Frame, "/header_hex", "如 AA 55"),
+    (Tool::Frame, "/data/length", "字节"),
+    (Tool::Frame, "/data/start", "0–255"),
+    (Tool::Frame, "/data/random_text/special_chars", "特殊字符"),
+    (Tool::Frame, "/data/random_text/min_digits", "最少数字"),
+    (Tool::Frame, "/data/random_text/min_special", "最少特殊字符"),
+    (Tool::Sms, "/recipient", "接收号码，可带 +"),
+    (Tool::Sms, "/smsc", "留空使用模组设置"),
+    (Tool::Sms, "/reference", "0–255"),
+    (Tool::Sms, "/validity_period", "留空不指定"),
+];
+const AREAS: &[(Tool, &str, &str)] = &[
+    (Tool::Frame, "/data/value", "输入 HEX 字节或 UTF-8 文本"),
+    (Tool::Frame, "/data/custom_value", "循环填充的字节或文本"),
+    (
+        Tool::Codec,
+        "/input",
+        "输入待转换的文本、HEX、Base64 或转义文本",
+    ),
+    (
+        Tool::Sms,
+        "/pdu_input",
+        "每行一条完整 PDU，支持 CMGR / CMT / CMGL 返回",
+    ),
+    (Tool::Sms, "/text", "输入短信正文"),
+];
+fn numeric(path: &str) -> bool {
+    matches!(
+        path,
+        "/data/length"
+            | "/data/start"
+            | "/data/random_text/min_digits"
+            | "/data/random_text/min_special"
+            | "/reference"
+            | "/validity_period"
+    )
+}
+fn field_string(cfg: &Value, path: &str) -> String {
+    match cfg.pointer(path) {
+        Some(Value::Number(n)) => n.to_string(),
+        Some(Value::String(s)) => s.clone(),
+        _ => String::new(),
+    }
+}
+
+pub struct DataPanel {
+    hub: Entity<AppHub>,
+    bottom: Entity<BottomPanel>,
+    current: Tool,
+    sections: Sections,
+    fields: HashMap<&'static str, Entity<InputState>>,
+    areas: HashMap<&'static str, Entity<TextareaState>>,
+    template_name: Entity<InputState>,
+    deleting: Option<(usize, u64)>,
+    output: Entity<TextareaState>,
+    results: HashMap<Slot, Snapshot>,
+    errors: HashMap<Slot, (Value, ProcessError)>,
+    charset_open: bool,
+    sms_more_open: bool,
+    sms_details_open: HashSet<String>,
+    expanded: bool,
+    data_text: bool,
+    work: Option<Work>,
+    notice: Option<Result<String, String>>,
+    manage: bool,
+    saving: bool,
+    _subs: Vec<Subscription>,
+}
+
+impl DataPanel {
+    pub fn new(bottom: Entity<BottomPanel>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let hub = cx.global::<GlobalAppHub>().0.clone();
+        let mut subs = vec![cx.subscribe_in(
+            &hub,
+            window,
+            |s, _, event: &HubNotification, w, cx| match event {
+                HubNotification::ToolChanged { kind, replacement } if *kind == s.current => {
+                    s.sync(*replacement, w, cx);
+                }
+                HubNotification::ScriptsChanged {
+                    structure: true, ..
+                } => {
+                    s.activate(s.current, w, cx);
+                }
+                HubNotification::Global(GlobalEvent::SettingsChanged) => {
+                    let ui = &s.hub.read(cx).settings.ui;
+                    if !s.current.visible(ui) {
+                        s.activate(s.current, w, cx);
+                    }
+                    cx.notify();
+                }
+                HubNotification::ScriptStatus => cx.notify(),
+                _ => {}
+            },
+        )];
+        let mut fields = HashMap::new();
+        let mut areas = HashMap::new();
+        for &(kind, path, placeholder) in LINES {
+            let field = cx.new(|cx| {
+                let input = InputState::new(window, cx).placeholder(placeholder);
+                if numeric(path) {
+                    input.validate(|s, _| {
+                        s.is_empty()
+                            || (s.bytes().all(|c| c.is_ascii_digit()) && s.parse::<u32>().is_ok())
+                    })
+                } else {
+                    input
+                }
+            });
+            subs.push(
+                cx.subscribe(&field, move |panel, state, ev: &InputEvent, cx| {
+                    let field = state.read(cx);
+                    if panel.current == kind
+                        && matches!(ev, InputEvent::Change)
+                        && !field.is_composing()
+                    {
+                        let s = field.value();
+                        let value = if !numeric(path) {
+                            json!(s.as_ref())
+                        } else if path == "/validity_period" && s.is_empty() {
+                            Value::Null
+                        } else {
+                            json!(s.parse::<u32>().unwrap_or(0))
+                        };
+                        panel.set(path, value, cx);
+                    }
+                }),
+            );
+            fields.insert(path, field);
+        }
+        for &(kind, path, placeholder) in AREAS {
+            let area = cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .soft_wrap(true)
+                    .placeholder(placeholder)
+            });
+            subs.push(
+                cx.subscribe(&area, move |panel, state, ev: &InputEvent, cx| {
+                    let field = state.read(cx);
+                    if panel.current == kind
+                        && matches!(ev, InputEvent::Change)
+                        && !field.is_composing()
+                    {
+                        panel.set(path, json!(field.value().as_ref()), cx);
+                    }
+                }),
+            );
+            areas.insert(path, area);
+        }
+        let template_name =
+            cx.new(|cx| InputState::new(window, cx).placeholder("模板名称，同名覆盖"));
+        subs.push(
+            cx.subscribe(&template_name, |s, _, event: &InputEvent, cx| match event {
+                InputEvent::PressEnter { .. } => s.save_template(cx),
+                InputEvent::Change => cx.notify(),
+                _ => {}
+            }),
+        );
+        let mut panel = Self {
+            hub,
+            bottom,
+            current: Tool::Frame,
+            sections: Sections::default(),
+            fields,
+            areas,
+            template_name,
+            deleting: None,
+            output: cx.new(|cx| TextareaState::new(window, cx).soft_wrap(true)),
+            results: HashMap::new(),
+            errors: HashMap::new(),
+            charset_open: false,
+            sms_more_open: false,
+            sms_details_open: HashSet::new(),
+            expanded: false,
+            data_text: false,
+            work: None,
+            notice: None,
+            manage: false,
+            saving: false,
+            _subs: subs,
+        };
+        panel.activate(Tool::Frame, window, cx);
+        panel
+    }
+
+    fn tool<'a>(&self, cx: &'a App) -> &'a Value {
+        self.hub.read(cx).scripts.book.tool(self.current)
+    }
+    fn cfg<'a>(&self, cx: &'a App) -> &'a Value {
+        &self.tool(cx)["config"]
+    }
+    fn slot(&self, cx: &App) -> Slot {
+        Slot::of(self.current, self.cfg(cx))
+    }
+
+    fn activate(&mut self, kind: Tool, w: &mut Window, cx: &mut Context<Self>) {
+        let ui = &self.hub.read(cx).settings.ui;
+        self.current = if kind.visible(ui) {
+            kind
+        } else {
+            Tool::ALL
+                .into_iter()
+                .find(|t| t.visible(ui))
+                .unwrap_or(Tool::Frame)
+        };
+        self.expanded = false;
+        self.deleting = None;
+        self.notice = None;
+        if self.tool(cx)["defaults_applied"] == false {
+            self.restore_defaults(false, cx);
+        }
+        self.sync(true, w, cx);
+    }
+
+    fn restore_defaults(&mut self, force: bool, cx: &mut Context<Self>) {
+        let kind = self.current;
+        self.hub.update(cx, |hub, cx| {
+            let ui = hub.settings.ui.clone();
+            hub.change_tool(
+                kind,
+                false,
+                |t| {
+                    kind.apply_defaults(t, &ui, force);
+                },
+                cx,
+            );
+        });
+        if force {
+            self.notice = Some(Ok("已恢复默认参数".into()));
+        }
+    }
+
+    fn sync(&mut self, replacement: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let cfg = self.cfg(cx).clone();
+        if self.current == Tool::Frame {
+            let sections = Sections::from_config(&cfg);
+            if replacement {
+                self.sections = sections;
+                self.data_text = is_text_source(&cfg);
+            } else {
+                // 同窗清空字段时保持展开，另一窗口启用的字段也要可见。
+                self.sections.header |= sections.header;
+                self.sections.length |= sections.length;
+                self.sections.checksum |= sections.checksum;
+            }
+            if self
+                .deleting
+                .is_some_and(|(_, revision)| revision != self.hub.read(cx).scripts.revision)
+            {
+                self.deleting = None;
+            }
+        }
+        for &(kind, path, _) in LINES {
+            if kind != self.current {
+                continue;
+            }
+            let input = &self.fields[path];
+            let next = field_string(&cfg, path);
+            let field = input.read(cx);
+            if !replacement && numeric(path) && field.value().is_empty() && next == "0" {
+                continue;
+            }
+            if !field.is_composing() && field.value().as_ref() != next {
+                input.update(cx, |i, cx| i.set_value(next, window, cx));
+            }
+        }
+        for &(kind, path, _) in AREAS {
+            if kind != self.current {
+                continue;
+            }
+            let input = &self.areas[path];
+            let field = input.read(cx);
+            let next = cfg
+                .pointer(path)
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if !field.is_composing() && field.value().as_ref() != next {
+                input.update(cx, |i, cx| i.set_value(next.to_owned(), window, cx));
+            }
+        }
+        if self
+            .work
+            .as_ref()
+            .is_some_and(|job| job.kind == self.current && job.config != cfg)
+        {
+            self.work = None;
+        }
+        if replacement {
+            self.deleting = None;
+        }
+        if replacement || self.current == Tool::Sms {
+            self.update_preview(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn set(&mut self, path: &'static str, value: Value, cx: &mut Context<Self>) {
+        let kind = self.current;
+        self.notice = None;
+        self.expanded = false;
+        let reset_mode = matches!(path, "/data/source" | "/data/format");
+        let changed_mode = path == "/mode";
+        if changed_mode {
+            self.work = None;
+        }
+        self.hub.update(cx, |hub, cx| {
+            hub.change_tool(
+                kind,
+                false,
+                |tool| {
+                    let cfg = &mut tool["config"];
+                    if path == "/data/source" {
+                        if value == "content" {
+                            cfg["data"]["mode"] = json!("content");
+                        } else {
+                            cfg["data"]["mode"] = json!("fill");
+                            cfg["data"]["pattern"] = value;
+                            cfg["data"]["length_basis"] = json!("data_field");
+                        }
+                    } else {
+                        let (parent, key) = path.rsplit_once('/').unwrap();
+                        if let Some(obj) = cfg.pointer_mut(parent).and_then(Value::as_object_mut) {
+                            obj.insert(key.into(), value);
+                        }
+                        if path == "/data/length" {
+                            cfg["data"]["length_basis"] = json!("data_field");
+                        }
+                    }
+                    if kind != Tool::Frame {
+                        tool["defaults_applied"] = json!(true);
+                    }
+                },
+                cx,
+            )
+        });
+        if reset_mode {
+            self.data_text = is_text_source(self.cfg(cx));
+        }
+        cx.notify();
+    }
+
+    fn save_template(&mut self, cx: &mut Context<Self>) {
+        let name = self.template_name.read(cx).value();
+        if name.trim().is_empty() {
+            self.notice = Some(Err("请输入模板名称".into()));
+            cx.notify();
+            return;
+        }
+        let mut status = Ok(());
+        self.hub.update(cx, |hub, cx| {
+            hub.change_tool(
+                Tool::Frame,
+                false,
+                |t| status = ui_model::save_template(t, &name),
+                cx,
+            )
+        });
+        self.notice = Some(status.map(|_| format!("已保存模板 {}", name.trim())));
+        cx.notify();
+    }
+
+    fn load_template(&mut self, i: usize, w: &mut Window, cx: &mut Context<Self>) {
+        let title = self.tool(cx)["templates"][i]["name"]
+            .as_str()
+            .unwrap_or("")
+            .to_owned();
+        let mut status = Ok(());
+        self.hub.update(cx, |hub, cx| {
+            hub.change_tool(
+                Tool::Frame,
+                true,
+                |t| status = ui_model::load_template(t, i),
+                cx,
+            )
+        });
+        self.template_name
+            .update(cx, |state, cx| state.set_value(title, w, cx));
+        self.notice = status.err().map(Err);
+        self.expanded = false;
+        cx.notify();
+    }
+
+    fn run(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let kind = self.current;
+        let cfg = self.cfg(cx).clone();
+        let slot = self.slot(cx);
+        let job_cfg = cfg.clone();
+        let job = self
+            .hub
+            .read(cx)
+            .core
+            .runtime
+            .spawn_blocking(move || ui_model::process_detailed(kind, job_cfg));
+        self.notice = None;
+        self.expanded = false;
+        let snapshot = cfg.clone();
+        let task = cx.spawn_in(w, async move |this, cx| {
+            let result = job
+                .await
+                .map_err(|e| ProcessError::plain(e.to_string()))
+                .and_then(|r| r);
+            let _ = this.update_in(cx, |panel, w, cx| {
+                panel.work = None;
+                if panel.hub.read(cx).scripts.book.tool(kind)["config"] == snapshot {
+                    match result {
+                        Ok(data) => {
+                            panel.errors.remove(&slot);
+                            panel.results.insert(
+                                slot,
+                                Snapshot {
+                                    config: snapshot,
+                                    result: Ok(data),
+                                    index: 0,
+                                },
+                            );
+                            if panel.slot(cx) == slot {
+                                panel.update_preview(w, cx);
+                            }
+                        }
+                        Err(err) => {
+                            // 失败时保留上次有效预览（置灰展示）并记录具体出错字段
+                            panel.errors.insert(slot, (snapshot, err));
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        });
+        self.work = Some(Work {
+            kind,
+            config: cfg,
+            _job: task,
+        });
+        cx.notify();
+    }
+
+    fn active_error<'a>(&'a self, cx: &App) -> Option<&'a ProcessError> {
+        let slot = self.slot(cx);
+        let (cfg, err) = self.errors.get(&slot)?;
+        slot.matches(self.cfg(cx), cfg).then_some(err)
+    }
+
+    fn current_result<'a>(&'a self, cx: &App) -> Option<&'a ResultData> {
+        let slot = self.slot(cx);
+        if self.active_error(cx).is_some() {
+            return None;
+        }
+        let snapshot = self.results.get(&slot)?;
+        if self.work.is_some() || !slot.matches(self.cfg(cx), &snapshot.config) {
+            return None;
+        }
+        snapshot.result.as_ref().ok()
+    }
+
+    fn fill(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let payload = match self.current_result(cx) {
+            Some(ResultData::Frame(f)) => f.send_payload(),
+            Some(ResultData::Codec(r)) => r.send_payload(),
+            Some(ResultData::Generated(g)) => SendPayload {
+                text: g.parts[self.results[&Slot::Generate].index].pdu.clone(),
+                hex: false,
+            },
+            _ => return,
+        };
+        if payload.text.is_empty() {
+            return;
+        }
+        self.bottom.update(cx, |bp, cx| {
+            bp.fill_payload(payload.text, payload.hex, w, cx)
+        });
+        self.notice = Some(Ok(if payload.hex {
+            "已按 HEX 字节填入"
+        } else {
+            "已按文本填入"
+        }
+        .into()));
+        cx.notify();
+    }
+}
+
+fn is_text_source(cfg: &Value) -> bool {
+    let d = &cfg["data"];
+    if d["mode"] == "content" {
+        d["format"] == "text"
+    } else {
+        d["pattern"] == "random_text"
+    }
+}

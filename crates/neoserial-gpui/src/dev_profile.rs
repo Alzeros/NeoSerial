@@ -29,6 +29,9 @@ const FORMAL_DATA_DIR_NAME: &str = "neoserial";
 /// 不会互相唤醒或抢占。
 pub const DEV_INSTANCE_ID: &str = "neoserial-gpui-dev";
 
+/// 开发版 Windows Toast 通知 AUMID（与正式版 `com.neoserial.app` 严格隔离）。
+pub const DEV_APP_USER_MODEL_ID: &str = "com.neoserial.gpui.dev";
+
 /// 开发配置。
 ///
 /// P02 只承载静态开关与路径;随后续任务逐步承载更多开发态(回放目录、
@@ -39,7 +42,7 @@ pub struct DevProfile {
     pub data_dir: PathBuf,
     /// 单实例标识。
     pub instance_id: &'static str,
-    /// MCP HTTP 服务与正式注册文件读写。P 阶段恒 false。
+    /// 默认禁用 MCP，联调时也只允许使用开发目录中的注册文件。
     pub mcp_enabled: bool,
     /// 自动更新。开发版恒 false。
     pub updates_enabled: bool,
@@ -166,6 +169,42 @@ impl DevProfile {
             Some(path) => Self::checked(path, formal_roots.iter()),
             None => Self::resolve_default_root(&local_appdata, formal_roots),
         }
+    }
+
+    /// 导出给 `neoserial-core` 的隔离目录配置：
+    /// - 配置与缓存全部落在已校验的 `self.data_dir` 内；
+    /// - `mcp_registry` 恒为 `None`（除非后续显式启用测试自定义注册路径），绝不碰正式注册文件。
+    pub fn storage_paths(&self) -> neoserial_core::StoragePaths {
+        let base = neoserial_core::StoragePaths::isolated(self.data_dir.clone());
+        if self.registry_custom_path {
+            base.with_mcp_registry(Some(self.data_dir.join("mcp-registry.dev.json")))
+        } else {
+            base
+        }
+    }
+
+    /// 导出给 `neoserial-core` 的开发隔离运行策略（默认关闭 MCP / 更新 / 自动连接）。
+    pub fn core_policy(&self) -> neoserial_core::CorePolicy {
+        neoserial_core::CorePolicy {
+            mcp_enabled: self.mcp_enabled,
+            mcp_ephemeral_port: true,
+            updates_enabled: self.updates_enabled,
+            auto_connect_enabled: self.auto_connect_enabled,
+        }
+    }
+
+    /// 仅供开发/集成测试显式开启隔离态 MCP：
+    /// 启用 MCP HTTP 服务，但强制只写开发数据根内的 `mcp-registry.dev.json`，绝不触碰正式注册表。
+    pub fn with_isolated_mcp_test(mut self) -> Self {
+        self.mcp_enabled = true;
+        self.registry_custom_path = true;
+        self
+    }
+
+    /// 仅供隔离态端到端测试显式开启本地更新通道联调（必须配合显式本地端点与公钥）。
+    pub fn with_isolated_updater_test(mut self) -> Self {
+        self.updates_enabled = true;
+        self
     }
 
     /// 唯一读取启动环境的位置。便携标记只检查 exe 所在位置和候选目录相关路径。

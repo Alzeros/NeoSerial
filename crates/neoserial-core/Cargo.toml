@@ -1,0 +1,44 @@
+[package]
+name = "neoserial-core"
+description = "NeoSerial 纯 Rust 业务核心引擎（零 Tauri / 零 WebView2 依赖）"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serialport = "4.9"
+encoding_rs = "0.8"
+base64 = "0.22.1"
+crossbeam-channel = "0.5"
+async-channel = "2"
+chrono = "0.4"
+thiserror = "2"
+crc = "3"
+rand = "0.9"
+log = "0.4"
+regex = "1"
+rmcp = { version = "3.1", features = ["server", "transport-streamable-http-server"] }
+axum = { version = "0.8", features = ["http1", "tokio"], default-features = false }
+tokio = { version = "1", features = ["sync", "macros", "rt", "rt-multi-thread", "time"] }
+tokio-util = "0.7"
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+ring = "0.17"
+semver = "1"
+sha2 = "0.11"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_System_IO",
+    "Win32_System_Threading",
+    "Win32_System_Registry",
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_Communication",
+    "Win32_Storage_FileSystem",
+    "Win32_Security",
+    "Win32_Security_Cryptography",
+] }

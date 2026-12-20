@@ -2,7 +2,7 @@
 # 原 src-tauri 工程保持独立 Cargo 工程与发布链路,显式排除以避免被本 workspace 吸收。
 [workspace]
 resolver = "2"
-members = ["crates/neoserial-gpui"]
+members = ["crates/neoserial-core", "crates/neoserial-gpui"]
 exclude = ["src-tauri"]
 
 [workspace.package]

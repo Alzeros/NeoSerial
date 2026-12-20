@@ -1,121 +1,34 @@
-//! NeoSerial GPUI Dev 最小宿主(P02)。
+//! NeoSerial GPUI Dev 宿主入口（默认启动串口主窗口；传入 `--spike` 启动 P03 压测工作台）。
 //!
-//! 窗口包含:标题 NeoSerial GPUI Dev、可编辑输入框、点击计数按钮、
-//! 可调整大小的日志占位区。原生标题栏,正常关闭退出。
-//!
-//! P02 约束:不迁移业务模块、不连真实串口、不起 MCP、不自动更新。
+//! 隔离与原生宿主约束（P02 + R01）：
+//! - 严格先执行 `DevProfile::assemble_from_env()`，拒绝任何与正式版数据目录重叠/嵌套的配置并退出码 2（绝不先建目录或抢占互斥量）。
+//! - 独立单实例互斥量与命名管道（`neoserial-gpui-dev`），绝不与正式版 Tauri（`com.neoserial.app`）冲突；
+//!   同一开发数据目录二次启动时唤醒已有主实例并立即正常退出（exit 0）。
+//! - 默认关闭 MCP、自动更新与自动连接；支持后台常驻系统托盘、Windows 原生通知、
+//!   Vista+ 原生文件对话框与脱敏崩溃/诊断导出。
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::label::Label;
-use gpui_kit::component::ActiveTheme;
-use gpui_kit::gpui::{
-    div, px, size, Bounds, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, StatefulInteractiveElement as _, TaskExt as _, Window,
-    WindowBounds, WindowOptions,
-};
-use gpui_kit::{init as kit_init, open_window, AppContext as _, Styled as _, TitlebarOptions};
+use std::sync::{Arc, Mutex};
 
-use neoserial_gpui::dev_profile::DevProfile;
+use gpui_kit::component::TitleBar;
+use gpui_kit::gpui::{Bounds, QuitMode, TaskExt as _, WindowBounds, WindowOptions, px, size};
+use gpui_kit::{AppContext as _, init as kit_init, open_window};
+use neoserial_core::ui_logic::updater::{cleanup_stale_update_backup, UpdateChannelConfig};
 
-/// 主视图:输入框 + 计数按钮 + 日志占位区。
-pub struct NeoSerialDev {
-    click_count: u32,
-    input_state: Entity<InputState>,
-}
-
-impl NeoSerialDev {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input_state = cx.new(|cx| InputState::new(window, cx).placeholder("输入测试(P02)"));
-        Self {
-            click_count: 0,
-            input_state,
-        }
-    }
-}
-
-impl Render for NeoSerialDev {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        let focus_handle = self
-            .input_state
-            .read(cx)
-            .presentation()
-            .focus_handle()
-            .clone();
-        div()
-            .id("root")
-            .track_focus(&focus_handle)
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(theme.background)
-            .text_color(theme.foreground)
-            // 顶部:标题与计数按钮
-            .child(
-                div()
-                    .id("header")
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .px_4()
-                    .py_3()
-                    .border_b_1()
-                    .border_color(theme.border)
-                    .child(Label::new("NeoSerial GPUI Dev").text_size(px(16.)))
-                    .child(
-                        Button::new("count-btn")
-                            .primary()
-                            .label(format!("点击了 {} 次", self.click_count))
-                            .on_click(cx.listener(|this: &mut Self, _, _, cx| {
-                                this.click_count += 1;
-                                cx.notify();
-                            })),
-                    ),
-            )
-            // 中部:可编辑输入框
-            .child(
-                div()
-                    .id("input-row")
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .px_4()
-                    .py_3()
-                    .child(Label::new("输入:"))
-                    .child(Input::new(&self.input_state).h(px(30.)).flex_1()),
-            )
-            // 底部:日志占位区(占满剩余高度,窗口缩放时随之伸缩)
-            .child(
-                div()
-                    .id("log-placeholder")
-                    .flex_1()
-                    .m_2()
-                    .p_2()
-                    .overflow_scroll()
-                    .border_1()
-                    .border_color(theme.border)
-                    .rounded_md()
-                    .bg(theme.secondary)
-                    .child(Label::new("日志占位区域(可调整窗口大小验证伸缩)")),
-            )
-    }
-}
+use neoserial_gpui::app_hub::AppHub;
+use neoserial_gpui::dev_profile::{DevProfile, DEV_APP_USER_MODEL_ID};
+use neoserial_gpui::host::single_instance::{self, AcquireOutcome};
+use neoserial_gpui::spike::bridge::TokioBridge;
+use neoserial_gpui::spike::workbench::SpikeWorkbench;
+use neoserial_gpui::views::serial_window::open_serial_window;
 
 fn main() {
-    // 开发环境隔离:开发配置(独立数据根、禁 MCP/更新/自动连接)。
-    // assemble_from_env 是全进程唯一的环境读取点;
-    // 构建失败立即报错退出,不回落正式位置。
-    let dev = match DevProfile::assemble_from_env() {
+    let mut dev = match DevProfile::assemble_from_env() {
         Ok(dev) => dev,
         Err(e) => {
             eprintln!("[neoserial-gpui-dev] 开发配置构建失败:{e}");
             std::process::exit(2);
         }
     };
-    // 确保开发根可创建(P02 只创建目录,不写任何正式数据)
     if let Err(e) = std::fs::create_dir_all(&dev.data_dir) {
         eprintln!(
             "[neoserial-gpui-dev] 开发数据根创建失败({}):{e}",
@@ -123,33 +36,173 @@ fn main() {
         );
         std::process::exit(2);
     }
+    if std::env::var("NEOSERIAL_GPUI_DEV_MCP").as_deref() == Ok("1") {
+        dev = dev.with_isolated_mcp_test();
+    }
+
+    let updater_override = match (
+        std::env::var("NEOSERIAL_GPUI_DEV_UPDATE_URL").ok(),
+        std::env::var("NEOSERIAL_GPUI_DEV_UPDATE_PUBKEY").ok(),
+    ) {
+        (Some(url), Some(pubkey)) if !url.trim().is_empty() && !pubkey.trim().is_empty() => {
+            dev = dev.with_isolated_updater_test();
+            Some(UpdateChannelConfig::for_local_test(url, pubkey))
+        }
+        _ => None,
+    };
+
+    if let Ok(exe) = std::env::current_exe() {
+        cleanup_stale_update_backup(&exe);
+    }
+
+    let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    let spike_mode = raw_args.iter().any(|a| a == "--spike");
+    let instance_scope = if spike_mode {
+        "neoserial-gpui-spike"
+    } else {
+        dev.instance_id
+    };
+
+    let (single_guard, wake_rx) = match single_instance::acquire(
+        instance_scope,
+        &dev.data_dir,
+        raw_args,
+    ) {
+        Ok(AcquireOutcome::Primary { guard, rx }) => (Some(guard), Some(rx)),
+        Ok(AcquireOutcome::SecondaryNotified { woken }) => {
+            println!(
+                "[neoserial-gpui-dev] secondary instance notified primary (woken={woken})"
+            );
+            std::process::exit(0);
+        }
+        Err(e) => {
+            eprintln!("[neoserial-gpui-dev] 单实例初始化失败，降级继续运行: {e}");
+            (None, None)
+        }
+    };
+
     println!(
         "[neoserial-gpui-dev] instance={} data_dir={}",
-        dev.instance_id,
+        instance_scope,
         dev.data_dir.display()
     );
 
+    let storage_paths = dev.storage_paths();
+    let core_policy = dev.core_policy();
+
+    let spike_bridge = if spike_mode {
+        match TokioBridge::start() {
+            Ok(b) => Some(Arc::new(Mutex::new(b))),
+            Err(e) => {
+                eprintln!("[neoserial-gpui-dev] {e}");
+                std::process::exit(2);
+            }
+        }
+    } else {
+        None
+    };
+    let spike_bridge_for_ui = spike_bridge.clone();
+    let mcp_reg_display = dev.data_dir.join("mcp-registry.dev.json");
+
     gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
+        .with_assets(neoserial_gpui::components::neo_ui::NeoAppAssets)
+        .with_quit_mode(QuitMode::Explicit)
         .run(move |cx| {
-            // 使用任何 GPUI Component 前必须先 init
             kit_init(cx);
-            open_window(
-                WindowOptions {
+            gpui_kit::component::set_locale("zh-CN");
+            cx.set_app_identity(DEV_APP_USER_MODEL_ID, "NeoSerial GPUI Dev");
+
+            let hub = match AppHub::bootstrap(storage_paths, core_policy, cx) {
+                Ok(h) => h,
+                Err(e) => {
+                    eprintln!("[neoserial-gpui-dev] AppHub 初始化失败: {e}");
+                    std::process::exit(2);
+                }
+            };
+
+            // 安装进程级链式 panic hook 与 Windows 未处理异常兜底捕获。
+            {
+                let diag = Arc::clone(&hub.read(cx).diagnostics);
+                let panics_dir = diag.panics_dir().to_path_buf();
+                neoserial_core::diagnostics::install_panic_hook(diag);
+                neoserial_gpui::host::sysinfo::install_unhandled_exception_filter(panics_dir);
+            }
+
+            // 挂接单实例唤醒管道、Windows 系统托盘、系统通知响应与自动更新调度。
+            hub.update(cx, |h, cx| {
+                h.attach_windows_host(
+                    instance_scope.to_string(),
+                    single_guard,
+                    wake_rx,
+                    !spike_mode,
+                    true,
+                    updater_override,
+                    cx,
+                );
+            });
+
+            if core_policy.mcp_enabled {
+                let core = &hub.read(cx).core;
+                match neoserial_core::get_mcp_status(core)
+                    .ok()
+                    .and_then(|s| s.port)
+                {
+                    Some(port) => println!(
+                        "[neoserial-gpui-dev] MCP http://127.0.0.1:{port}/mcp (registry={})",
+                        mcp_reg_display.display()
+                    ),
+                    None => {
+                        eprintln!("[neoserial-gpui-dev] MCP 未启动，请检查自动启动设置与端口绑定")
+                    }
+                }
+            }
+
+            // 系统注销/关机（WM_ENDSESSION）或 cx.quit() 时兜底释放托盘、单实例、串口、日志与 MCP。
+            let hub_for_quit = hub.clone();
+            cx.on_app_quit(move |cx| {
+                hub_for_quit.update(cx, |h, _| h.shutdown());
+                async {}
+            })
+            .detach();
+
+            // 全部窗口关闭时：仅当未启用托盘后台常驻（或用户主动退出）才真正退出事件循环。
+            let hub_for_close = hub.clone();
+            cx.on_window_closed(move |cx, _window_id| {
+                if cx.windows().is_empty()
+                    && !hub_for_close.read(cx).should_keep_running_in_background()
+                {
+                    hub_for_close.update(cx, |h, _| h.shutdown());
+                    cx.quit();
+                }
+            })
+            .detach();
+
+            if let Some(bridge) = spike_bridge_for_ui {
+                hub.read(cx).register_window("spike");
+                let mut titlebar = TitleBar::title_bar_options();
+                titlebar.title = Some("NeoSerial GPUI Dev (P03 Spike)".into());
+                let options = WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                         None,
-                        size(px(800.), px(600.)),
+                        size(px(1280.0), px(760.0)),
                         cx,
                     ))),
-                    titlebar: Some(TitlebarOptions {
-                        title: Some("NeoSerial GPUI Dev".into()),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                },
-                cx,
-                |window, cx| cx.new(|cx| NeoSerialDev::new(window, cx)),
-            )
-            .detach_and_log_err(cx);
+                    window_min_size: Some(size(px(1216.0), px(600.0))),
+                    titlebar: Some(titlebar),
+                    ..TitleBar::window_options()
+                };
+                open_window(options, cx, move |window, cx| {
+                    cx.new(|cx| SpikeWorkbench::new(Arc::clone(&bridge), window, cx))
+                })
+                .detach_and_log_err(cx);
+            } else {
+                open_serial_window("main".to_string(), cx);
+            }
         });
+
+    if let Some(bridge) = spike_bridge {
+        if let Ok(mut guard) = bridge.lock() {
+            guard.shutdown();
+        };
+    }
 }

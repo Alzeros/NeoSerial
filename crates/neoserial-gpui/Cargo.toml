@@ -1,12 +1,52 @@
 [package]
 name = "neoserial-gpui"
-description = "NeoSerial GPUI 开发原型(P02 最小宿主)"
+description = "NeoSerial GPUI 原生客户端（Windows 宿主、诊断、独立更新与业务视图）"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
 
 [dependencies]
+# 纯 Rust 业务核心引擎（零 Tauri / 零 WebView2 依赖）
+neoserial-core = { path = "../neoserial-core" }
 # GPUI Kit:官方整合入口,固定 gpui=0.3.0 并 re-export gpui/gpui-base/gpui-component/assets。
-# 选择理由见 docs/superpowers/plans/gpui/results/P02.md。
 gpui-kit = "1.0.0"
+# P03 Spike 5:后台 tokio 运行时与零拷贝帧级合并通道(均已在根 Cargo.lock 锁定)
+async-channel = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "time", "sync"] }
+serde_json = "1"
+chrono = "0.4"
+dunce = "1.0"
+raw-window-handle = "0.6"
+sha2 = "0.11"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Kernel",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Pipes",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+embed-resource = "3.0"
+
+[dev-dependencies]
+crossbeam-channel = "0.5"
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider"] }
+ring = "0.17"
+base64 = "0.22.1"
+axum = { version = "0.8", features = ["http1", "tokio"], default-features = false }

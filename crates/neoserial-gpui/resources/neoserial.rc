@@ -1,0 +1,36 @@
+// NeoSerial GPUI Windows 资源定义（图标 + 版本元数据）。
+// 注意：严禁在此嵌入 RT_MANIFEST！gpui 0.3.0 已内嵌 1 RT_MANIFEST（包含 PerMonitorV2、
+// SegmentHeap 与 ComCtl32 v6），重复嵌入会触发 MSVC CVT1100 链接错误。
+
+#include <winver.h>
+
+// 资源 ID 1：供 Windows 资源管理器图标、GPUI `load_icon()`（PCWSTR(1)）与系统托盘图标共用。
+1 ICON "icon.ico"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION     NEOSERIAL_VER_MAJOR,NEOSERIAL_VER_MINOR,NEOSERIAL_VER_PATCH,0
+PRODUCTVERSION  NEOSERIAL_VER_MAJOR,NEOSERIAL_VER_MINOR,NEOSERIAL_VER_PATCH,0
+FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
+FILEFLAGS       0x0L
+FILEOS          VOS_NT_WINDOWS32
+FILETYPE        VFT_APP
+FILESUBTYPE     VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName",      "NeoSerial"
+            VALUE "FileDescription",  "NeoSerial (GPUI Native)"
+            VALUE "FileVersion",      NEOSERIAL_VER_STR
+            VALUE "InternalName",     "neoserial-gpui"
+            VALUE "OriginalFilename", "neoserial-gpui.exe"
+            VALUE "ProductName",      "NeoSerial GPUI"
+            VALUE "ProductVersion",   NEOSERIAL_VER_STR
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

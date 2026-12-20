@@ -1,0 +1,29 @@
+{
+  "texts": [
+    "AT+CSQ",
+    "+CSQ: 24,99",
+    "OK OK",
+    "ERROR: timeout",
+    "READY"
+  ],
+  "filtered": [
+    4
+  ],
+  "elapsed": 26,
+  "snippet": "# NeoSerial 日志片段\n导出快照：2026-12-19T01:00:00.000Z\n端口：COM98\n窗口当前设置：波特率 115200 / 数据位 Eight / 校验 None / 停止位 1 / 流控 None\n说明：以上为窗口当前设置，历史可能跨连接，不代表每条记录产生时的设备参数。\n显示：ascii / utf8；日志时间为 UTC+8；时间戳缺失时不推算。\n范围：选中记录及前后上下文（含被筛选隐藏的记录）；共 5 条记录\n\n#1 [Tx] 10:00:00.000 | AT+CSQ\n#2 [Rx] 10:00:00.001 | +CSQ: 24,99\n#3 [Rx] 10:00:00.002 | OK OK\n--- 标记：超时 复现 ---\n#4 [Rx] 10:00:00.003 | ERROR: timeout\n#5 [Rx] 10:00:00.004 | READY\n",
+  "ai": "[NeoSerial COM98 | 选中:2,4 | 已选2行，区间共3条 | ASCII | 标记:#4\"超时 复现\"] search_history({\"port\":\"COM98\",\"expected_conn_id\":\"fixture-A\",\"since_seq\":1,\"until_seq\":2,\"order\":\"oldest\"})、search_history({\"port\":\"COM98\",\"expected_conn_id\":\"fixture-A\",\"since_seq\":3,\"until_seq\":4,\"order\":\"oldest\"})。缺 expected_conn_id 或引用失效时请重新接入或复制，勿仅按端口重试。dropped 报缺失范围及 oldest_seq。truncated 用 next_since_seq 替换 since_seq，其余不变。扩展沿用原身份。",
+  "hexAI": "[NeoSerial COM98 | 选中:5 | HEX] search_history({\"port\":\"COM98\",\"expected_conn_id\":\"fixture-A\",\"since_seq\":4,\"until_seq\":5,\"order\":\"oldest\",\"is_hex\":true,\"query\":\"DE AD FA CE\",\"regex\":false,\"case_sensitive\":true})。保留 HEX 字节。省略号非字节，片段首尾可能缺字节。缺 expected_conn_id 或引用失效时请重新接入或复制，勿仅按端口重试。dropped 报缺失范围及 oldest_seq。truncated 用 next_since_seq 替换 since_seq，其余不变。扩展沿用原身份。text_truncated 为命中片段。",
+  "activity": {
+    "text": "最近：历史检索已完成 · 1 分钟前",
+    "detail": "当前端口：COM98\n历史检索已完成",
+    "tone": "idle"
+  },
+  "hexText": "ABCDEF\r\n12345678!?",
+  "hex": [
+    "41  A\n42  B\n43  C\n44  D\n45  E\n46  F\n0D  .\n0A  .\n31  1\n32  2\n33  3\n34  4\n35  5\n36  6\n37  7\n38  8\n21  !\n3F  ?",
+    "41 42  AB\n43 44  CD\n45 46  EF\n0D 0A  ..\n31 32  12\n33 34  34\n35 36  56\n37 38  78\n21 3F  !?",
+    "41 42 43 44  ABCD\n45 46 0D 0A  EF..\n31 32 33 34  1234\n35 36 37 38  5678\n21 3F        !?",
+    "41 42 43 44 45 46 0D 0A  ABCDEF..\n31 32 33 34 35 36 37 38  12345678\n21 3F                    !?",
+    "41 42 43 44 45 46 0D 0A  31 32 33 34 35 36 37 38  ABCDEF..12345678\n21 3F                                             !?"
+  ]
+}

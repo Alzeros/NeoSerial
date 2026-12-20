@@ -1,0 +1,108 @@
+[
+  {
+    "id": "frame_builder",
+    "kind": "frame_builder",
+    "config": {
+      "header_hex": "",
+      "length": {
+        "size": "none",
+        "endian": "le",
+        "coverage": "data"
+      },
+      "data": {
+        "mode": "content",
+        "format": "hex",
+        "value": "",
+        "pattern": "zeros",
+        "charset": "",
+        "random_text": {
+          "upper": true,
+          "lower": true,
+          "digits": true,
+          "special": false,
+          "special_chars": "!@#$%^&*",
+          "min_digits": 0,
+          "min_special": 0
+        },
+        "start": 0,
+        "custom_format": "hex",
+        "custom_value": "",
+        "length_basis": "data_field",
+        "length": 0
+      },
+      "checksum": {
+        "algo": "none",
+        "endian": "le",
+        "include_header": false,
+        "include_length": false
+      }
+    },
+    "template_seed_version": 1,
+    "templates": [
+      {
+        "name": "随机字符串",
+        "config": {
+          "header_hex": "",
+          "length": {
+            "size": "none",
+            "endian": "le",
+            "coverage": "data"
+          },
+          "data": {
+            "mode": "fill",
+            "format": "hex",
+            "value": "",
+            "pattern": "random_text",
+            "charset": "",
+            "random_text": {
+              "upper": true,
+              "lower": true,
+              "digits": true,
+              "special": false,
+              "special_chars": "!@#$%^&*",
+              "min_digits": 0,
+              "min_special": 0
+            },
+            "start": 0,
+            "custom_format": "hex",
+            "custom_value": "",
+            "length_basis": "data_field",
+            "length": 256
+          },
+          "checksum": {
+            "algo": "none",
+            "endian": "le",
+            "include_header": false,
+            "include_length": false
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "codec",
+    "kind": "codec",
+    "defaults_applied": false,
+    "config": {
+      "operation": "text_to_hex",
+      "input": "",
+      "format": "text",
+      "encoding": "utf8"
+    }
+  },
+  {
+    "id": "sms",
+    "kind": "sms",
+    "defaults_applied": false,
+    "config": {
+      "mode": "parse",
+      "pdu_input": "",
+      "recipient": "",
+      "smsc": "",
+      "text": "",
+      "encoding": "auto",
+      "reference": 0,
+      "validity_period": null
+    }
+  }
+]
