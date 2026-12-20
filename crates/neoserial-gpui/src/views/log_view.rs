@@ -18,13 +18,13 @@ use gpui_kit::component::{
     Disableable as _, Sizable as _, VirtualListScrollHandle, v_virtual_list,
 };
 use gpui_kit::gpui::{
-    App, AppContext as _, Bounds, ClipboardItem, Context, CursorStyle, Element, ElementId, Entity,
-    EventEmitter, FocusHandle, Focusable, Font, FontFallbacks, FontStyle, FontWeight,
-    GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, InteractiveElement as _,
-    IntoElement, KeyDownEvent, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement as _, Pixels, Point, Render, ScrollStrategy, ShapedLine, SharedString, Size,
-    Styled as _, Subscription, TextAlign, TextRun, Window, div, fill, point,
-    prelude::FluentBuilder as _, px, size,
+    App, AppContext as _, BorderStyle, Bounds, ClipboardItem, Context, Corners, CursorStyle, Edges,
+    Element, ElementId, Entity, EventEmitter, FocusHandle, Focusable, Font, FontFallbacks,
+    FontStyle, FontWeight, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId,
+    InteractiveElement as _, IntoElement, KeyDownEvent, LayoutId, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, ScrollStrategy,
+    ShapedLine, SharedString, Size, Styled as _, Subscription, TextAlign, TextRun, Window, div,
+    fill, point, prelude::FluentBuilder as _, px, quad, size, transparent_black,
 };
 use neoserial_core::buffer::log_line::Dir;
 use neoserial_core::config::settings::{DisplayMode, TextEncoding, UiSettings};
@@ -77,6 +77,31 @@ pub struct LogRenderOptions {
     pub font_size: f32,
     pub line_height_ratio: f32,
     pub limits: LogLimits,
+}
+
+/// 将请求的等宽字体按本机已安装字体解析；若缺失（如未安装 JetBrains Mono）则回退到已安装的等宽字体，
+/// 防止 Windows DirectWrite 直接退回比例字体 `Segoe UI` 导致 HEX 列与 ASCII 列错位。
+pub(crate) fn resolve_installed_mono_font(requested: &str, cx: &App) -> SharedString {
+    use std::collections::HashSet;
+    use std::sync::OnceLock;
+    static INSTALLED: OnceLock<HashSet<String>> = OnceLock::new();
+    let installed = INSTALLED.get_or_init(|| {
+        cx.text_system()
+            .all_font_names()
+            .into_iter()
+            .map(|n| n.to_ascii_lowercase())
+            .collect()
+    });
+    let req_lower = requested.to_ascii_lowercase();
+    if installed.contains(&req_lower) {
+        return SharedString::from(requested.to_owned());
+    }
+    for fallback in ["Consolas", "Cascadia Mono", "Cascadia Code", "Courier New"] {
+        if installed.contains(&fallback.to_ascii_lowercase()) {
+            return SharedString::from(fallback);
+        }
+    }
+    SharedString::from(requested.to_owned())
 }
 
 fn resolve_font_name(raw: &str, fallback: &str) -> String {
@@ -418,13 +443,26 @@ struct RenderedRowHit {
     sub_row: usize,
     bounds: Bounds<Pixels>,
     text_origin_x: Pixels,
+    meta_byte_offset: usize,
     shaped: ShapedLine,
     text: String,
+}
+
+#[derive(Clone)]
+struct RowMetaVisual {
+    checked: Option<bool>,
+    line_index: Option<u64>,
+    dir_badge: Option<&'static str>,
+    dir_label_full: bool,
+    timestamp: Option<String>,
+    marker: Option<String>,
 }
 
 struct SerialLogRowElement {
     visible_idx: usize,
     subrows: Vec<(String, usize, usize)>,
+    meta: RowMetaVisual,
+    char_w: f32,
     is_error: bool,
     is_checked: bool,
     row_tint: Option<Hsla>,
@@ -435,6 +473,12 @@ struct SerialLogRowElement {
     line_height: Pixels,
     meta_color: Hsla,
     dir_color: Hsla,
+    border_color: Hsla,
+    border_strong: Hsla,
+    input_bg: Hsla,
+    primary_color: Hsla,
+    primary_fg: Hsla,
+    marker_bg: Hsla,
     content_color: Hsla,
     error_bg: Hsla,
     checked_bg: Hsla,
@@ -443,8 +487,24 @@ struct SerialLogRowElement {
     hit_registry: Rc<RefCell<Vec<RenderedRowHit>>>,
 }
 
+struct ShapedSubrowPrepaint {
+    sub_idx: usize,
+    body_x: Pixels,
+    body_shaped: ShapedLine,
+    sel_local: Option<Range<usize>>,
+    search_local: Vec<Range<usize>>,
+    marker_pill: Option<(Bounds<Pixels>, ShapedLine)>,
+}
+
 struct SerialLogRowPrepaint {
-    shaped: Vec<(usize, ShapedLine, Option<Range<usize>>)>,
+    body_base_x: Pixels,
+    index_divider_x: Option<Pixels>,
+    meta_divider_x: Option<Pixels>,
+    index_shaped: Option<(Pixels, ShapedLine)>,
+    badge_pill: Option<(Bounds<Pixels>, ShapedLine)>,
+    ts_shaped: Option<(Pixels, ShapedLine)>,
+    checkbox_bounds: Option<(Bounds<Pixels>, bool, Option<ShapedLine>)>,
+    subrows: Vec<ShapedSubrowPrepaint>,
 }
 
 impl Element for SerialLogRowElement {
@@ -482,73 +542,237 @@ impl Element for SerialLogRowElement {
         _cx: &mut App,
     ) -> Self::PrepaintState {
         let _hitbox: Hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
-        let pad_x = px(10.0);
-        let mut out = Vec::with_capacity(self.subrows.len());
+        let pad_x = px(12.0);
+        let first_top = bounds.origin.y;
+        let line_h_f = f32::from(self.line_height);
+        let mut x = bounds.origin.x + pad_x;
 
-        for (sub_idx, (text, meta_len, content_start)) in self.subrows.iter().enumerate() {
-            let meta_end = (*meta_len).min(text.len());
-            let body_start = (*content_start).min(text.len()).max(meta_end);
-            let mut runs = Vec::with_capacity(3);
-            if meta_end > 0 {
-                runs.push(TextRun {
-                    len: meta_end,
-                    font: self.font.clone(),
-                    color: self.meta_color,
+        // 1. 可选诊断勾选框（14×14px）
+        let checkbox_bounds = self.meta.checked.map(|checked| {
+            let box_sz = px(14.0);
+            let box_y = first_top + ((self.line_height - box_sz) * 0.5).round();
+            let cb_bounds = Bounds::new(point(x, box_y), size(box_sz, box_sz));
+            let mark = checked.then(|| {
+                let txt = SharedString::from("✓");
+                let run = TextRun {
+                    len: txt.len(),
+                    font: Font {
+                        family: SharedString::from("Microsoft YaHei"),
+                        features: Default::default(),
+                        fallbacks: None,
+                        weight: FontWeight::BOLD,
+                        style: FontStyle::Normal,
+                    },
+                    color: self.primary_fg,
                     background_color: None,
                     underline: None,
                     strikethrough: None,
-                });
+                };
+                window.text_system().shape_line(txt, px(10.0), &[run], None)
+            });
+            x += box_sz + px(8.0);
+            (cb_bounds, checked, mark)
+        });
+
+        // 2. 可选行号列（右对齐无 `#` + 1px 竖分隔线，对齐 LogView.svelte）
+        let mut index_shaped = None;
+        let mut index_divider_x = None;
+        if let Some(idx) = self.meta.line_index {
+            let txt = SharedString::from(idx.to_string());
+            let run = TextRun {
+                len: txt.len(),
+                font: self.font.clone(),
+                color: self.meta_color,
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let shaped = window
+                .text_system()
+                .shape_line(txt, self.font_size, &[run], None);
+            let col_w = px((self.char_w * 3.0).max(24.0)).max(shaped.width);
+            let draw_x = x + (col_w - shaped.width);
+            index_shaped = Some((draw_x, shaped));
+            x += col_w + px(8.0);
+            index_divider_x = Some(x);
+            x += px(9.0);
+        }
+
+        // 3. 方向徽章 + 时间戳组（对齐 .dir-badge 与设置页实时预览）
+        let mut badge_pill = None;
+        let mut ts_shaped = None;
+        let mut meta_divider_x = None;
+        let has_dir = self.meta.dir_badge.is_some();
+        let has_ts = self.meta.timestamp.is_some();
+
+        if let Some(label) = self.meta.dir_badge {
+            let badge_fs = px(11.0);
+            let badge_h = px((11.0 * 1.48f32).round().max(15.0).min(line_h_f - 2.0));
+            let badge_w = px(if self.meta.dir_label_full { 36.0 } else { 28.0 });
+            let pill_y = first_top + ((self.line_height - badge_h) * 0.5).round();
+            let txt = SharedString::from(label);
+            let run = TextRun {
+                len: txt.len(),
+                font: Font {
+                    family: SharedString::from("Microsoft YaHei"),
+                    features: Default::default(),
+                    fallbacks: None,
+                    weight: FontWeight::SEMIBOLD,
+                    style: FontStyle::Normal,
+                },
+                color: self.dir_color,
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let shaped = window.text_system().shape_line(txt, badge_fs, &[run], None);
+            badge_pill = Some((Bounds::new(point(x, pill_y), size(badge_w, badge_h)), shaped));
+            x += badge_w;
+            if has_ts {
+                x += px(8.0);
             }
-            if body_start > meta_end {
-                runs.push(TextRun {
-                    len: body_start - meta_end,
-                    font: self.font.clone(),
-                    color: self.dir_color,
-                    background_color: None,
-                    underline: None,
-                    strikethrough: None,
-                });
-            }
-            if text.len() > body_start {
-                runs.push(TextRun {
-                    len: text.len() - body_start,
+        }
+
+        if let Some(ref ts) = self.meta.timestamp {
+            let txt = SharedString::from(ts.clone());
+            let run = TextRun {
+                len: txt.len(),
+                font: self.font.clone(),
+                color: self.meta_color,
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let shaped = window
+                .text_system()
+                .shape_line(txt, self.font_size, &[run], None);
+            let draw_x = x;
+            x += shaped.width;
+            ts_shaped = Some((draw_x, shaped));
+        }
+
+        if has_dir || has_ts {
+            x += px(8.0);
+            meta_divider_x = Some(x);
+            x += px(9.0);
+        }
+
+        let body_base_x = x;
+        let mut shaped_subrows = Vec::with_capacity(self.subrows.len());
+
+        for (sub_idx, (text, _meta_len, content_start)) in self.subrows.iter().enumerate() {
+            let body_start = (*content_start).min(text.len());
+            let mut body_x = body_base_x;
+
+            // 首行可选人工标记徽章
+            let marker_pill = if sub_idx == 0 {
+                self.meta
+                    .marker
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|m| !m.is_empty())
+                    .map(|m| {
+                        let txt = SharedString::from(format!("标记：{m}"));
+                        let run = TextRun {
+                            len: txt.len(),
+                            font: Font {
+                                family: SharedString::from("Microsoft YaHei"),
+                                features: Default::default(),
+                                fallbacks: None,
+                                weight: FontWeight::MEDIUM,
+                                style: FontStyle::Normal,
+                            },
+                            color: self.primary_color,
+                            background_color: None,
+                            underline: None,
+                            strikethrough: None,
+                        };
+                        let shaped = window
+                            .text_system()
+                            .shape_line(txt, px(11.5), &[run], None);
+                        let pill_w = shaped.width + px(10.0);
+                        let pill_h = px(18.0_f32.min((line_h_f - 2.0).max(14.0)));
+                        let pill_y = first_top + ((self.line_height - pill_h) * 0.5).round();
+                        let pill_b = Bounds::new(point(body_x, pill_y), size(pill_w, pill_h));
+                        body_x += pill_w + px(8.0);
+                        (pill_b, shaped)
+                    })
+            } else {
+                None
+            };
+
+            let body_text = &text[body_start..];
+            let body_runs = if body_text.is_empty() {
+                Vec::new()
+            } else {
+                vec![TextRun {
+                    len: body_text.len(),
                     font: self.font.clone(),
                     color: self.content_color,
                     background_color: None,
                     underline: None,
                     strikethrough: None,
-                });
-            }
-
-            let shaped = window.text_system().shape_line(
-                SharedString::from(text.clone()),
+                }]
+            };
+            let body_shaped = window.text_system().shape_line(
+                SharedString::from(body_text.to_owned()),
                 self.font_size,
-                &runs,
+                &body_runs,
                 None,
             );
-            let sel_range = self
+
+            let sel_local = self
                 .selection
-                .and_then(|s| s.subrow_range(self.visible_idx, sub_idx, text));
+                .and_then(|s| s.subrow_range(self.visible_idx, sub_idx, text))
+                .and_then(|r| {
+                    let s = r.start.saturating_sub(body_start).min(body_text.len());
+                    let e = r.end.saturating_sub(body_start).min(body_text.len());
+                    (s < e).then_some(s..e)
+                });
+            let search_local: Vec<Range<usize>> = self
+                .search_marks
+                .iter()
+                .filter(|(hit_sub, _)| *hit_sub == sub_idx)
+                .filter_map(|(_, r)| {
+                    let s = r.start.saturating_sub(body_start).min(body_text.len());
+                    let e = r.end.saturating_sub(body_start).min(body_text.len());
+                    (s < e).then_some(s..e)
+                })
+                .collect();
 
             let sub_bounds = Bounds::new(
-                point(
-                    bounds.origin.x,
-                    bounds.origin.y + self.line_height * sub_idx as f32,
-                ),
+                point(bounds.origin.x, first_top + self.line_height * sub_idx as f32),
                 size(bounds.size.width, self.line_height),
             );
             self.hit_registry.borrow_mut().push(RenderedRowHit {
                 visible_idx: self.visible_idx,
                 sub_row: sub_idx,
                 bounds: sub_bounds,
-                text_origin_x: bounds.origin.x + pad_x,
-                shaped: shaped.clone(),
+                text_origin_x: body_x,
+                meta_byte_offset: body_start,
+                shaped: body_shaped.clone(),
                 text: text.clone(),
             });
-            out.push((sub_idx, shaped, sel_range));
+            shaped_subrows.push(ShapedSubrowPrepaint {
+                sub_idx,
+                body_x,
+                body_shaped,
+                sel_local,
+                search_local,
+                marker_pill,
+            });
         }
 
-        SerialLogRowPrepaint { shaped: out }
+        SerialLogRowPrepaint {
+            body_base_x,
+            index_divider_x,
+            meta_divider_x,
+            index_shaped,
+            badge_pill,
+            ts_shaped,
+            checkbox_bounds,
+            subrows: shaped_subrows,
+        }
     }
 
     fn paint(
@@ -561,6 +785,7 @@ impl Element for SerialLogRowElement {
         window: &mut Window,
         cx: &mut App,
     ) {
+        let _ = prepaint.body_base_x;
         if let Some(tint) = self.row_tint {
             window.paint_quad(fill(bounds, tint));
         } else if self.is_checked {
@@ -569,35 +794,137 @@ impl Element for SerialLogRowElement {
             window.paint_quad(fill(bounds, self.error_bg));
         }
 
-        window.paint_quad(fill(
-            Bounds::new(bounds.origin, size(px(2.5), bounds.size.height)),
-            self.dir_color.alpha(0.65),
-        ));
+        let first_top = bounds.origin.y;
+        // 勾选框
+        if let Some((cb_bounds, checked, mark)) = &prepaint.checkbox_bounds {
+            window.paint_quad(quad(
+                *cb_bounds,
+                Corners::all(px(3.5)),
+                if *checked {
+                    self.primary_color
+                } else {
+                    self.input_bg
+                },
+                Edges::all(px(1.0)),
+                if *checked {
+                    self.primary_color
+                } else {
+                    self.border_strong
+                },
+                BorderStyle::Solid,
+            ));
+            if let Some(shaped) = mark {
+                let mx = cb_bounds.origin.x + ((cb_bounds.size.width - shaped.width) * 0.5).round();
+                let _ = shaped.paint(
+                    point(mx, cb_bounds.origin.y - px(0.5)),
+                    cb_bounds.size.height,
+                    TextAlign::Left,
+                    None,
+                    window,
+                    cx,
+                );
+            }
+        }
 
-        let pad_x = px(10.0);
-        for (sub_idx, shaped, sel_range) in &prepaint.shaped {
-            let top = bounds.origin.y + self.line_height * (*sub_idx as f32);
-            let origin = point(bounds.origin.x + pad_x, top);
+        // 行号与右侧 1px 竖分隔线
+        if let Some((draw_x, shaped)) = &prepaint.index_shaped {
+            let _ = shaped.paint(
+                point(*draw_x, first_top),
+                self.line_height,
+                TextAlign::Left,
+                None,
+                window,
+                cx,
+            );
+        }
+        if let Some(dx) = prepaint.index_divider_x {
+            window.paint_quad(fill(
+                Bounds::new(
+                    point(dx, first_top + px(2.0)),
+                    size(px(1.0), (bounds.size.height - px(4.0)).max(px(1.0))),
+                ),
+                self.border_color,
+            ));
+        }
 
-            // 搜索命中词高亮
-            for (hit_sub, range) in &self.search_marks {
-                if *hit_sub == *sub_idx {
-                    let x0 = origin.x + shaped.x_for_index(range.start);
-                    let x1 = origin.x + shaped.x_for_index(range.end);
-                    window.paint_quad(fill(
-                        Bounds::new(
-                            point(x0, top + px(1.0)),
-                            size((x1 - x0).max(px(4.0)), self.line_height - px(2.0)),
-                        ),
-                        self.search_mark_bg,
-                    ));
-                }
+        // 方向圆角徽章（.dir-badge）
+        if let Some((pill_b, shaped)) = &prepaint.badge_pill {
+            window.paint_quad(quad(
+                *pill_b,
+                Corners::all(px(4.0)),
+                self.dir_color.alpha(0.14),
+                Edges::all(px(0.0)),
+                transparent_black(),
+                BorderStyle::Solid,
+            ));
+            let tx = pill_b.origin.x + ((pill_b.size.width - shaped.width) * 0.5).round();
+            let _ = shaped.paint(
+                point(tx, pill_b.origin.y),
+                pill_b.size.height,
+                TextAlign::Left,
+                None,
+                window,
+                cx,
+            );
+        }
+
+        // 时间戳与右侧 1px 竖分隔线
+        if let Some((draw_x, shaped)) = &prepaint.ts_shaped {
+            let _ = shaped.paint(
+                point(*draw_x, first_top),
+                self.line_height,
+                TextAlign::Left,
+                None,
+                window,
+                cx,
+            );
+        }
+        if let Some(dx) = prepaint.meta_divider_x {
+            window.paint_quad(fill(
+                Bounds::new(
+                    point(dx, first_top + px(2.0)),
+                    size(px(1.0), (bounds.size.height - px(4.0)).max(px(1.0))),
+                ),
+                self.border_color,
+            ));
+        }
+
+        // 正文、人工标记徽章、搜索高亮与选区高亮
+        for sub in &prepaint.subrows {
+            let top = bounds.origin.y + self.line_height * (sub.sub_idx as f32);
+            if let Some((pill_b, m_shaped)) = &sub.marker_pill {
+                window.paint_quad(quad(
+                    *pill_b,
+                    Corners::all(px(4.0)),
+                    self.marker_bg,
+                    Edges::all(px(0.0)),
+                    transparent_black(),
+                    BorderStyle::Solid,
+                ));
+                let _ = m_shaped.paint(
+                    point(pill_b.origin.x + px(5.0), pill_b.origin.y),
+                    pill_b.size.height,
+                    TextAlign::Left,
+                    None,
+                    window,
+                    cx,
+                );
             }
 
-            // 鼠标跨行选区高亮
-            if let Some(range) = sel_range {
-                let x0 = origin.x + shaped.x_for_index(range.start);
-                let x1 = origin.x + shaped.x_for_index(range.end);
+            for range in &sub.search_local {
+                let x0 = sub.body_x + sub.body_shaped.x_for_index(range.start);
+                let x1 = sub.body_x + sub.body_shaped.x_for_index(range.end);
+                window.paint_quad(fill(
+                    Bounds::new(
+                        point(x0, top + px(1.0)),
+                        size((x1 - x0).max(px(4.0)), self.line_height - px(2.0)),
+                    ),
+                    self.search_mark_bg,
+                ));
+            }
+            if let Some(range) = &sub.sel_local {
+                let x0 = sub.body_x + sub.body_shaped.x_for_index(range.start);
+                let x1 = sub.body_x + sub.body_shaped.x_for_index(range.end);
                 window.paint_quad(fill(
                     Bounds::new(
                         point(x0, top + px(1.0)),
@@ -606,7 +933,14 @@ impl Element for SerialLogRowElement {
                     self.selection_bg,
                 ));
             }
-            let _ = shaped.paint(origin, self.line_height, TextAlign::Left, None, window, cx);
+            let _ = sub.body_shaped.paint(
+                point(sub.body_x, top),
+                self.line_height,
+                TextAlign::Left,
+                None,
+                window,
+                cx,
+            );
         }
     }
 }
@@ -1646,9 +1980,9 @@ impl SerialLogView {
             .and_then(|i| i.checked_sub(dropped));
     }
 
-    fn build_font(&self) -> Font {
+    fn build_font(&self, cx: &App) -> Font {
         Font {
-            family: SharedString::from(self.options.font_family.clone()),
+            family: resolve_installed_mono_font(&self.options.font_family, cx),
             features: Default::default(),
             fallbacks: Some(FontFallbacks::from_fonts(vec![
                 self.options.cjk_font_family.clone(),
@@ -1674,8 +2008,11 @@ impl SerialLogView {
                 }
             })?;
         let local_x = (pos.x - target.text_origin_x).max(px(0.0));
-        let byte_offset =
-            clamp_utf8_boundary(&target.text, target.shaped.closest_index_for_x(local_x));
+        let local_byte = target.shaped.closest_index_for_x(local_x);
+        let byte_offset = clamp_utf8_boundary(
+            &target.text,
+            (target.meta_byte_offset + local_byte).min(target.text.len()),
+        );
         Some((
             LogSelPos {
                 row_idx: target.visible_idx,
@@ -1716,10 +2053,13 @@ impl Render for SerialLogView {
         let bg_data = p.background_data;
         let bg_elev = p.background_elevated;
         let bg_deep = p.background_deep;
+        let bg_input = p.background_input;
         let border = p.border;
+        let border_strong = p.border_strong;
         let fg = p.foreground;
         let muted = p.muted_foreground;
         let primary = p.primary;
+        let primary_fg = p.primary_foreground;
         let rx_color = p.rx;
         let tx_color = p.tx;
         let err_color = p.error;
@@ -1731,7 +2071,7 @@ impl Render for SerialLogView {
         let search_mark_bg = p.search_mark;
         let radius_sm = px(p.radius_sm);
 
-        let font = self.build_font();
+        let font = self.build_font(cx);
         let font_size = px(self.options.font_size);
         let row_h = px(self.options.row_height_px());
 
@@ -1817,6 +2157,7 @@ impl Render for SerialLogView {
         };
 
         let view = cx.entity().clone();
+        let char_w = self.measured_char_w;
         let list_elem = v_virtual_list(
             view,
             "serial-log-virtual-list",
@@ -1840,6 +2181,22 @@ impl Render for SerialLogView {
                         let dir_color = match line.dir {
                             Dir::Rx => rx_color,
                             Dir::Tx => tx_color,
+                        };
+                        let dir_badge = opts.show_dir_tag.then_some(match (line.dir, opts.dir_label_full) {
+                            (Dir::Rx, false) => "Rx",
+                            (Dir::Tx, false) => "Tx",
+                            (Dir::Rx, true) => "接收",
+                            (Dir::Tx, true) => "发送",
+                        });
+                        let meta = RowMetaVisual {
+                            checked: checked_opt,
+                            line_index: (opts.show_line_index && line.line_index > 0)
+                                .then_some(line.line_index),
+                            dir_badge,
+                            dir_label_full: opts.dir_label_full,
+                            timestamp: (opts.show_timestamp && !line.ts.is_empty())
+                                .then(|| line.ts.clone()),
+                            marker: marker.map(str::to_owned),
                         };
                         let content_color = if line.is_error { err_color } else { fg };
 
@@ -1894,6 +2251,8 @@ impl Render for SerialLogView {
                         Some(SerialLogRowElement {
                             visible_idx: vis_idx,
                             subrows,
+                            meta,
+                            char_w,
                             is_error: line.is_error,
                             is_checked,
                             row_tint,
@@ -1904,6 +2263,12 @@ impl Render for SerialLogView {
                             line_height: row_h,
                             meta_color: muted,
                             dir_color,
+                            border_color: border,
+                            border_strong,
+                            input_bg: bg_input,
+                            primary_color: primary,
+                            primary_fg,
+                            marker_bg: bg_elev,
                             content_color,
                             error_bg: err_bg,
                             checked_bg,
@@ -2392,7 +2757,10 @@ impl Render for SerialLogView {
                             window.focus(&this.focus_handle, cx);
                             if let Some((pos, text)) = this.hit_test(ev.position) {
                                 // 诊断选记录模式下，单击行首区域切换复选（最多 2 条）
-                                if this.selection_mode && ev.click_count == 1 && pos.byte_offset <= 6
+                                let vp_left = this.scroll_handle.bounds().left();
+                                if this.selection_mode
+                                    && ev.click_count == 1
+                                    && ev.position.x <= vp_left + px(34.0)
                                 {
                                     if let Some(&buf_idx) = this.visible_indices.get(pos.row_idx) {
                                         if let Some(p) =
@@ -2642,7 +3010,7 @@ impl Render for SerialLogView {
                                 .child(empty_msg),
                         )
                     })
-                    .when(!is_empty, |el| el.child(list_elem))
+                    .when(!is_empty, |el| el.child(div().size_full().pt_2().pb_2().child(list_elem)))
                     .child(
                         div()
                             .absolute()

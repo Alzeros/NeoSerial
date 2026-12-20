@@ -1245,6 +1245,8 @@ impl SettingsDialog {
                 .into_any_element()
         };
 
+        let resolved_latin =
+            crate::views::log_view::resolve_installed_mono_font(&latin_font, cx);
         let sample_line = |is_tx: bool, ts: &'static str, body: &'static str| {
             let badge_label = match (full_dir, is_tx) {
                 (true, true) => "发送",
@@ -1258,7 +1260,7 @@ impl SettingsDialog {
                 .items_baseline()
                 .px(px(4.))
                 .py(px(1.))
-                .font_family(latin_font.clone())
+                .font_family(resolved_latin.clone())
                 .text_size(px(preview_size))
                 .line_height(px((preview_size * preview_lh).round()))
                 .child(
