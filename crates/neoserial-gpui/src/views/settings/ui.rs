@@ -2,6 +2,10 @@
 
 use std::sync::{Arc, OnceLock};
 
+use crate::components::motion::{
+    CollapseReveal, PopoverAnchor, animated_chevron, child_motion_id, lerp_hsla, state_spring,
+    with_popover_enter,
+};
 use crate::components::neo_icon;
 use crate::theme::NeoPalette;
 use gpui_kit::component::{
@@ -9,10 +13,10 @@ use gpui_kit::component::{
     input::{Input, InputState},
 };
 use gpui_kit::gpui::{
-    AnyElement, App, CursorStyle, Div, ElementId, Entity, FontWeight, Image, ImageFormat,
-    InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _,
-    SharedString, Styled as _, Window, deferred, div, img, prelude::FluentBuilder as _, px,
-    white,
+    AnimationExt as _, AnyElement, App, CursorStyle, Div, ElementId, Entity, FontWeight, Image,
+    ImageFormat, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    deferred, div, img, prelude::FluentBuilder as _, px, white,
 };
 
 pub(super) const LATIN_FONT_PRESETS: &[(&str, &str)] = &[
@@ -184,11 +188,8 @@ pub(super) fn collapsible_row(
     body: Option<AnyElement>,
 ) -> Div {
     let hover_bg = p.overlay_hover;
-    let icon_path = if open {
-        "icons/chevron-down.svg"
-    } else {
-        "icons/chevron-right.svg"
-    };
+    let chev_id = SharedString::from(format!("collapse-chev-{id}"));
+    let body_anim_id = SharedString::from(format!("collapse-body-{id}"));
     let mut header = div()
         .flex()
         .flex_row()
@@ -208,11 +209,18 @@ pub(super) fn collapsible_row(
                 .pl(px(12.0))
                 .py(px(6.0))
                 .cursor(CursorStyle::PointingHand)
+                .active(|s| s.opacity(0.84))
                 .on_mouse_down(MouseButton::Left, move |ev, w, cx| {
                     cx.stop_propagation();
                     on_toggle(ev, w, cx);
                 })
-                .child(neo_icon(icon_path, 13.0, p.muted_foreground))
+                .child(animated_chevron(
+                    chev_id,
+                    "icons/chevron-right.svg",
+                    13.0,
+                    p.muted_foreground,
+                    if open { 90.0 } else { 0.0 },
+                ))
                 .child(
                     div()
                         .flex_shrink_0()
@@ -239,19 +247,19 @@ pub(super) fn collapsible_row(
     }
 
     let mut container = div().flex().flex_col().min_w_0().child(header);
-    if open {
-        if let Some(content) = body {
-            container = container.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .min_w_0()
-                    .py(px(6.0))
-                    .pl(px(31.0))
-                    .pr(px(12.0))
-                    .child(content),
-            );
-        }
+    if let Some(content) = body {
+        container = container.child(CollapseReveal::new(
+            body_anim_id,
+            open,
+            div()
+                .flex()
+                .flex_col()
+                .min_w_0()
+                .py(px(6.0))
+                .pl(px(31.0))
+                .pr(px(12.0))
+                .child(content),
+        ));
     }
     container
 }
@@ -266,11 +274,8 @@ pub(super) fn collapsible_inline(
     body: Option<AnyElement>,
 ) -> Div {
     let hover_bg = p.overlay_hover;
-    let icon_path = if open {
-        "icons/chevron-down.svg"
-    } else {
-        "icons/chevron-right.svg"
-    };
+    let chev_id = SharedString::from(format!("collapse-in-chev-{id}"));
+    let body_anim_id = SharedString::from(format!("collapse-in-body-{id}"));
     let mut wrap = div()
         .flex()
         .flex_col()
@@ -290,11 +295,18 @@ pub(super) fn collapsible_inline(
                 .rounded(px(4.0))
                 .cursor(CursorStyle::PointingHand)
                 .hover(move |s| s.bg(hover_bg))
+                .active(|s| s.opacity(0.84))
                 .on_mouse_down(MouseButton::Left, move |ev, w, cx| {
                     cx.stop_propagation();
                     on_toggle(ev, w, cx);
                 })
-                .child(neo_icon(icon_path, 13.0, p.muted_foreground))
+                .child(animated_chevron(
+                    chev_id,
+                    "icons/chevron-right.svg",
+                    13.0,
+                    p.muted_foreground,
+                    if open { 90.0 } else { 0.0 },
+                ))
                 .child(
                     div()
                         .text_size(px(13.0))
@@ -303,19 +315,19 @@ pub(super) fn collapsible_inline(
                         .child(title),
                 ),
         );
-    if open {
-        if let Some(content) = body {
-            wrap = wrap.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .min_w_0()
-                    .px(px(4.0))
-                    .pt(px(8.0))
-                    .pb(px(12.0))
-                    .child(content),
-            );
-        }
+    if let Some(content) = body {
+        wrap = wrap.child(CollapseReveal::new(
+            body_anim_id,
+            open,
+            div()
+                .flex()
+                .flex_col()
+                .min_w_0()
+                .px(px(4.0))
+                .pt(px(8.0))
+                .pb(px(12.0))
+                .child(content),
+        ));
     }
     wrap
 }
@@ -330,6 +342,8 @@ pub(super) fn switch_row(
     p: &NeoPalette,
     on_toggle: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
+    let id = id.into();
+    let sw_id = child_motion_id(&id, "set-sw");
     let label_el = div()
         .id(id)
         .flex()
@@ -342,6 +356,7 @@ pub(super) fn switch_row(
         .when(disabled, |el| el.opacity(0.55).cursor(CursorStyle::Arrow))
         .when(!disabled, |el| {
             el.cursor(CursorStyle::PointingHand)
+                .active(|s| s.opacity(0.84))
                 .on_mouse_down(MouseButton::Left, move |ev, w, cx| {
                     cx.stop_propagation();
                     on_toggle(ev, w, cx);
@@ -353,7 +368,7 @@ pub(super) fn switch_row(
                 .text_color(p.foreground)
                 .child(label.into()),
         )
-        .child(crate::components::neo_switch_track(checked, p));
+        .child(crate::components::neo_switch_track(sw_id, checked, p));
 
     div()
         .flex()
@@ -409,7 +424,8 @@ pub(super) fn help_icon(
                 .child(neo_icon(icon_path, 13.0, fg)),
         )
         .when(open, |el| {
-            el.child(deferred(
+            let pop_anim_id = SharedString::from(format!("help-pop-anim-{id}"));
+            el.child(deferred(with_popover_enter(
                 div()
                     .id(SharedString::from(format!("help-pop-{id}")))
                     .absolute()
@@ -446,7 +462,9 @@ pub(super) fn help_icon(
                                     .child(body),
                             ),
                     ),
-            ))
+                pop_anim_id,
+                PopoverAnchor::Top(22.0),
+            )))
         })
         .into_any_element()
 }
@@ -499,6 +517,7 @@ pub(super) fn btn_secondary(
         .when(!disabled, |el| {
             el.cursor(CursorStyle::PointingHand)
                 .hover(move |s| s.bg(hover_bg).border_color(hover_border).text_color(hover_fg))
+                .active(|s| s.opacity(0.84))
                 .on_mouse_down(MouseButton::Left, move |ev, w, cx| {
                     cx.stop_propagation();
                     on_click(ev, w, cx);
@@ -544,6 +563,7 @@ pub(super) fn btn_primary(
         .when(!disabled, |el| {
             el.cursor(CursorStyle::PointingHand)
                 .hover(move |s| s.bg(hover_bg).border_color(hover_bg))
+                .active(|s| s.opacity(0.86))
                 .on_mouse_down(MouseButton::Left, move |ev, w, cx| {
                     cx.stop_propagation();
                     on_click(ev, w, cx);
@@ -585,6 +605,7 @@ pub(super) fn btn_ghost(
         .when(!disabled, |el| {
             el.cursor(CursorStyle::PointingHand)
                 .hover(move |s| s.bg(hover_bg))
+                .active(|s| s.opacity(0.8))
                 .on_mouse_down(MouseButton::Left, move |ev, w, cx| {
                     cx.stop_propagation();
                     on_click(ev, w, cx);
@@ -624,6 +645,7 @@ pub(super) fn btn_danger_solid(
         .when(!disabled, |el| {
             el.cursor(CursorStyle::PointingHand)
                 .hover(move |s| s.bg(hover_bg).border_color(hover_bg))
+                .active(|s| s.opacity(0.86))
                 .on_mouse_down(MouseButton::Left, move |ev, w, cx| {
                     cx.stop_propagation();
                     on_click(ev, w, cx);
@@ -659,6 +681,7 @@ pub(super) fn icon_ghost_btn(
         .when(!disabled, |el| {
             el.cursor(CursorStyle::PointingHand)
                 .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+                .active(|s| s.opacity(0.8))
                 .on_mouse_down(MouseButton::Left, move |ev, w, cx| {
                     cx.stop_propagation();
                     on_click(ev, w, cx);
@@ -675,17 +698,14 @@ pub(super) fn seg_btn(
     p: &NeoPalette,
     on_click: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    let bg = if active {
-        p.primary
-    } else {
-        p.background_elevated.alpha(0.0)
-    };
-    let fg = if active {
-        p.primary_foreground
-    } else {
-        p.muted_foreground
-    };
-    let border = if active { p.primary } else { p.border };
+    let id = id.into();
+    let motion_id = child_motion_id(&id, "seg-btn");
+    let off_bg = p.background_elevated.alpha(0.0);
+    let on_bg = p.primary;
+    let off_fg = p.muted_foreground;
+    let on_fg = p.primary_foreground;
+    let off_border = p.border;
+    let on_border = p.primary;
     let hover_bg = if active { p.primary } else { p.overlay_hover };
     div()
         .id(id)
@@ -697,17 +717,20 @@ pub(super) fn seg_btn(
         .flex_shrink_0()
         .rounded(px(p.radius_sm))
         .border_1()
-        .border_color(border)
-        .bg(bg)
         .text_size(px(13.0))
-        .text_color(fg)
         .cursor(CursorStyle::PointingHand)
         .hover(move |s| s.bg(hover_bg))
+        .active(|s| s.opacity(0.84))
         .on_mouse_down(MouseButton::Left, move |ev, w, cx| {
             cx.stop_propagation();
             on_click(ev, w, cx);
         })
         .child(label)
+        .with_spring(motion_id, state_spring(active), move |el, t| {
+            el.bg(lerp_hsla(off_bg, on_bg, t))
+                .border_color(lerp_hsla(off_border, on_border, t))
+                .text_color(lerp_hsla(off_fg, on_fg, t))
+        })
 }
 
 /// 对应预设波特率与错误关键词 chip（内置不可删项不显示 `×`）。

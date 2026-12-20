@@ -1,5 +1,6 @@
 use super::ui::*;
 use super::*;
+use crate::components::motion::{lerp_hsla, state_spring, with_page_enter};
 use crate::components::{NeoSelect, NeoSelectEvent, NeoSelectOption};
 use crate::views::data_processing::controls::{ENCODINGS, SMS_ENCODINGS};
 use gpui_kit::component::slider::{SliderEvent, SliderState};
@@ -156,6 +157,8 @@ pub(super) struct SettingsDialog {
     pub(super) hub: Entity<AppHub>,
     pub(super) target: Target,
     pub(super) ext_list: bool,
+    page_epoch: u64,
+    page_offset: (f32, f32),
     pub(super) draft: SettingsDraft,
     pub(super) fields: HashMap<&'static str, Entity<InputState>>,
     pub(super) sliders: HashMap<&'static str, Entity<SliderState>>,
@@ -524,6 +527,8 @@ impl SettingsDialog {
             hub,
             target,
             ext_list: false,
+            page_epoch: 0,
+            page_offset: (0.0, 0.0),
             draft,
             fields,
             sliders,
@@ -736,11 +741,37 @@ impl SettingsDialog {
         }
     }
 
+    fn group_index(t: Target) -> usize {
+        match t.group() {
+            Target::About => 0,
+            Target::General => 1,
+            Target::Logs => 2,
+            Target::Appearance => 3,
+            _ => 4,
+        }
+    }
+
     pub(super) fn navigate(&mut self, target: Target, w: &mut Window, cx: &mut Context<Self>) {
+        let prev_group = self.target.group();
+        let prev_ext_list = self.ext_list;
+        let prev_target = self.target;
         self.target = target;
         self.ext_list = false;
         self.confirm = None;
         self.open_help = None;
+        let next_group = target.group();
+        if prev_group != next_group {
+            let dir = if Self::group_index(next_group) > Self::group_index(prev_group) {
+                6.0
+            } else {
+                -6.0
+            };
+            self.page_epoch = self.page_epoch.wrapping_add(1);
+            self.page_offset = (0.0, dir);
+        } else if prev_ext_list || prev_target != target {
+            self.page_epoch = self.page_epoch.wrapping_add(1);
+            self.page_offset = (8.0, 0.0);
+        }
         if target == Target::Baud {
             self.open_sections.insert("baud");
             self.fields["baud"].update(cx, |i, cx| i.focus(w, cx));
@@ -749,10 +780,19 @@ impl SettingsDialog {
     }
 
     pub(super) fn navigate_ext_list(&mut self, cx: &mut Context<Self>) {
+        let prev_group = self.target.group();
+        let was_ext_subpage = !self.ext_list && prev_group == Target::Quick;
         self.target = Target::Quick;
         self.ext_list = true;
         self.confirm = None;
         self.open_help = None;
+        if was_ext_subpage {
+            self.page_epoch = self.page_epoch.wrapping_add(1);
+            self.page_offset = (-8.0, 0.0);
+        } else if prev_group != Target::Quick {
+            self.page_epoch = self.page_epoch.wrapping_add(1);
+            self.page_offset = (0.0, 6.0);
+        }
         cx.notify();
     }
 
@@ -950,6 +990,12 @@ impl Render for SettingsDialog {
                             .border_color(p.border)
                             .children(nav.into_iter().map(|(target, label, is_ext)| {
                                 let active = group == target;
+                                let off_border = primary.alpha(0.0);
+                                let on_border = primary;
+                                let off_bg = hover_bg.alpha(0.0);
+                                let on_bg = hover_bg;
+                                let off_fg = muted;
+                                let on_fg = primary;
                                 div()
                                     .id(SharedString::from(format!("settings-nav-{label}")))
                                     .w_full()
@@ -959,23 +1005,12 @@ impl Render for SettingsDialog {
                                     .py(px(14.))
                                     .px(px(8.))
                                     .border_l_2()
-                                    .border_color(if active {
-                                        primary
-                                    } else {
-                                        primary.alpha(0.0)
-                                    })
-                                    .bg(if active {
-                                        hover_bg
-                                    } else {
-                                        hover_bg.alpha(0.0)
-                                    })
                                     .text_size(px(13.))
                                     .font_weight(if active {
                                         FontWeight::MEDIUM
                                     } else {
                                         FontWeight::NORMAL
                                     })
-                                    .text_color(if active { primary } else { muted })
                                     .cursor(gpui_kit::gpui::CursorStyle::PointingHand)
                                     .hover(move |s| {
                                         if active {
@@ -984,6 +1019,7 @@ impl Render for SettingsDialog {
                                             s.bg(hover_bg).text_color(fg)
                                         }
                                     })
+                                    .active(|s| s.opacity(0.84))
                                     .on_mouse_down(
                                         gpui_kit::gpui::MouseButton::Left,
                                         cx.listener(move |s, _, w, cx| {
@@ -995,6 +1031,15 @@ impl Render for SettingsDialog {
                                         }),
                                     )
                                     .child(label)
+                                    .with_spring(
+                                        SharedString::from(format!("settings-nav-anim-{label}")),
+                                        state_spring(active),
+                                        move |el, t| {
+                                            el.border_color(lerp_hsla(off_border, on_border, t))
+                                                .bg(lerp_hsla(off_bg, on_bg, t))
+                                                .text_color(lerp_hsla(off_fg, on_fg, t))
+                                        },
+                                    )
                             })),
                     )
                     .child(
@@ -1003,8 +1048,9 @@ impl Render for SettingsDialog {
                             .flex_1()
                             .min_w_0()
                             .min_h_0()
+                            .overflow_hidden()
                             .overflow_y_scroll()
-                            .child(
+                            .child(with_page_enter(
                                 div()
                                     .flex()
                                     .flex_col()
@@ -1012,7 +1058,10 @@ impl Render for SettingsDialog {
                                     .px(px(24.))
                                     .py(px(20.))
                                     .child(page),
-                            ),
+                                ("settings-page-enter", self.page_epoch),
+                                self.page_offset.0,
+                                self.page_offset.1,
+                            )),
                     ),
             )
             .child(

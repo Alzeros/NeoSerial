@@ -912,7 +912,7 @@ impl SettingsDialog {
                         )),
                         &p,
                         cx.listener(|s, _, _, cx| s.toggle_section("baud", cx)),
-                        baud_open.then_some(baud_body),
+                        Some(baud_body),
                     )
                     .into_any_element(),
                     collapsible_row(
@@ -923,7 +923,7 @@ impl SettingsDialog {
                         None,
                         &p,
                         cx.listener(|s, _, _, cx| s.toggle_section("send", cx)),
-                        send_open.then_some(send_body),
+                        Some(send_body),
                     )
                     .into_any_element(),
                 ],
@@ -944,7 +944,7 @@ impl SettingsDialog {
                         None,
                         &p,
                         cx.listener(|s, _, _, cx| s.toggle_section("main-panels", cx)),
-                        panels_open.then_some(panels_body),
+                        Some(panels_body),
                     )
                     .into_any_element(),
                     collapsible_row(
@@ -955,7 +955,7 @@ impl SettingsDialog {
                         None,
                         &p,
                         cx.listener(|s, _, _, cx| s.toggle_section("app", cx)),
-                        app_open.then_some(app_body),
+                        Some(app_body),
                     )
                     .into_any_element(),
                     collapsible_row(
@@ -973,7 +973,7 @@ impl SettingsDialog {
                         )),
                         &p,
                         cx.listener(|s, _, _, cx| s.toggle_section("dirs", cx)),
-                        dirs_open.then_some(dirs_body),
+                        Some(dirs_body),
                     )
                     .into_any_element(),
                 ],
@@ -1438,7 +1438,7 @@ impl SettingsDialog {
                         None,
                         &p,
                         cx.listener(|s, _, _, cx| s.toggle_section("log-enc", cx)),
-                        enc_open.then_some(enc_body),
+                        Some(enc_body),
                     )
                     .into_any_element(),
                     collapsible_row(
@@ -1456,7 +1456,7 @@ impl SettingsDialog {
                         )),
                         &p,
                         cx.listener(|s, _, _, cx| s.toggle_section("log-buf", cx)),
-                        buf_open.then_some(buf_body),
+                        Some(buf_body),
                     )
                     .into_any_element(),
                     collapsible_row(
@@ -1474,7 +1474,7 @@ impl SettingsDialog {
                         )),
                         &p,
                         cx.listener(|s, _, _, cx| s.toggle_section("log-kw", cx)),
-                        kw_open.then_some(kw_body),
+                        Some(kw_body),
                     )
                     .into_any_element(),
                 ],
@@ -1513,6 +1513,8 @@ impl SettingsDialog {
             let ac_c = neoserial_core::ui_logic::theme::ThemeRgba::from_hex(&pal.primary)
                 .map(crate::theme::to_hsla)
                 .unwrap_or(p.primary);
+            let off_border = p.border;
+            let on_border = p.primary;
             let hover_border = if selected {
                 p.primary
             } else {
@@ -1528,11 +1530,11 @@ impl SettingsDialog {
                 .gap(px(10.))
                 .rounded(px(8.))
                 .border_2()
-                .border_color(if selected { p.primary } else { p.border })
                 .px(px(10.))
                 .py(px(8.))
                 .cursor(CursorStyle::PointingHand)
                 .hover(move |s| s.border_color(hover_border))
+                .active(|s| s.opacity(0.86))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |s, _, _, cx| s.set("/presets/theme", json!(key), cx)),
@@ -1578,6 +1580,11 @@ impl SettingsDialog {
                                 .text_color(p.muted_foreground)
                                 .child(pal.primary),
                         ),
+                )
+                .with_spring(
+                    SharedString::from(format!("theme-card-border-{key}")),
+                    crate::components::motion::state_spring(selected),
+                    move |el, t| el.border_color(crate::components::motion::lerp_hsla(off_border, on_border, t)),
                 )
                 .into_any_element()
         };

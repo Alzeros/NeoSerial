@@ -1,11 +1,15 @@
 //! 对应原 `ConnectionButton.svelte`：连接 / 断开 + 自动重连分裂按钮。
 
 use gpui_kit::gpui::{
-    Context, CursorStyle, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement,
-    KeyDownEvent, MouseButton, ParentElement as _, Render, Styled as _, Window, deferred, div,
+    AnimationExt as _, Context, CursorStyle, EventEmitter, FocusHandle, InteractiveElement as _,
+    IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Render,
+    StatefulInteractiveElement as _, Styled as _, Window, deferred, div,
     prelude::FluentBuilder as _, px,
 };
 
+use super::motion::{
+    PopoverAnchor, animated_chevron, lerp_hsla, state_spring, with_popover_enter,
+};
 use crate::theme::NeoThemeState;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,28 +92,23 @@ impl Render for ConnectionButton {
         let radius_sm = px(p.radius_sm);
         let radius = px(p.radius);
 
-        let (bg, border_col, hover_bg, fg, label) = match self.state {
-            ConnectionVisualState::Disconnected => (
-                p.primary,
-                p.primary,
-                p.primary_hover,
-                p.primary_foreground,
-                "连接",
-            ),
-            ConnectionVisualState::Connecting => (
-                p.primary_hover,
-                p.primary_hover,
-                p.primary_hover,
-                p.primary_foreground,
-                "连接",
-            ),
-            ConnectionVisualState::Connected | ConnectionVisualState::AutoReconnecting => (
-                p.danger_overlay,
-                p.error,
-                p.danger_overlay_hover,
-                p.error,
-                "断开",
-            ),
+        let is_connected = matches!(
+            self.state,
+            ConnectionVisualState::Connected | ConnectionVisualState::AutoReconnecting
+        );
+        let (off_bg, off_border, off_fg) = if self.state == ConnectionVisualState::Connecting {
+            (p.primary_hover, p.primary_hover, p.primary_foreground)
+        } else {
+            (p.primary, p.primary, p.primary_foreground)
+        };
+        let (on_bg, on_border, on_fg) = (p.danger_overlay, p.error, p.error);
+        let (hover_bg, fg, label) = match self.state {
+            ConnectionVisualState::Disconnected | ConnectionVisualState::Connecting => {
+                (p.primary_hover, p.primary_foreground, "连接")
+            }
+            ConnectionVisualState::Connected | ConnectionVisualState::AutoReconnecting => {
+                (p.danger_overlay_hover, p.error, "断开")
+            }
         };
 
         let border = p.border;
@@ -139,9 +138,6 @@ impl Render for ConnectionButton {
             .h(px(36.0))
             .rounded(radius_sm)
             .border_1()
-            .border_color(border_col)
-            .bg(bg)
-            .text_color(fg)
             .text_size(px(13.0))
             .when(disabled, |el| el.opacity(0.45))
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
@@ -188,6 +184,7 @@ impl Render for ConnectionButton {
                     .when(!disabled, |el| {
                         el.cursor(CursorStyle::PointingHand)
                             .hover(move |s| s.bg(hover_bg))
+                            .active(|s| s.opacity(0.84))
                     })
                     .on_mouse_down(
                         MouseButton::Left,
@@ -231,6 +228,7 @@ impl Render for ConnectionButton {
                     .when(!disabled, |el| {
                         el.cursor(CursorStyle::PointingHand)
                             .hover(move |s| s.bg(hover_bg))
+                            .active(|s| s.opacity(0.84))
                     })
                     .on_mouse_down(
                         MouseButton::Left,
@@ -248,16 +246,18 @@ impl Render for ConnectionButton {
                             cx.notify();
                         }),
                     )
-                    .child(crate::components::neo_ui::neo_icon(
+                    .child(animated_chevron(
+                        "neo-conn-chev-rot",
                         "icons/chevron-down.svg",
                         13.0,
                         fg,
+                        if menu_open { 180.0 } else { 0.0 },
                     )),
             )
             // 分裂下拉菜单
             .when(menu_open, |el| {
                 let self_entity = cx.entity().clone();
-                el.child(deferred(
+                el.child(deferred(with_popover_enter(
                     div()
                         .id("neo-conn-menu")
                         .absolute()
@@ -320,7 +320,18 @@ impl Render for ConnectionButton {
                                         .child("自动重连"),
                                 ),
                         ),
-                ))
+                    "neo-conn-menu-enter",
+                    PopoverAnchor::Top(40.0),
+                )))
             })
+            .with_spring(
+                "neo-conn-state-spring",
+                state_spring(is_connected),
+                move |el, t| {
+                    el.bg(lerp_hsla(off_bg, on_bg, t))
+                        .border_color(lerp_hsla(off_border, on_border, t))
+                        .text_color(lerp_hsla(off_fg, on_fg, t))
+                },
+            )
     }
 }

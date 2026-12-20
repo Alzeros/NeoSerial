@@ -13,6 +13,7 @@ pub mod connection_button;
 pub mod context_menu;
 pub mod copy_button;
 pub mod help_popover;
+pub mod motion;
 pub mod neo_select;
 pub mod neo_ui;
 pub mod title_bar;
@@ -22,6 +23,13 @@ pub use connection_button::{ConnectionButton, ConnectionButtonAction, Connection
 pub use context_menu::{ContextMenuItem, ContextMenuState, clamp_popup_position, render_context_menu};
 pub use copy_button::CopyButton;
 pub use help_popover::HelpPopover;
+pub use motion::{
+    CollapseReveal, DUR_COLLAPSE, DUR_FAST, DUR_PAGE, DUR_POPOVER, DUR_STATUS_PULSE, DUR_TAB_FADE,
+    DUR_TOAST, PopoverAnchor, SPRING_CHEVRON, SPRING_COLLAPSE, SPRING_SMOOTH, SPRING_STATE,
+    SPRING_SWITCH, animated_chevron, child_motion_id, ease_out_cubic, ease_out_quad, lerp_f32,
+    lerp_hsla, state_spring, with_menu_enter, with_page_enter, with_popover_enter, with_tab_fade,
+    with_toast_enter,
+};
 pub use neo_select::{NeoSelect, NeoSelectEvent, NeoSelectOption};
 pub use neo_ui::{
     danger_solid_btn, neo_checkbox, neo_icon, neo_switch_track, primary_soft_btn,

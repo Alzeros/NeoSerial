@@ -9,11 +9,11 @@ use std::time::Duration;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::Sizable as _;
 use gpui_kit::gpui::{
-    deferred, div, prelude::FluentBuilder as _, px, size, App, AppContext as _, Bounds, Context,
-    CursorStyle, Entity, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
-    MouseMoveEvent, MouseUpEvent, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, TaskExt as _, Window,
-    WindowBounds, WindowOptions,
+    Animation, AnimationExt as _, App, AppContext as _, Bounds, Context, CursorStyle, Entity,
+    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Task, TaskExt as _, Window, WindowBounds, WindowOptions, deferred, div,
+    prelude::FluentBuilder as _, px, size,
 };
 use gpui_kit::open_window;
 use neoserial_core::buffer::log_line::Dir;
@@ -25,6 +25,10 @@ use neoserial_core::ui_logic::log_retention::RetainedLogLine;
 use neoserial_core::{GlobalEvent, WindowEvent};
 
 use crate::app_hub::{GlobalAppHub, HubNotification};
+use crate::components::motion::{
+    DUR_COLLAPSE, DUR_TOAST, PopoverAnchor, ease_out_quad, lerp_f32, lerp_hsla, state_spring,
+    with_page_enter, with_popover_enter,
+};
 use crate::components::neo_ui::neo_icon;
 use crate::components::NeoTitleBar;
 use crate::theme::NeoThemeState;
@@ -147,6 +151,17 @@ enum SidebarTab {
     Mcp,
 }
 
+impl SidebarTab {
+    fn index(self) -> usize {
+        match self {
+            Self::Quick => 0,
+            Self::Data => 1,
+            Self::Manual => 2,
+            Self::Mcp => 3,
+        }
+    }
+}
+
 #[cfg(all(test, windows))]
 mod m05_test;
 
@@ -163,7 +178,12 @@ pub struct SerialWindow {
     data: Option<Entity<DataPanel>>,
     manual: Entity<CommandDetail>,
     sidebar_tab: SidebarTab,
+    sidebar_tab_epoch: u64,
+    sidebar_tab_dir: f32,
     sidebar_open: bool,
+    sidebar_closing: bool,
+    sidebar_animate_open: bool,
+    _sidebar_close_task: Option<Task<()>>,
     sidebar_width: f32,
     resizing_sidebar: bool,
     always_on_top: bool,
@@ -491,7 +511,12 @@ impl SerialWindow {
             data: None,
             manual,
             sidebar_tab: SidebarTab::Quick,
+            sidebar_tab_epoch: 0,
+            sidebar_tab_dir: 0.0,
             sidebar_open: true,
+            sidebar_closing: false,
+            sidebar_animate_open: false,
+            _sidebar_close_task: None,
             sidebar_width: 510.0,
             resizing_sidebar: false,
             always_on_top: false,
@@ -1270,7 +1295,7 @@ impl Render for SerialWindow {
                                             }),
                                     )
                                     .when(takeover_open, |el| {
-                                        el.child(deferred(
+                                        el.child(deferred(with_popover_enter(
                                             div()
                                                 .id("sw-takeover-menu")
                                                 .absolute()
@@ -1385,7 +1410,9 @@ impl Render for SerialWindow {
                                                         .child(neo_icon("icons/plus.svg", 13.0, fg))
                                                         .child("新开空白窗口"),
                                                 ),
-                                        ))
+                                            "sw-takeover-menu-enter",
+                                            PopoverAnchor::Top(32.0),
+                                        )))
                                     }),
                             )
                             // 窗口置顶（Pin / PinOff）
@@ -1439,7 +1466,27 @@ impl Render for SerialWindow {
                                         MouseButton::Left,
                                         cx.listener(|this, _, _, cx| {
                                             cx.stop_propagation();
-                                            this.sidebar_open = !this.sidebar_open;
+                                            if this.sidebar_open {
+                                                this.sidebar_open = false;
+                                                this.sidebar_closing = true;
+                                                this._sidebar_close_task =
+                                                    Some(cx.spawn(async move |this, cx| {
+                                                        cx.background_executor()
+                                                            .timer(DUR_COLLAPSE)
+                                                            .await;
+                                                        let _ = this.update(cx, |s, cx| {
+                                                            if !s.sidebar_open {
+                                                                s.sidebar_closing = false;
+                                                                cx.notify();
+                                                            }
+                                                        });
+                                                    }));
+                                            } else {
+                                                this.sidebar_open = true;
+                                                this.sidebar_closing = false;
+                                                this.sidebar_animate_open = true;
+                                                this._sidebar_close_task = None;
+                                            }
                                             cx.notify();
                                         }),
                                     )
@@ -1534,9 +1581,171 @@ impl Render for SerialWindow {
                                     .child(self.status_bar.clone()),
                             ),
                     )
-                    // 可拖拽分栏分隔条（对齐 App.svelte 拖拽调节右栏宽）
-                    .when(sidebar_open, |el| {
+                    // 可拖拽分栏分隔条（对齐 App.svelte 拖拽调节右栏宽；开关带平滑展开/收起）
+                    .when(sidebar_open || self.sidebar_closing, |el| {
                         let resizing = self.resizing_sidebar;
+                        let closing = !sidebar_open && self.sidebar_closing;
+                        let animate_open = sidebar_open && self.sidebar_animate_open;
+                        let tab_epoch = self.sidebar_tab_epoch;
+                        let tab_dir = self.sidebar_tab_dir;
+                        let sidebar_content = div()
+                            .w(px(side_w))
+                            .h_full()
+                            .flex_shrink_0()
+                            .min_h_0()
+                            .flex()
+                            .flex_col()
+                            .bg(bg_elev)
+                            // 顶部视图切换（1:1 对齐 ScriptSequencer.svelte：下划线文字页签 + 单枚滑块设置图标）
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_4()
+                                    .px_2()
+                                    .py_1()
+                                    .border_b_1()
+                                    .border_color(border)
+                                    .bg(bg)
+                                    .children(
+                                        [
+                                            ("qc-tab", "快捷指令", SidebarTab::Quick),
+                                            ("data-tab", "数据处理", SidebarTab::Data),
+                                            ("manual-tab", "指令查询", SidebarTab::Manual),
+                                            ("mcp-tab", "MCP 日志", SidebarTab::Mcp),
+                                        ]
+                                        .into_iter()
+                                        .filter(|(_, _, tab)| {
+                                            (show_manual || *tab != SidebarTab::Manual)
+                                                && (show_data || *tab != SidebarTab::Data)
+                                                && (show_mcp || *tab != SidebarTab::Mcp)
+                                        })
+                                        .map(|(id, title, tab)| {
+                                            let active = self.sidebar_tab == tab;
+                                            let off_border = gpui_kit::gpui::transparent_black();
+                                            let on_border = primary;
+                                            let off_fg = muted;
+                                            let on_fg = fg;
+                                            div()
+                                                .id(id)
+                                                .pb_0p5()
+                                                .border_b_2()
+                                                .text_size(px(13.0))
+                                                .cursor(CursorStyle::PointingHand)
+                                                .hover(move |s| s.text_color(fg))
+                                                .active(|s| s.opacity(0.78))
+                                                .on_mouse_down(
+                                                    MouseButton::Left,
+                                                    cx.listener(move |s, _, w, cx| {
+                                                        cx.stop_propagation();
+                                                        if s.sidebar_tab != tab {
+                                                            s.sidebar_tab_dir =
+                                                                if tab.index()
+                                                                    > s.sidebar_tab.index()
+                                                                {
+                                                                    6.0
+                                                                } else {
+                                                                    -6.0
+                                                                };
+                                                            s.sidebar_tab_epoch = s
+                                                                .sidebar_tab_epoch
+                                                                .wrapping_add(1);
+                                                            s.sidebar_tab = tab;
+                                                        }
+                                                        if tab == SidebarTab::Data {
+                                                            s.show_data(w, cx);
+                                                        }
+                                                        if tab == SidebarTab::Manual {
+                                                            s.manual.update(cx, |m, cx| {
+                                                                m.focus(w, cx)
+                                                            });
+                                                        }
+                                                        cx.notify();
+                                                    }),
+                                                )
+                                                .child(title)
+                                                .with_spring(
+                                                    SharedString::from(format!("{id}-anim")),
+                                                    state_spring(active),
+                                                    move |el, t| {
+                                                        el.border_color(lerp_hsla(
+                                                            off_border, on_border, t,
+                                                        ))
+                                                        .text_color(lerp_hsla(off_fg, on_fg, t))
+                                                    },
+                                                )
+                                        }),
+                                    )
+                                    .child(div().flex_1())
+                                    .child(
+                                        div()
+                                            .id("module-settings")
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .w(px(22.0))
+                                            .h(px(22.0))
+                                            .flex_shrink_0()
+                                            .rounded(px(4.0))
+                                            .cursor(CursorStyle::PointingHand)
+                                            .hover(move |s| s.bg(bg_hover))
+                                            .active(|s| s.opacity(0.78))
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                cx.listener(|s, _, _, cx| {
+                                                    cx.stop_propagation();
+                                                    settings::open(
+                                                        match s.sidebar_tab {
+                                                            SidebarTab::Quick => Target::Quick,
+                                                            SidebarTab::Data => Target::Data,
+                                                            SidebarTab::Manual => Target::Manual,
+                                                            SidebarTab::Mcp => Target::Mcp,
+                                                        },
+                                                        cx,
+                                                    );
+                                                }),
+                                            )
+                                            .child(neo_icon(
+                                                "icons/sliders-horizontal.svg",
+                                                14.0,
+                                                muted,
+                                            )),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .flex()
+                                    .flex_col()
+                                    .child(with_page_enter(
+                                        div()
+                                            .flex_1()
+                                            .min_h_0()
+                                            .min_w_0()
+                                            .flex()
+                                            .flex_col()
+                                            .when(self.sidebar_tab == SidebarTab::Quick, |el| {
+                                                el.child(self.quick.clone())
+                                            })
+                                            .when(self.sidebar_tab == SidebarTab::Data, |el| {
+                                                el.children(self.data.clone())
+                                            })
+                                            .when(self.sidebar_tab == SidebarTab::Manual, |el| {
+                                                el.child(self.manual.clone())
+                                            })
+                                            .when(self.sidebar_tab == SidebarTab::Mcp, |el| {
+                                                el.child(self.mcp_call_log.clone())
+                                            }),
+                                        ("sw-sidebar-page-enter", tab_epoch),
+                                        tab_dir,
+                                        0.0,
+                                    )),
+                            );
+
                         el.child(
                             div()
                                 .id("sw-sidebar-splitter")
@@ -1558,123 +1767,35 @@ impl Render for SerialWindow {
                                     }),
                                 ),
                         )
-                        .child(
-                            div()
+                        .child({
+                            let drawer = div()
                                 .id("sw-right-sidebar")
                                 .relative()
-                                .w(px(side_w))
                                 .flex_shrink_0()
                                 .min_h_0()
+                                .overflow_hidden()
                                 .flex()
-                                .flex_col()
-                                .bg(bg_elev)
-                                // 顶部视图切换（1:1 对齐 ScriptSequencer.svelte：下划线文字页签 + 单枚滑块设置图标）
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_row()
-                                        .items_center()
-                                        .gap_4()
-                                        .px_2()
-                                        .py_1()
-                                        .border_b_1()
-                                        .border_color(border)
-                                        .bg(bg)
-                                        .children(
-                                            [
-                                                ("qc-tab", "快捷指令", SidebarTab::Quick),
-                                                ("data-tab", "数据处理", SidebarTab::Data),
-                                                ("manual-tab", "指令查询", SidebarTab::Manual),
-                                                ("mcp-tab", "MCP 日志", SidebarTab::Mcp),
-                                            ]
-                                            .into_iter()
-                                            .filter(|(_, _, tab)| {
-                                                (show_manual || *tab != SidebarTab::Manual)
-                                                    && (show_data || *tab != SidebarTab::Data)
-                                                    && (show_mcp || *tab != SidebarTab::Mcp)
-                                            })
-                                            .map(|(id, title, tab)| {
-                                                let active = self.sidebar_tab == tab;
-                                                div()
-                                                    .id(id)
-                                                    .pb_0p5()
-                                                    .border_b_2()
-                                                    .border_color(if active {
-                                                        primary
-                                                    } else {
-                                                        gpui_kit::gpui::transparent_black()
-                                                    })
-                                                    .text_size(px(13.0))
-                                                    .text_color(if active { fg } else { muted })
-                                                    .cursor(CursorStyle::PointingHand)
-                                                    .hover(move |s| s.text_color(fg))
-                                                    .on_mouse_down(
-                                                        MouseButton::Left,
-                                                        cx.listener(move |s, _, w, cx| {
-                                                            cx.stop_propagation();
-                                                            s.sidebar_tab = tab;
-                                                            if tab == SidebarTab::Data {
-                                                                s.show_data(w, cx);
-                                                            }
-                                                            if tab == SidebarTab::Manual {
-                                                                s.manual.update(cx, |m, cx| {
-                                                                    m.focus(w, cx)
-                                                                });
-                                                            }
-                                                            cx.notify();
-                                                        }),
-                                                    )
-                                                    .child(title)
-                                            }),
-                                        )
-                                        .child(div().flex_1())
-                                        .child(
-                                            div()
-                                                .id("module-settings")
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .w(px(22.0))
-                                                .h(px(22.0))
-                                                .flex_shrink_0()
-                                                .rounded(px(4.0))
-                                                .cursor(CursorStyle::PointingHand)
-                                                .hover(move |s| s.bg(bg_hover))
-                                                .on_mouse_down(
-                                                    MouseButton::Left,
-                                                    cx.listener(|s, _, _, cx| {
-                                                        cx.stop_propagation();
-                                                        settings::open(
-                                                            match s.sidebar_tab {
-                                                                SidebarTab::Quick => Target::Quick,
-                                                                SidebarTab::Data => Target::Data,
-                                                                SidebarTab::Manual => Target::Manual,
-                                                                SidebarTab::Mcp => Target::Mcp,
-                                                            },
-                                                            cx,
-                                                        );
-                                                    }),
-                                                )
-                                                .child(neo_icon(
-                                                    "icons/sliders-horizontal.svg",
-                                                    14.0,
-                                                    muted,
-                                                )),
-                                        ),
-                                )
-                                .when(self.sidebar_tab == SidebarTab::Quick, |el| {
-                                    el.child(self.quick.clone())
-                                })
-                                .when(self.sidebar_tab == SidebarTab::Data, |el| {
-                                    el.children(self.data.clone())
-                                })
-                                .when(self.sidebar_tab == SidebarTab::Manual, |el| {
-                                    el.child(self.manual.clone())
-                                })
-                                .when(self.sidebar_tab == SidebarTab::Mcp, |el| {
-                                    el.child(self.mcp_call_log.clone())
-                                }),
-                        )
+                                .flex_row()
+                                .child(sidebar_content);
+                            if closing || animate_open {
+                                drawer
+                                    .with_animation(
+                                        if closing {
+                                            "sw-sidebar-drawer-close"
+                                        } else {
+                                            "sw-sidebar-drawer-open"
+                                        },
+                                        Animation::new(DUR_COLLAPSE).with_easing(ease_out_quad),
+                                        move |el, d| {
+                                            let ratio = if closing { 1.0 - d } else { d };
+                                            el.w(px((side_w * ratio).round()))
+                                        },
+                                    )
+                                    .into_any_element()
+                            } else {
+                                drawer.w(px(side_w)).into_any_element()
+                            }
+                        })
                     }),
             )
             // 居中阻塞式模态关窗守卫（含半透明遮罩，Esc 或点击遮罩取消）
@@ -1710,6 +1831,7 @@ impl Render for SerialWindow {
                         .child(
                             div()
                                 .id("sw-close-guard-modal")
+                                .relative()
                                 .w(px(440.0))
                                 .p_4()
                                 .rounded(radius)
@@ -1800,7 +1922,20 @@ impl Render for SerialWindow {
                                                     }
                                                 })),
                                         ),
+                                )
+                                .with_animation(
+                                    "sw-close-guard-modal-enter",
+                                    Animation::new(DUR_TOAST).with_easing(ease_out_quad),
+                                    |el, d| {
+                                        el.top(px(8.0 * (1.0 - d)))
+                                            .opacity(lerp_f32(0.25, 1.0, d))
+                                    },
                                 ),
+                        )
+                        .with_animation(
+                            "sw-close-guard-backdrop-enter",
+                            Animation::new(DUR_TOAST).with_easing(ease_out_quad),
+                            |el, d| el.opacity(d),
                         ),
                 )
             })

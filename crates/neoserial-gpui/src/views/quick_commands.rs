@@ -79,6 +79,7 @@ pub struct QuickCommands {
     label: String,
     hub: Entity<AppHub>,
     page: usize,
+    page_epoch: u64,
     pub(super) fields: Vec<Fields>,
     count: Entity<InputState>,
     interval: Entity<InputState>,
@@ -153,6 +154,7 @@ impl QuickCommands {
             label,
             hub,
             page: 0,
+            page_epoch: 0,
             fields: vec![],
             count: count_input,
             interval: number(500, window, cx),
@@ -284,6 +286,9 @@ impl QuickCommands {
     }
 
     fn select_page(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if i != self.page {
+            self.page_epoch = self.page_epoch.wrapping_add(1);
+        }
         self.page = i;
         self.prompt = None;
         self.rebuild(window, cx);

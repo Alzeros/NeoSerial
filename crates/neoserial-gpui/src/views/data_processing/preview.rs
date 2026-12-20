@@ -1527,8 +1527,13 @@ impl Render for DataPanel {
             );
         }
 
-        shell = match self.current {
-            Tool::Frame => shell
+        let body = match self.current {
+            Tool::Frame => div()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .flex()
+                .flex_col()
                 .child(self.frame_section_bar(&p, cx))
                 .when(!self.expanded, |el| {
                     el.child(
@@ -1542,7 +1547,12 @@ impl Render for DataPanel {
                 })
                 .child(self.frame_preview_band(&p, cx))
                 .child(self.frame_bottom_bar(&p, cx)),
-            Tool::Codec => shell
+            Tool::Codec => div()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .flex()
+                .flex_col()
                 .child(
                     div()
                         .id("codec-scroll")
@@ -1563,7 +1573,12 @@ impl Render for DataPanel {
                         ),
                 )
                 .child(self.codec_bottom_bar(&p, cx)),
-            Tool::Sms => shell
+            Tool::Sms => div()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .flex()
+                .flex_col()
                 .child(
                     div()
                         .id("sms-scroll")
@@ -1580,6 +1595,22 @@ impl Render for DataPanel {
                 )
                 .child(self.sms_bottom_bar(&p, cx)),
         };
+
+        shell = shell.child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .overflow_hidden()
+                .flex()
+                .flex_col()
+                .child(crate::components::motion::with_page_enter(
+                    body,
+                    ("dp-tool-enter", self.tool_epoch),
+                    self.tool_dir,
+                    0.0,
+                )),
+        );
 
         if let Some(err) = hub.scripts.error.clone() {
             shell = shell.child(

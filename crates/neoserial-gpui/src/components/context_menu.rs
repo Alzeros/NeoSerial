@@ -133,7 +133,7 @@ pub fn render_context_menu(
     let danger_hover = p.danger_overlay;
     let radius_sm = px(p.radius_sm);
 
-    deferred(
+    deferred(crate::components::motion::with_menu_enter(
         div()
             .id("neo-context-menu")
             .absolute()
@@ -210,7 +210,9 @@ pub fn render_context_menu(
                     }
                 }
             })),
-    )
+        "neo-context-menu-enter",
+        top,
+    ))
 }
 
 #[cfg(test)]

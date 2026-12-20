@@ -4,10 +4,11 @@ use crate::components::NeoTitleBar;
 use crate::theme::NeoThemeState;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::gpui::{
-    div, prelude::FluentBuilder as _, px, relative, size, AnyWindowHandle, App, AppContext as _,
-    Bounds, ClipboardItem, Context, Div, Entity, Global, InteractiveElement as _, IntoElement,
-    KeyDownEvent, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, WeakEntity, Window, WindowBounds, WindowOptions,
+    div, prelude::FluentBuilder as _, px, relative, size, AnimationExt as _, AnyWindowHandle, App,
+    AppContext as _, Bounds, ClipboardItem, Context, Div, Entity, Global,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, WindowBounds,
+    WindowOptions,
 };
 use neoserial_core::{
     services::{command_index, config},

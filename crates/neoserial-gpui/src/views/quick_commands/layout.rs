@@ -191,7 +191,7 @@ impl QuickCommands {
                     .items_center()
                     .justify_center()
                     .child(neo_checkbox(
-                        ("hex", i),
+                        ("hex", self.page_epoch.wrapping_mul(10_000) + i as u64),
                         row.hex,
                         inputs_disabled,
                         &p,
@@ -209,7 +209,7 @@ impl QuickCommands {
                     .items_center()
                     .justify_center()
                     .child(neo_checkbox(
-                        ("crlf", i),
+                        ("crlf", self.page_epoch.wrapping_mul(10_000) + i as u64),
                         row.enter,
                         inputs_disabled,
                         &p,
@@ -647,51 +647,58 @@ impl Render for QuickCommands {
                     .flex_col()
                     .flex_1()
                     .min_h_0()
+                    .overflow_hidden()
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
-                    .children(rows)
-                    .child(
-                        div().px_2().py_1p5().child(
-                            div()
-                                .id("add-row")
-                                .w_full()
-                                .py_1()
-                                .rounded(px(p.radius_sm))
-                                .border_1()
-                                .border_dashed()
-                                .border_color(add_row_border)
-                                .text_size(px(13.0))
-                                .text_color(muted)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .when(!running, |el| {
-                                    el.cursor(CursorStyle::PointingHand)
-                                        .hover(move |s| {
-                                            s.bg(add_row_hover_bg)
-                                                .border_color(add_row_primary)
-                                                .text_color(add_row_primary)
+                    .child(crate::components::motion::with_tab_fade(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .children(rows)
+                            .child(
+                                div().px_2().py_1p5().child(
+                                    div()
+                                        .id("add-row")
+                                        .w_full()
+                                        .py_1()
+                                        .rounded(px(p.radius_sm))
+                                        .border_1()
+                                        .border_dashed()
+                                        .border_color(add_row_border)
+                                        .text_size(px(13.0))
+                                        .text_color(muted)
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .when(!running, |el| {
+                                            el.cursor(CursorStyle::PointingHand)
+                                                .hover(move |s| {
+                                                    s.bg(add_row_hover_bg)
+                                                        .border_color(add_row_primary)
+                                                        .text_color(add_row_primary)
+                                                })
+                                                .on_mouse_down(
+                                                    MouseButton::Left,
+                                                    cx.listener(move |s, _, _, cx| {
+                                                        cx.stop_propagation();
+                                                        s.edit(
+                                                            true,
+                                                            |b| {
+                                                                b.pages[current]
+                                                                    .commands
+                                                                    .push(Row::default())
+                                                            },
+                                                            cx,
+                                                        );
+                                                        s.scroll.scroll_to_bottom();
+                                                    }),
+                                                )
                                         })
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            cx.listener(move |s, _, _, cx| {
-                                                cx.stop_propagation();
-                                                s.edit(
-                                                    true,
-                                                    |b| {
-                                                        b.pages[current]
-                                                            .commands
-                                                            .push(Row::default())
-                                                    },
-                                                    cx,
-                                                );
-                                                s.scroll.scroll_to_bottom();
-                                            }),
-                                        )
-                                })
-                                .child("+ 新增一行"),
-                        ),
-                    ),
+                                        .child("+ 新增一行"),
+                                ),
+                            ),
+                        ("qc-page-enter", self.page_epoch),
+                    )),
             )
             // 状态/错误提示条（仅在出错或刚完成时出现）
             .when_some(draft.error.clone(), |el, e| {
@@ -786,7 +793,7 @@ impl Render for QuickCommands {
                                     }),
                                 )
                             })
-                            .child(neo_switch_track(order_mode, &p))
+                            .child(neo_switch_track("qc-order-sw-track", order_mode, &p))
                             .child(
                                 div()
                                     .text_size(px(12.0))

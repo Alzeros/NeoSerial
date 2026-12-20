@@ -328,14 +328,12 @@ impl Render for NeoSelect {
                             .right(px(8.0))
                             .flex()
                             .items_center()
-                            .child(crate::components::neo_ui::neo_icon(
-                                if open {
-                                    "icons/chevron-up.svg"
-                                } else {
-                                    "icons/chevron-down.svg"
-                                },
+                            .child(crate::components::motion::animated_chevron(
+                                crate::components::motion::child_motion_id(&self.id, "sel-chev"),
+                                "icons/chevron-down.svg",
                                 12.0,
                                 muted,
+                                if open { 180.0 } else { 0.0 },
                             )),
                     ),
             )
@@ -345,9 +343,15 @@ impl Render for NeoSelect {
                 let hovered_idx = self.hovered_idx;
                 let footer = self.footer_action.clone();
                 let max_h = self.max_menu_height;
+                let menu_anim_id = crate::components::motion::child_motion_id(&self.id, "sel-menu");
+                let menu_anchor = if open_upward {
+                    crate::components::motion::PopoverAnchor::Bottom(36.0)
+                } else {
+                    crate::components::motion::PopoverAnchor::Top(36.0)
+                };
 
                 let self_entity = cx.entity().clone();
-                el.child(deferred(
+                el.child(deferred(crate::components::motion::with_popover_enter(
                     div()
                         .id("neo-select-menu")
                         .absolute()
@@ -489,7 +493,9 @@ impl Render for NeoSelect {
                                     .child(SharedString::from(action_label)),
                             )
                         }),
-                ))
+                    menu_anim_id,
+                    menu_anchor,
+                )))
             })
     }
 }

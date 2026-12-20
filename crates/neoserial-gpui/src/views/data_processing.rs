@@ -124,6 +124,8 @@ pub struct DataPanel {
     hub: Entity<AppHub>,
     bottom: Entity<BottomPanel>,
     current: Tool,
+    tool_epoch: u64,
+    tool_dir: f32,
     sections: Sections,
     fields: HashMap<&'static str, Entity<InputState>>,
     areas: HashMap<&'static str, Entity<TextareaState>>,
@@ -297,6 +299,8 @@ impl DataPanel {
             hub,
             bottom,
             current: Tool::Frame,
+            tool_epoch: 0,
+            tool_dir: 0.0,
             sections: Sections::default(),
             fields,
             areas,
@@ -334,9 +338,17 @@ impl DataPanel {
         Slot::of(self.current, self.cfg(cx))
     }
 
+    fn tool_index(t: Tool) -> usize {
+        match t {
+            Tool::Frame => 0,
+            Tool::Codec => 1,
+            Tool::Sms => 2,
+        }
+    }
+
     fn activate(&mut self, kind: Tool, w: &mut Window, cx: &mut Context<Self>) {
         let ui = &self.hub.read(cx).settings.ui;
-        self.current = if kind.visible(ui) {
+        let next = if kind.visible(ui) {
             kind
         } else {
             Tool::ALL
@@ -344,6 +356,15 @@ impl DataPanel {
                 .find(|t| t.visible(ui))
                 .unwrap_or(Tool::Frame)
         };
+        if next != self.current {
+            self.tool_dir = if Self::tool_index(next) > Self::tool_index(self.current) {
+                6.0
+            } else {
+                -6.0
+            };
+            self.tool_epoch = self.tool_epoch.wrapping_add(1);
+        }
+        self.current = next;
         self.expanded = false;
         self.deleting = None;
         self.save_open = false;

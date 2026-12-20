@@ -120,7 +120,11 @@ impl SettingsDialog {
                                 s.set(path, json!(!checked), cx);
                             }),
                         )
-                        .child(crate::components::neo_switch_track(checked, p)),
+                        .child(crate::components::neo_switch_track(
+                            SharedString::from(format!("ext-sw-track-{id}")),
+                            checked,
+                            p,
+                        )),
                 )
                 .child(
                     div()
@@ -1225,7 +1229,7 @@ impl SettingsDialog {
             );
         }
 
-        let beh_body = beh_open.then(|| {
+        let beh_body = Some({
             let sample_prefix = "MIPLCREATE";
             let sample = format!("AT+{}", &sample_prefix[..min_chars.min(sample_prefix.len())]);
             let sample_short = &sample[..sample.len().saturating_sub(1)];
@@ -1345,7 +1349,7 @@ impl SettingsDialog {
                 .into_any_element()
         });
 
-        let hist_body = hist_open.then(|| {
+        let hist_body = Some({
             let empty = hub.send_history.is_empty();
             div()
                 .flex()
@@ -1927,7 +1931,7 @@ impl SettingsDialog {
             }
             if guide.blocks.len() > 1 {
                 let alt_open = self.show_mcp_alt;
-                let alt_body = alt_open.then(|| {
+                let alt_body = Some({
                     let mut list = div().flex().flex_col().child(
                         div()
                             .text_size(px(12.))
@@ -2026,7 +2030,7 @@ impl SettingsDialog {
             setup_children.push(step2.into_any_element());
 
             let trouble_open = self.mcp_troubleshoot_open;
-            let trouble_body = trouble_open.then(|| {
+            let trouble_body = Some({
                 div()
                     .flex()
                     .flex_col()

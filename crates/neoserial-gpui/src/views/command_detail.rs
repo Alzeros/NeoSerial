@@ -227,19 +227,25 @@ impl CommandDetail {
                     .child(title)
             });
 
+        let detail_key = self.selected.saturating_mul(100) + self.source;
         div()
             .id(("manual-detail", self.selected))
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
+            .overflow_hidden()
             .overflow_y_scroll()
             .border_t_1()
             .border_color(p.border)
-            .px_2()
-            .py_3()
-            .text_size(px(12.))
-            .child(
+            .child(crate::components::motion::with_page_enter(
+                div()
+                    .flex()
+                    .flex_col()
+                    .px_2()
+                    .py_3()
+                    .text_size(px(12.))
+                    .child(
                 div()
                     .flex()
                     .items_center()
@@ -325,7 +331,11 @@ impl CommandDetail {
                     .when(entry.records.len() > 1, |el| {
                         el.child("也见于：").children(source_links)
                     }),
-            )
+            ),
+                ("manual-detail-enter", detail_key),
+                0.0,
+                6.0,
+            ))
     }
 
     fn empty_state(&self, cx: &Context<Self>) -> impl IntoElement {

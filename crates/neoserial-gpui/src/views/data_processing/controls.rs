@@ -149,6 +149,7 @@ pub(super) fn dp_tool_btn(
         .when(!disabled, |el| {
             el.cursor(CursorStyle::PointingHand)
                 .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+                .active(|s| s.opacity(0.82))
                 .on_mouse_down(MouseButton::Left, move |ev, w, cx| {
                     cx.stop_propagation();
                     on_click(ev, w, cx);
@@ -189,6 +190,7 @@ pub(super) fn dp_soft_action_btn(
         .when(!disabled, |el| {
             el.cursor(CursorStyle::PointingHand)
                 .hover(move |s| s.bg(hover_bg))
+                .active(|s| s.opacity(0.82))
                 .on_mouse_down(MouseButton::Left, move |ev, w, cx| {
                     cx.stop_propagation();
                     on_click(ev, w, cx);

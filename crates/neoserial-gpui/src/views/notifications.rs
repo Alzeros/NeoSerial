@@ -15,6 +15,9 @@ use neoserial_core::ui_logic::notifications::{
     Notification, NotificationKind, add_notification, normalize_error_text, summarize_detail,
 };
 
+use crate::components::motion::{
+    CollapseReveal, animated_chevron, with_toast_enter,
+};
 use crate::theme::NeoThemeState;
 
 const SUCCESS_MS: u64 = 2_000;
@@ -223,19 +226,20 @@ impl Render for NotificationOverlay {
                                 1.0
                             };
 
-                            div()
-                                .id(("notif-card", id))
-                                .w(px(360.0))
-                                .flex_shrink_0()
-                                .flex()
-                                .flex_col()
-                                .rounded(radius_sm)
-                                .border_1()
-                                .border_color(err.alpha(0.55))
-                                .bg(bg)
-                                .shadow_md()
-                                .occlude()
-                                .overflow_hidden()
+                            with_toast_enter(
+                                div()
+                                    .id(("notif-card", id))
+                                    .w(px(360.0))
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .flex_col()
+                                    .rounded(radius_sm)
+                                    .border_1()
+                                    .border_color(err.alpha(0.55))
+                                    .bg(bg)
+                                    .shadow_md()
+                                    .occlude()
+                                    .overflow_hidden()
                                 .on_hover(cx.listener(move |this, is_hovered, _, cx| {
                                     if *is_hovered {
                                         this.hovered_ids.insert(id);
@@ -316,12 +320,13 @@ impl Render for NotificationOverlay {
                                                             .child(format!("×{}", item.count)),
                                                     )
                                                 })
-                                                .child(
-                                                    div()
-                                                        .text_size(px(10.0))
-                                                        .text_color(muted)
-                                                        .child(if expanded { "▼" } else { "▶" }),
-                                                ),
+                                                .child(animated_chevron(
+                                                    ("notif-chev", id),
+                                                    "icons/chevron-right.svg",
+                                                    11.0,
+                                                    muted,
+                                                    if expanded { 90.0 } else { 0.0 },
+                                                )),
                                         )
                                         .child(
                                             div()
@@ -339,62 +344,67 @@ impl Render for NotificationOverlay {
                                                 .child("×"),
                                         ),
                                 )
-                                .when(expanded, |card| {
-                                    card.child(
-                                        div()
-                                            .flex()
-                                            .flex_col()
-                                            .gap_1p5()
-                                            .px_2p5()
-                                            .pb_2()
-                                            .pt_1()
-                                            .border_t_1()
-                                            .border_color(border)
-                                            .child(
+                                .child(CollapseReveal::new(
+                                    ("notif-detail-enter", id),
+                                    expanded,
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1p5()
+                                        .px_2p5()
+                                        .pb_2()
+                                        .pt_1()
+                                        .border_t_1()
+                                        .border_color(border)
+                                        .child(
+                                            div()
+                                                .id(("notif-detail-scroll", id))
+                                                .max_h(px(160.0))
+                                                .overflow_y_scroll()
+                                                .p_1p5()
+                                                .rounded(px(4.0))
+                                                .bg(bg_deep)
+                                                .text_size(px(11.0))
+                                                .text_color(fg)
+                                                .child(SharedString::from(item.detail)),
+                                        )
+                                        .child(
+                                            div().flex().justify_end().child(
                                                 div()
-                                                    .id(("notif-detail-scroll", id))
-                                                    .max_h(px(160.0))
-                                                    .overflow_y_scroll()
-                                                    .p_1p5()
+                                                    .id(("notif-copy", id))
+                                                    .px_2()
+                                                    .py_0p5()
                                                     .rounded(px(4.0))
-                                                    .bg(bg_deep)
+                                                    .border_1()
+                                                    .border_color(border)
+                                                    .cursor(CursorStyle::PointingHand)
+                                                    .active(|s| s.opacity(0.8))
                                                     .text_size(px(11.0))
-                                                    .text_color(fg)
-                                                    .child(SharedString::from(item.detail)),
-                                            )
-                                            .child(
-                                                div().flex().justify_end().child(
-                                                    div()
-                                                        .id(("notif-copy", id))
-                                                        .px_2()
-                                                        .py_0p5()
-                                                        .rounded(px(4.0))
-                                                        .border_1()
-                                                        .border_color(border)
-                                                        .cursor(CursorStyle::PointingHand)
-                                                        .text_size(px(11.0))
-                                                        .text_color(if is_copied { rx } else { fg })
-                                                        .on_mouse_down(
-                                                            MouseButton::Left,
-                                                            cx.listener(move |this, _, _, cx| {
-                                                                cx.write_to_clipboard(
-                                                                    ClipboardItem::new_string(
-                                                                        copy_text.clone(),
-                                                                    ),
-                                                                );
-                                                                this.copied_id = Some(id);
-                                                                cx.notify();
-                                                            }),
-                                                        )
-                                                        .child(if is_copied {
-                                                            "✓ 已复制详情"
-                                                        } else {
-                                                            "复制详情"
+                                                    .text_color(if is_copied { rx } else { fg })
+                                                    .on_mouse_down(
+                                                        MouseButton::Left,
+                                                        cx.listener(move |this, _, _, cx| {
+                                                            cx.write_to_clipboard(
+                                                                ClipboardItem::new_string(
+                                                                    copy_text.clone(),
+                                                                ),
+                                                            );
+                                                            this.copied_id = Some(id);
+                                                            cx.notify();
                                                         }),
-                                                ),
+                                                    )
+                                                    .child(if is_copied {
+                                                        "✓ 已复制详情"
+                                                    } else {
+                                                        "复制详情"
+                                                    }),
                                             ),
-                                    )
-                                })
+                                        ),
+                                )),
+                                ("notif-card-enter", id),
+                                16.0,
+                                0.0,
+                            )
                         })),
                 )
             })
@@ -403,44 +413,50 @@ impl Render for NotificationOverlay {
                 let id = item.id;
                 layer.child(
                     div()
-                        .id(("notif-toast", id))
                         .absolute()
                         .bottom(px(self.bottom_offset))
                         .right(px(20.0))
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_1p5()
-                        .px_3()
-                        .py_1p5()
-                        .rounded(radius_sm)
-                        .border_1()
-                        .border_color(rx.alpha(0.5))
-                        .bg(bg)
-                        .shadow_md()
-                        .occlude()
-                        .text_size(px(12.0))
-                        .text_color(fg)
-                        .on_hover(cx.listener(move |this, is_hovered, _, cx| {
-                            if *is_hovered {
-                                this.hovered_ids.insert(id);
-                            } else {
-                                this.hovered_ids.remove(&id);
-                                this.restart_timer(id, SUCCESS_MS, cx);
-                            }
-                            cx.notify();
-                        }))
-                        .child(div().text_color(rx).child("✓"))
-                        .child(SharedString::from(item.title))
-                        .when(!item.detail.is_empty(), |el| {
-                            el.child(div().text_color(muted).child("·")).child(
-                                div()
-                                    .max_w(px(220.0))
-                                    .truncate()
-                                    .text_color(muted)
-                                    .child(SharedString::from(item.detail)),
-                            )
-                        }),
+                        .child(with_toast_enter(
+                            div()
+                                .id(("notif-toast", id))
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_1p5()
+                                .px_3()
+                                .py_1p5()
+                                .rounded(radius_sm)
+                                .border_1()
+                                .border_color(rx.alpha(0.5))
+                                .bg(bg)
+                                .shadow_md()
+                                .occlude()
+                                .text_size(px(12.0))
+                                .text_color(fg)
+                                .on_hover(cx.listener(move |this, is_hovered, _, cx| {
+                                    if *is_hovered {
+                                        this.hovered_ids.insert(id);
+                                    } else {
+                                        this.hovered_ids.remove(&id);
+                                        this.restart_timer(id, SUCCESS_MS, cx);
+                                    }
+                                    cx.notify();
+                                }))
+                                .child(div().text_color(rx).child("✓"))
+                                .child(SharedString::from(item.title))
+                                .when(!item.detail.is_empty(), |el| {
+                                    el.child(div().text_color(muted).child("·")).child(
+                                        div()
+                                            .max_w(px(220.0))
+                                            .truncate()
+                                            .text_color(muted)
+                                            .child(SharedString::from(item.detail)),
+                                    )
+                                }),
+                            ("notif-toast-enter", id),
+                            0.0,
+                            8.0,
+                        )),
                 )
             })
     }

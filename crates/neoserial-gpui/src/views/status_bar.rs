@@ -5,9 +5,9 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui_kit::gpui::{
-    div, prelude::FluentBuilder as _, px, Context, CursorStyle, EventEmitter,
-    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render, SharedString,
-    Styled as _, Task, Window,
+    Animation, AnimationExt as _, Context, CursorStyle, EventEmitter, InteractiveElement as _,
+    IntoElement, MouseButton, ParentElement as _, Render, SharedString, Styled as _, Task, Window,
+    div, prelude::FluentBuilder as _, pulsating_between, px,
 };
 use neoserial_core::mcp::activity::{McpActivitySnapshot, McpActivityState};
 use neoserial_core::ui_logic::mcp_activity::{
@@ -15,6 +15,7 @@ use neoserial_core::ui_logic::mcp_activity::{
 };
 
 use crate::app_hub::GlobalAppHub;
+use crate::components::motion::{DUR_STATUS_PULSE, lerp_hsla, state_spring};
 use crate::theme::NeoThemeState;
 
 #[derive(Clone, Copy, Debug)]
@@ -311,14 +312,26 @@ impl Render for StatusBar {
                             .flex_row()
                             .items_center()
                             .gap_2()
-                            .child(
-                                div()
+                            .child({
+                                let dot = div()
                                     .flex_shrink_0()
                                     .w(px(if self.io_active { 9.0 } else { 8.0 }))
                                     .h(px(if self.io_active { 9.0 } else { 8.0 }))
                                     .rounded(px(5.0))
-                                    .bg(dot_color),
-                            )
+                                    .bg(dot_color);
+                                if self.io_active {
+                                    dot.with_animation(
+                                        "sb-io-pulse",
+                                        Animation::new(DUR_STATUS_PULSE)
+                                            .repeat()
+                                            .with_easing(pulsating_between(0.42, 1.0)),
+                                        |el, a| el.opacity(a),
+                                    )
+                                    .into_any_element()
+                                } else {
+                                    dot.into_any_element()
+                                }
+                            })
                             .child(
                                 div()
                                     .max_w(px(260.0))
@@ -340,11 +353,19 @@ impl Render for StatusBar {
                                 .gap_1()
                                 .font_family("Consolas")
                                 .text_color(muted)
-                                .child(div().w(px(7.0)).h(px(7.0)).rounded(px(4.0)).bg(if cts_hi {
-                                    rx_color
-                                } else {
-                                    muted.alpha(0.35)
-                                }))
+                                .child(
+                                    div()
+                                        .w(px(7.0))
+                                        .h(px(7.0))
+                                        .rounded(px(4.0))
+                                        .with_spring(
+                                            "sb-cts-dot",
+                                            state_spring(cts_hi),
+                                            move |el, t| {
+                                                el.bg(lerp_hsla(muted.alpha(0.35), rx_color, t))
+                                            },
+                                        ),
+                                )
                                 .child("CTS"),
                         )
                         .child(
@@ -356,11 +377,19 @@ impl Render for StatusBar {
                                 .gap_1()
                                 .font_family("Consolas")
                                 .text_color(muted)
-                                .child(div().w(px(7.0)).h(px(7.0)).rounded(px(4.0)).bg(if dsr_hi {
-                                    rx_color
-                                } else {
-                                    muted.alpha(0.35)
-                                }))
+                                .child(
+                                    div()
+                                        .w(px(7.0))
+                                        .h(px(7.0))
+                                        .rounded(px(4.0))
+                                        .with_spring(
+                                            "sb-dsr-dot",
+                                            state_spring(dsr_hi),
+                                            move |el, t| {
+                                                el.bg(lerp_hsla(muted.alpha(0.35), rx_color, t))
+                                            },
+                                        ),
+                                )
                                 .child("DSR"),
                         )
                     })

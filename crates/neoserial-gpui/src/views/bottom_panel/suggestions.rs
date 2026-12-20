@@ -1,5 +1,5 @@
 use super::*;
-use gpui_kit::gpui::{MouseDownEvent, StatefulInteractiveElement as _};
+use gpui_kit::gpui::MouseDownEvent;
 use neoserial_core::services::command_index::{send_history_push, send_history_remove};
 use neoserial_core::ui_logic::suggest::SuggestAction;
 
@@ -211,7 +211,7 @@ impl BottomPanel {
                         )
                     })
             });
-        deferred(
+        deferred(with_popover_enter(
             div()
                 .absolute()
                 .bottom(px(38.))
@@ -251,7 +251,9 @@ impl BottomPanel {
                         .track_scroll(&self.suggest_scroll)
                         .children(rows),
                 ),
-        )
+            "bp-suggest-pop-enter",
+            PopoverAnchor::Bottom(38.0),
+        ))
     }
 }
 

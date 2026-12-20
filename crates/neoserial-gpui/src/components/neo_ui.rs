@@ -2,11 +2,14 @@
 
 use gpui_kit::component::Icon;
 use gpui_kit::gpui::{
-    div, prelude::FluentBuilder as _, px, App, CursorStyle, ElementId, Hsla,
-    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, SharedString,
-    Styled as _, Window,
+    Animation, AnimationExt as _, App, CursorStyle, ElementId, Hsla, InteractiveElement as _,
+    IntoElement, MouseButton, ParentElement as _, SharedString, SpringAnimation,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
+use super::motion::{
+    DUR_FAST, SPRING_SWITCH, child_motion_id, ease_out_cubic, lerp_f32, lerp_hsla, state_spring,
+};
 use crate::theme::NeoPalette;
 
 gpui_kit::assets::icon_assets!(
@@ -111,16 +114,12 @@ pub fn tool_btn(
     let px_pad = if compact { 9.0 } else { 10.0 };
     let radius = if compact { 5.0 } else { p.radius_sm };
 
-    let bg = if active {
-        p.primary.alpha(0.14)
-    } else {
-        p.foreground.alpha(0.06)
-    };
-    let fg = if active {
-        p.primary
-    } else {
-        p.foreground_secondary
-    };
+    let id = id.into();
+    let motion_id = child_motion_id(&id, "tool-btn");
+    let off_bg = p.foreground.alpha(0.06);
+    let on_bg = p.primary.alpha(0.14);
+    let off_fg = p.foreground_secondary;
+    let on_fg = p.primary;
     let hover_bg = if active {
         p.primary.alpha(0.18)
     } else if danger_hover {
@@ -147,20 +146,25 @@ pub fn tool_btn(
         .px(px(px_pad))
         .flex_shrink_0()
         .rounded(px(radius))
-        .bg(bg)
         .text_size(px(12.0))
-        .text_color(fg)
         .when(disabled, |el| el.opacity(0.45).cursor(CursorStyle::Arrow))
         .when(!disabled, |el| {
             el.cursor(CursorStyle::PointingHand)
                 .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+                .active(|s| s.opacity(0.82))
                 .on_mouse_down(MouseButton::Left, move |ev, window, cx| {
                     cx.stop_propagation();
                     on_click(ev, window, cx);
                 })
         })
-        .when_some(icon_path, |el, path| el.child(neo_icon(path, 13.0, fg)))
+        .when_some(icon_path, |el, path| {
+            el.child(neo_icon(path, 13.0, if active { on_fg } else { off_fg }))
+        })
         .child(label.into())
+        .with_spring(motion_id, state_spring(active), move |el, t| {
+            el.bg(lerp_hsla(off_bg, on_bg, t))
+                .text_color(lerp_hsla(off_fg, on_fg, t))
+        })
 }
 
 /// 对应 `.tool-sep`（1×14px 竖向细分隔线）。
@@ -182,16 +186,12 @@ pub fn tab_chip(
     active: bool,
     on_click: impl Fn(&gpui_kit::gpui::MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    let bg = if active {
-        p.primary.alpha(0.14)
-    } else {
-        p.foreground.alpha(0.06)
-    };
-    let fg = if active {
-        p.primary
-    } else {
-        p.muted_foreground
-    };
+    let id = id.into();
+    let motion_id = child_motion_id(&id, "tab-chip");
+    let off_bg = p.foreground.alpha(0.06);
+    let on_bg = p.primary.alpha(0.14);
+    let off_fg = p.muted_foreground;
+    let on_fg = p.primary;
     let hover_fg = if active { p.primary } else { p.foreground };
     let hover_bg = if active {
         p.primary.alpha(0.18)
@@ -207,37 +207,63 @@ pub fn tab_chip(
         .px(px(10.0))
         .flex_shrink_0()
         .rounded(px(p.radius_sm))
-        .bg(bg)
         .text_size(px(12.0))
-        .text_color(fg)
         .cursor(CursorStyle::PointingHand)
         .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+        .active(|s| s.opacity(0.82))
         .on_mouse_down(MouseButton::Left, move |ev, window, cx| {
             cx.stop_propagation();
             on_click(ev, window, cx);
         })
         .child(label.into())
+        .with_spring(motion_id, state_spring(active), move |el, t| {
+            el.bg(lerp_hsla(off_bg, on_bg, t))
+                .text_color(lerp_hsla(off_fg, on_fg, t))
+        })
 }
 
-/// 对应 `.switch`（34×20px 圆角拨动开关 + 16×16 白色滑块）。
-pub fn neo_switch_track(checked: bool, p: &NeoPalette) -> impl IntoElement {
+/// 对应 `.switch`（34×20px 圆角拨动开关 + 16×16 白色滑块，阻尼弹簧驱动滑块位移与轨道色过渡）。
+pub fn neo_switch_track(
+    id: impl Into<ElementId>,
+    checked: bool,
+    p: &NeoPalette,
+) -> impl IntoElement {
+    let base_id = id.into();
+    let track_id = child_motion_id(&base_id, "sw-track");
+    let thumb_id = child_motion_id(&base_id, "sw-thumb");
+    let off_bg = p.overlay_track;
+    let on_bg = p.primary;
+    let target = if checked { 1.0f32 } else { 0.0f32 };
+
     div()
         .relative()
         .w(px(34.0))
         .h(px(20.0))
         .flex_shrink_0()
         .rounded(px(10.0))
-        .bg(if checked { p.primary } else { p.overlay_track })
+        .with_spring(
+            track_id,
+            SpringAnimation::new(SPRING_SWITCH)
+                .to(target)
+                .with_epsilon(0.004),
+            move |el, t| el.bg(lerp_hsla(off_bg, on_bg, t)),
+        )
         .child(
             div()
                 .absolute()
                 .top(px(2.0))
-                .left(px(if checked { 16.0 } else { 2.0 }))
                 .w(px(16.0))
                 .h(px(16.0))
                 .rounded(px(8.0))
                 .bg(gpui_kit::gpui::white())
-                .shadow_sm(),
+                .shadow_sm()
+                .with_spring(
+                    thumb_id,
+                    SpringAnimation::new(SPRING_SWITCH)
+                        .to(target)
+                        .with_epsilon(0.004),
+                    |el, t| el.left(px(lerp_f32(2.0, 16.0, t))),
+                ),
         )
 }
 
@@ -249,12 +275,13 @@ pub fn neo_checkbox(
     p: &NeoPalette,
     on_toggle: impl Fn(&gpui_kit::gpui::MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    let border_col = if checked { p.primary } else { p.border_strong };
-    let bg_col = if checked {
-        p.primary
-    } else {
-        p.background_input
-    };
+    let id = id.into();
+    let box_id = child_motion_id(&id, "cb-box");
+    let check_id = child_motion_id(&id, "cb-mark");
+    let off_border = p.border_strong;
+    let on_border = p.primary;
+    let off_bg = p.background_input;
+    let on_bg = p.primary;
     div()
         .id(id)
         .flex()
@@ -265,18 +292,32 @@ pub fn neo_checkbox(
         .flex_shrink_0()
         .rounded(px(3.5))
         .border_1()
-        .border_color(border_col)
-        .bg(bg_col)
         .when(disabled, |el| el.opacity(0.5))
         .when(!disabled, |el| {
             el.cursor(CursorStyle::PointingHand)
+                .active(|s| s.opacity(0.8))
                 .on_mouse_down(MouseButton::Left, move |ev, window, cx| {
                     cx.stop_propagation();
                     on_toggle(ev, window, cx);
                 })
         })
         .when(checked, |el| {
-            el.child(neo_icon("icons/check.svg", 10.0, p.primary_foreground))
+            el.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(neo_icon("icons/check.svg", 10.0, p.primary_foreground))
+                    .with_animation(
+                        check_id,
+                        Animation::new(DUR_FAST).with_easing(ease_out_cubic),
+                        |el, d| el.opacity(d),
+                    ),
+            )
+        })
+        .with_spring(box_id, state_spring(checked), move |el, t| {
+            el.border_color(lerp_hsla(off_border, on_border, t))
+                .bg(lerp_hsla(off_bg, on_bg, t))
         })
 }
 
@@ -288,16 +329,12 @@ pub fn send_mode_chip(
     p: &NeoPalette,
     on_click: impl Fn(&gpui_kit::gpui::MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    let bg = if active {
-        p.primary.alpha(0.14)
-    } else {
-        p.foreground.alpha(0.0)
-    };
-    let fg = if active {
-        p.primary
-    } else {
-        p.muted_foreground.opacity(0.65)
-    };
+    let id = id.into();
+    let motion_id = child_motion_id(&id, "send-chip");
+    let off_bg = p.foreground.alpha(0.0);
+    let on_bg = p.primary.alpha(0.14);
+    let off_fg = p.muted_foreground.opacity(0.65);
+    let on_fg = p.primary;
     let hover_bg = if active {
         p.primary.alpha(0.22)
     } else {
@@ -313,17 +350,20 @@ pub fn send_mode_chip(
         .px(px(7.0))
         .flex_shrink_0()
         .rounded(px(4.0))
-        .bg(bg)
         .font_family("Consolas")
         .text_size(px(11.0))
-        .text_color(fg)
         .cursor(CursorStyle::PointingHand)
         .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+        .active(|s| s.opacity(0.78))
         .on_mouse_down(MouseButton::Left, move |ev, window, cx| {
             cx.stop_propagation();
             on_click(ev, window, cx);
         })
         .child(label)
+        .with_spring(motion_id, state_spring(active), move |el, t| {
+            el.bg(lerp_hsla(off_bg, on_bg, t))
+                .text_color(lerp_hsla(off_fg, on_fg, t))
+        })
 }
 
 /// 对应 `.btn-primary`（实心主色按钮，如左侧「发送」）。
@@ -356,6 +396,7 @@ pub fn primary_solid_btn(
         .when(!disabled, |el| {
             el.cursor(CursorStyle::PointingHand)
                 .hover(move |s| s.bg(hover_bg).border_color(hover_bg))
+                .active(|s| s.opacity(0.86))
                 .on_mouse_down(MouseButton::Left, move |ev, window, cx| {
                     cx.stop_propagation();
                     on_click(ev, window, cx);
@@ -393,6 +434,7 @@ pub fn primary_soft_btn(
         .when(!disabled, |el| {
             el.cursor(CursorStyle::PointingHand)
                 .hover(move |s| s.bg(hover_bg))
+                .active(|s| s.opacity(0.82))
                 .on_mouse_down(MouseButton::Left, move |ev, window, cx| {
                     cx.stop_propagation();
                     on_click(ev, window, cx);
@@ -427,6 +469,7 @@ pub fn danger_solid_btn(
         .text_color(gpui_kit::gpui::white())
         .cursor(CursorStyle::PointingHand)
         .hover(move |s| s.bg(hover_bg).border_color(hover_bg))
+        .active(|s| s.opacity(0.86))
         .on_mouse_down(MouseButton::Left, move |ev, window, cx| {
             cx.stop_propagation();
             on_click(ev, window, cx);
