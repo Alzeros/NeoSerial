@@ -2,6 +2,7 @@
 use super::bottom_panel::BottomPanel;
 use crate::{
     app_hub::{AppHub, GlobalAppHub, HubNotification},
+    components::{NeoSelect, NeoSelectEvent, NeoSelectOption},
     theme::NeoThemeState,
 };
 use gpui_kit::component::{
@@ -74,31 +75,31 @@ struct Work {
 }
 
 const LINES: &[(Tool, &str, &str)] = &[
-    (Tool::Frame, "/header_hex", "如 AA 55"),
+    (Tool::Frame, "/header_hex", "十六进制,如 AA 55;留空则无帧头"),
     (Tool::Frame, "/data/length", "字节"),
     (Tool::Frame, "/data/start", "0–255"),
-    (Tool::Frame, "/data/random_text/special_chars", "特殊字符"),
-    (Tool::Frame, "/data/random_text/min_digits", "最少数字"),
-    (Tool::Frame, "/data/random_text/min_special", "最少特殊字符"),
-    (Tool::Sms, "/recipient", "接收号码，可带 +"),
+    (Tool::Frame, "/data/random_text/special_chars", "!@#$%^&*"),
+    (Tool::Frame, "/data/random_text/min_digits", "0"),
+    (Tool::Frame, "/data/random_text/min_special", "0"),
+    (Tool::Sms, "/recipient", "例如 +8613800138000"),
     (Tool::Sms, "/smsc", "留空使用模组设置"),
     (Tool::Sms, "/reference", "0–255"),
     (Tool::Sms, "/validity_period", "留空不指定"),
 ];
 const AREAS: &[(Tool, &str, &str)] = &[
-    (Tool::Frame, "/data/value", "输入 HEX 字节或 UTF-8 文本"),
-    (Tool::Frame, "/data/custom_value", "循环填充的字节或文本"),
+    (Tool::Frame, "/data/value", "十六进制，如 61 62"),
+    (Tool::Frame, "/data/custom_value", "如 00 FF"),
     (
         Tool::Codec,
         "/input",
-        "输入待转换的文本、HEX、Base64 或转义文本",
+        "输入需要处理的文本，使用 UTF-8 编码",
     ),
     (
         Tool::Sms,
         "/pdu_input",
-        "每行一条完整 PDU，支持 CMGR / CMT / CMGL 返回",
+        "每条 PDU 一行，包含 SMSC 长度字段；未指定短信中心时以 00 开头。",
     ),
-    (Tool::Sms, "/text", "输入短信正文"),
+    (Tool::Sms, "/text", "输入短信内容，超长正文自动分段"),
 ];
 fn numeric(path: &str) -> bool {
     matches!(
@@ -127,7 +128,11 @@ pub struct DataPanel {
     fields: HashMap<&'static str, Entity<InputState>>,
     areas: HashMap<&'static str, Entity<TextareaState>>,
     template_name: Entity<InputState>,
+    selects: HashMap<&'static str, Entity<NeoSelect>>,
     deleting: Option<(usize, u64)>,
+    save_open: bool,
+    copied_key: Option<String>,
+    _copy_timer: Option<Task<()>>,
     output: Entity<TextareaState>,
     results: HashMap<Slot, Snapshot>,
     errors: HashMap<Slot, (Value, ProcessError)>,
@@ -162,8 +167,10 @@ impl DataPanel {
                     let ui = &s.hub.read(cx).settings.ui;
                     if !s.current.visible(ui) {
                         s.activate(s.current, w, cx);
+                    } else {
+                        s.sync_selects(cx);
+                        cx.notify();
                     }
-                    cx.notify();
                 }
                 HubNotification::ScriptStatus => cx.notify(),
                 _ => {}
@@ -224,14 +231,68 @@ impl DataPanel {
             areas.insert(path, area);
         }
         let template_name =
-            cx.new(|cx| InputState::new(window, cx).placeholder("模板名称，同名覆盖"));
+            cx.new(|cx| InputState::new(window, cx).placeholder("模板名称"));
         subs.push(
             cx.subscribe(&template_name, |s, _, event: &InputEvent, cx| match event {
-                InputEvent::PressEnter { .. } => s.save_template(cx),
+                InputEvent::PressEnter { .. } => {
+                    s.save_template(cx);
+                    if s.notice.as_ref().is_some_and(Result::is_ok) {
+                        s.save_open = false;
+                        cx.notify();
+                    }
+                }
                 InputEvent::Change => cx.notify(),
                 _ => {}
             }),
         );
+        let mut selects = HashMap::new();
+        let make_sel = |id: &'static str,
+                        path: &'static str,
+                        min_w: f32,
+                        fill: bool,
+                        subs: &mut Vec<Subscription>,
+                        cx: &mut Context<Self>| {
+            let mut sel = NeoSelect::new(id, Vec::new(), "").min_width(px(min_w));
+            if fill {
+                sel = sel.fill_width();
+            }
+            let ent = cx.new(|_| sel);
+            subs.push(cx.subscribe_in(
+                &ent,
+                window,
+                move |panel, _, ev: &NeoSelectEvent, _, cx| {
+                    if let NeoSelectEvent::Selected(val) = ev {
+                        if path == "/validity_period" {
+                            let v = if val == "none" {
+                                Value::Null
+                            } else if let Ok(n) = val.parse::<u32>() {
+                                json!(n)
+                            } else {
+                                return;
+                            };
+                            panel.set(path, v, cx);
+                        } else {
+                            panel.set(path, json!(val), cx);
+                        }
+                    }
+                },
+            ));
+            ent
+        };
+        selects.insert("len_size", make_sel("dp-len-size", "/length/size", 90., false, &mut subs, cx));
+        selects.insert("len_endian", make_sel("dp-len-endian", "/length/endian", 110., false, &mut subs, cx));
+        selects.insert("len_cov", make_sel("dp-len-cov", "/length/coverage", 130., false, &mut subs, cx));
+        selects.insert("data_source", make_sel("dp-data-source", "/data/source", 120., true, &mut subs, cx));
+        selects.insert("data_format", make_sel("dp-data-format", "/data/format", 100., true, &mut subs, cx));
+        selects.insert("custom_format", make_sel("dp-custom-format", "/data/custom_format", 96., true, &mut subs, cx));
+        selects.insert("ck_algo", make_sel("dp-ck-algo", "/checksum/algo", 170., false, &mut subs, cx));
+        selects.insert("ck_endian", make_sel("dp-ck-endian", "/checksum/endian", 110., false, &mut subs, cx));
+        selects.insert("codec_op", make_sel("dp-codec-op", "/operation", 155., false, &mut subs, cx));
+        selects.insert("codec_fmt", make_sel("dp-codec-fmt", "/format", 90., false, &mut subs, cx));
+        selects.insert("codec_enc", make_sel("dp-codec-enc", "/encoding", 120., false, &mut subs, cx));
+        selects.insert("sms_enc", make_sel("dp-sms-enc", "/encoding", 160., false, &mut subs, cx));
+        selects.insert("sms_vp", make_sel("dp-sms-vp", "/validity_period", 160., false, &mut subs, cx));
+
         let mut panel = Self {
             hub,
             bottom,
@@ -240,7 +301,11 @@ impl DataPanel {
             fields,
             areas,
             template_name,
+            selects,
             deleting: None,
+            save_open: false,
+            copied_key: None,
+            _copy_timer: None,
             output: cx.new(|cx| TextareaState::new(window, cx).soft_wrap(true)),
             results: HashMap::new(),
             errors: HashMap::new(),
@@ -281,11 +346,29 @@ impl DataPanel {
         };
         self.expanded = false;
         self.deleting = None;
+        self.save_open = false;
         self.notice = None;
         if self.tool(cx)["defaults_applied"] == false {
             self.restore_defaults(false, cx);
         }
         self.sync(true, w, cx);
+    }
+
+    fn mark_copied(&mut self, key: impl Into<String>, cx: &mut Context<Self>) {
+        let key = key.into();
+        self.copied_key = Some(key.clone());
+        self._copy_timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(1500))
+                .await;
+            let _ = this.update(cx, |panel, cx| {
+                if panel.copied_key.as_deref() == Some(key.as_str()) {
+                    panel.copied_key = None;
+                    cx.notify();
+                }
+            });
+        }));
+        cx.notify();
     }
 
     fn restore_defaults(&mut self, force: bool, cx: &mut Context<Self>) {
@@ -367,6 +450,7 @@ impl DataPanel {
         if replacement || self.current == Tool::Sms {
             self.update_preview(window, cx);
         }
+        self.sync_selects(cx);
         cx.notify();
     }
 
@@ -412,6 +496,7 @@ impl DataPanel {
         if reset_mode {
             self.data_text = is_text_source(self.cfg(cx));
         }
+        self.sync_selects(cx);
         cx.notify();
     }
 

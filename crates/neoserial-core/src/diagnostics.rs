@@ -1,37 +1,26 @@
-//! 纯 Rust 原生诊断与脱敏导出模块（替代原版 WebView2/rrweb/CDP 诊断体系）。
-//!
-//! 三层结构（对应计划第 4.6 节与第 8.3 节）：
-//! 1. 结构化事件采集（进程内有界事件环 `512` 条 + 有界通道驱动的轮转 JSONL 文件）；
-//! 2. `std::panic::set_hook` 链式捕获（保留已有 hook，落盘脱敏 `panic-*.json` 与堆栈）；
-//! 3. 脱敏诊断包导出（`neoserial.gpui-diagnostics.v1`）：仅包含环境、脱敏配置摘要、
-//!    窗口/连接/MCP 运行态、事件环与崩溃记录；绝不包含串口收发正文、API Key、
-//!    Authorization 头、凭据与完整用户路径。
+//! 按需生成本机诊断报告。运行时只保留少量异常，只有崩溃记录会自动写盘。
 
-use std::collections::{BTreeSet, VecDeque};
-use std::fs::{self, OpenOptions};
-use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
+use std::collections::VecDeque;
+use std::fs;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::thread::JoinHandle;
 use std::time::Instant;
 
-use crossbeam_channel::{Receiver, Sender, TrySendError};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::connection::is_detached_label;
+use crate::paths::StoragePaths;
 use crate::state::AppCore;
 
-const FILE_LIMIT: u64 = 2 * 1024 * 1024;
-const FILE_COUNT: usize = 8;
-const RING_CAPACITY: usize = 512;
-const WRITER_QUEUE_CAPACITY: usize = 256;
+const MAX_ERRORS: usize = 16;
 const MAX_PANIC_FILES: usize = 20;
 const MAX_BACKTRACE_BYTES: usize = 32 * 1024;
 
-pub const DIAGNOSTICS_SCHEMA: &str = "neoserial.gpui-diagnostics.v1";
+pub const DIAGNOSTICS_SCHEMA: &str = "neoserial.gpui-diagnostics.v2";
 
 /// 脱敏器：剥离敏感路径前缀、Windows 用户目录、认证凭据、API Key 与 URL 密码。
 #[derive(Clone, Debug)]
@@ -78,8 +67,10 @@ impl Sanitizer {
     /// 对任意自由文本执行脱敏。
     pub fn sanitize_text(&self, input: &str) -> String {
         let mut out = input.to_string();
-        for (prefix, tag) in &self.path_replacements {
-            out = replace_path_prefix_case_insensitive(&out, prefix, tag);
+        if input.contains(['/', '\\']) {
+            for (prefix, tag) in &self.path_replacements {
+                out = replace_path_prefix_case_insensitive(&out, prefix, tag);
+            }
         }
         out = win_user_profile_re()
             .replace_all(&out, "<USER_HOME>")
@@ -189,7 +180,9 @@ fn url_creds_re() -> &'static Regex {
 
 fn auth_header_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?i)(authorization\s*[:=]\s*)(?:bearer|basic|token)?\s*\S+").unwrap())
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)(authorization\s*[:=]\s*)(?:bearer|basic|token)?\s*\S+").unwrap()
+    })
 }
 
 fn bearer_re() -> &'static Regex {
@@ -207,127 +200,13 @@ fn secret_kv_re() -> &'static Regex {
     })
 }
 
-/// 轮转 JSONL 磁盘存储（防部分写入尾行、防写入超大单条记录）。
-#[derive(Clone, Debug)]
-pub struct DiagnosticStore {
-    dir: PathBuf,
-    limit: u64,
-}
-
-impl DiagnosticStore {
-    pub fn new(dir: PathBuf) -> Self {
-        Self {
-            dir,
-            limit: FILE_LIMIT,
-        }
-    }
-
-    pub fn with_limit(dir: PathBuf, limit: u64) -> Self {
-        Self { dir, limit }
-    }
-
-    pub fn dir(&self) -> &Path {
-        &self.dir
-    }
-
-    pub fn path(&self, index: usize) -> PathBuf {
-        self.dir.join(if index == 0 {
-            "native.jsonl".to_string()
-        } else {
-            format!("native.{index}.jsonl")
-        })
-    }
-
-    pub fn append(&self, records: &[Value]) -> io::Result<()> {
-        let lines = records
-            .iter()
-            .map(serde_json::to_vec)
-            .collect::<Result<Vec<_>, _>>()?;
-        if lines.iter().any(|line| line.len() as u64 + 1 > self.limit) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "诊断记录超出单文件上限",
-            ));
-        }
-        fs::create_dir_all(&self.dir)?;
-        for line in lines {
-            let size = match fs::metadata(self.path(0)) {
-                Ok(meta) => meta.len(),
-                Err(e) if e.kind() == io::ErrorKind::NotFound => 0,
-                Err(e) => return Err(e),
-            };
-            let partial_tail = if size > 0 {
-                let mut file = fs::File::open(self.path(0))?;
-                file.seek(SeekFrom::End(-1))?;
-                let mut last = [0u8; 1];
-                file.read_exact(&mut last)?;
-                last[0] != b'\n'
-            } else {
-                false
-            };
-            let rotate = size + u64::from(partial_tail) + line.len() as u64 + 1 > self.limit;
-            if rotate {
-                for idx in (1..FILE_COUNT).rev() {
-                    let dst = self.path(idx);
-                    match fs::remove_file(&dst) {
-                        Ok(()) => {}
-                        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                        Err(e) => return Err(e),
-                    }
-                    match fs::rename(self.path(idx - 1), &dst) {
-                        Ok(()) => {}
-                        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                        Err(e) => return Err(e),
-                    }
-                }
-            }
-            let mut file = OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(self.path(0))?;
-            if partial_tail && !rotate {
-                file.write_all(b"\n")?;
-            }
-            file.write_all(&line)?;
-            file.write_all(b"\n")?;
-        }
-        Ok(())
-    }
-
-    pub fn snapshot(&self) -> io::Result<Vec<Value>> {
-        let mut records = Vec::new();
-        for idx in (0..FILE_COUNT).rev() {
-            let path = self.path(idx);
-            match fs::metadata(&path) {
-                Ok(meta) if meta.len() > self.limit => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "诊断日志超出大小上限",
-                    ));
-                }
-                Ok(_) => {}
-                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-                Err(e) => return Err(e),
-            }
-            let bytes = fs::read(path)?;
-            for line in bytes.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
-                match serde_json::from_slice::<Value>(line) {
-                    Ok(rec) => records.push(rec),
-                    Err(_) => records.push(json!({
-                        "kind": "storage.incomplete_record",
-                        "level": "warn",
-                    })),
-                }
-            }
-        }
-        Ok(records)
-    }
-}
-
-/// 拒绝导出到诊断存储目录内部，避免边读边写破坏或覆盖轮转文件。
+/// 不允许覆盖本地崩溃记录或将诊断报告本身纳入下次导出。
 pub fn reject_storage_destination(dest: &Path, storage_dir: &Path) -> Result<(), String> {
     if dest.as_os_str().is_empty() {
         return Err("请选择导出文件路径".into());
+    }
+    if dest.starts_with(storage_dir) {
+        return Err("不能导出到正在保留诊断记录的目录".into());
     }
     let resolved = dest.canonicalize().or_else(|_| {
         let parent = dest
@@ -357,7 +236,6 @@ pub struct HostEnvironmentInfo {
     pub gpu_adapters: Vec<GpuAdapterDiagInfo>,
     pub single_instance_id: String,
     pub tray_active: bool,
-    pub background_tasks: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -365,7 +243,8 @@ pub struct DisplayDiagInfo {
     pub index: usize,
     pub width: u32,
     pub height: u32,
-    pub scale_factor: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scale_factor: Option<f32>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -375,112 +254,58 @@ pub struct GpuAdapterDiagInfo {
     pub dedicated_video_mb: u64,
 }
 
-/// 进程级原生诊断中心。
+/// 不创建目录或启动后台任务。异常只在本次进程内保留。
 pub struct DiagnosticsHub {
-    store: DiagnosticStore,
+    dir: PathBuf,
     panics_dir: PathBuf,
     sanitizer: Sanitizer,
     started_at: Instant,
-    seq: AtomicU64,
-    dropped: AtomicU64,
-    ring: Mutex<VecDeque<Value>>,
-    writer_tx: Mutex<Option<Sender<Value>>>,
-    writer_thread: Mutex<Option<JoinHandle<()>>>,
+    errors: Mutex<VecDeque<Value>>,
 }
 
 impl DiagnosticsHub {
-    pub fn start(config_dir: &Path, local_dir: &Path) -> Arc<Self> {
-        let diag_dir = local_dir.join("diagnostics");
-        let panics_dir = diag_dir.join("panics");
-        let store = DiagnosticStore::new(diag_dir);
-        let sanitizer = Sanitizer::from_env_and_paths(config_dir, local_dir);
-        let (tx, rx): (Sender<Value>, Receiver<Value>) =
-            crossbeam_channel::bounded(WRITER_QUEUE_CAPACITY);
-
-        let writer_store = store.clone();
-        let handle = std::thread::Builder::new()
-            .name("neoserial-diag".into())
-            .spawn(move || {
-                while let Ok(first) = rx.recv() {
-                    let mut batch = vec![first];
-                    while batch.len() < 32 {
-                        match rx.try_recv() {
-                            Ok(next) => batch.push(next),
-                            Err(_) => break,
-                        }
-                    }
-                    let _ = writer_store.append(&batch);
-                }
-            })
-            .ok();
-
+    pub fn new(paths: &StoragePaths) -> Arc<Self> {
         Arc::new(Self {
-            store,
-            panics_dir,
-            sanitizer,
+            dir: paths.diagnostics_dir(),
+            panics_dir: paths.diagnostics_panics_dir(),
+            sanitizer: Sanitizer::from_env_and_paths(&paths.config_dir, &paths.local_dir),
             started_at: Instant::now(),
-            seq: AtomicU64::new(1),
-            dropped: AtomicU64::new(0),
-            ring: Mutex::new(VecDeque::with_capacity(RING_CAPACITY)),
-            writer_tx: Mutex::new(Some(tx)),
-            writer_thread: Mutex::new(handle),
+            errors: Mutex::new(VecDeque::new()),
         })
     }
 
     pub fn diagnostics_dir(&self) -> &Path {
-        self.store.dir()
+        &self.dir
     }
 
     pub fn panics_dir(&self) -> &Path {
         &self.panics_dir
     }
 
-    pub fn sanitizer(&self) -> &Sanitizer {
-        &self.sanitizer
-    }
-
-    pub fn dropped_count(&self) -> u64 {
-        self.dropped.load(Ordering::Relaxed)
-    }
-
-    pub fn uptime_ms(&self) -> u64 {
+    fn uptime_ms(&self) -> u64 {
         self.started_at.elapsed().as_millis() as u64
     }
 
-    /// 写入一条脱敏诊断事件（永不阻塞调用线程；写盘队列满时累加丢弃计数）。
-    pub fn record(&self, level: &str, target: &str, kind: &str, data: Value) {
-        let seq = self.seq.fetch_add(1, Ordering::Relaxed);
-        let entry = json!({
-            "seq": seq,
+    /// 仅传入错误类别和非业务信息，不接收串口正文、工具参数或完整配置。
+    pub fn record_error(&self, kind: &'static str, detail: &str) {
+        let error = json!({
             "ts": chrono::Local::now().to_rfc3339(),
-            "level": level,
-            "target": target,
             "kind": kind,
-            "data": self.sanitizer.sanitize_value(&data),
+            "detail": self.sanitizer.sanitize_text(detail).chars().take(512).collect::<String>(),
         });
-        if let Ok(mut ring) = self.ring.lock() {
-            if ring.len() >= RING_CAPACITY {
-                ring.pop_front();
+        if let Ok(mut errors) = self.errors.lock() {
+            if errors.len() >= MAX_ERRORS {
+                errors.pop_front();
             }
-            ring.push_back(entry.clone());
-        }
-        if let Ok(guard) = self.writer_tx.lock() {
-            if let Some(tx) = guard.as_ref() {
-                if let Err(TrySendError::Full(_)) = tx.try_send(entry) {
-                    self.dropped.fetch_add(1, Ordering::Relaxed);
-                }
-            }
+            errors.push_back(error);
         }
     }
 
-    /// 获取进程内最近事件环副本。
-    pub fn recent_events(&self, max_count: usize) -> Vec<Value> {
-        self.ring
-            .lock()
-            .map(|r| {
-                let skip = r.len().saturating_sub(max_count);
-                r.iter().skip(skip).cloned().collect()
-            })
+    fn recent_errors(&self) -> VecDeque<Value> {
+        // panic hook 也会调用，不能等待正在崩溃的线程释放锁。
+        self.errors
+            .try_lock()
+            .map(|e| e.clone())
             .unwrap_or_default()
     }
 
@@ -517,119 +342,60 @@ impl DiagnosticsHub {
             "location": self.sanitizer.sanitize_text(location),
             "message": self.sanitizer.sanitize_text(message),
             "backtrace": sanitized_bt,
-            "recent_events": self.recent_events(32),
+            "recent_errors": self.recent_errors(),
         });
         let filename = format!(
             "panic-{}-{}.json",
-            crate::util::time_fmt::now_local_compact(),
+            chrono::Local::now().format("%Y%m%d_%H%M%S_%f"),
             std::process::id()
         );
         let path = self.panics_dir.join(filename);
         let text = serde_json::to_string_pretty(&payload)
             .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
         fs::write(&path, text)?;
-        let _ = self.store.append(&[json!({
-            "seq": self.seq.fetch_add(1, Ordering::Relaxed),
-            "ts": chrono::Local::now().to_rfc3339(),
-            "level": "error",
-            "target": "panic",
-            "kind": "process.panic",
-            "data": {
-                "thread": self.sanitizer.sanitize_text(thread_name),
-                "location": self.sanitizer.sanitize_text(location),
-                "message": self.sanitizer.sanitize_text(message),
-            }
-        })]);
-        prune_old_files(&self.panics_dir, MAX_PANIC_FILES);
+        prune_crash_records(&self.panics_dir);
         Ok(path)
     }
 
-    /// 统计历史 panic/crash 记录条数。
-    pub fn panic_record_count(&self) -> usize {
-        read_crash_and_panic_records(&self.panics_dir, &self.sanitizer).len()
-    }
-
-    /// 优雅关闭后台落盘线程（在进程退出清理阶段调用，确保尾条诊断事件落盘）。
-    pub fn shutdown(&self) {
-        if let Ok(mut tx) = self.writer_tx.lock() {
-            *tx = None;
-        }
-        if let Ok(mut handle) = self.writer_thread.lock() {
-            if let Some(t) = handle.take() {
-                let _ = t.join();
-            }
-        }
-    }
-
-    /// 生成完整脱敏诊断包 JSON（不含串口正文、密钥与完整用户路径）。
-    pub fn build_bundle(
+    /// 只采集排障所需字段，不能直接序列化 Settings、串口历史或 MCP 调用记录。
+    fn build_bundle(
         &self,
         core: &AppCore,
         env_info: &HostEnvironmentInfo,
-        live_windows: &[String],
-        event_wakeups: u64,
-        events_processed: u64,
-    ) -> Result<Value, String> {
-        let settings_summary = build_sanitized_settings_summary(core);
-        let connections_summary = build_sanitized_connections_summary(core);
-        let mcp_summary = build_sanitized_mcp_summary(core);
-        let file_logging_active = core
-            .file_logger
-            .lock()
-            .map(|g| g.is_some())
-            .unwrap_or(false);
+        window_count: usize,
+    ) -> Value {
+        let settings = core.settings.lock().ok().map(|s| {
+            json!({
+                "theme": self.sanitizer.sanitize_text(&s.presets.theme),
+                "display_mode": s.ui.display_mode,
+                "text_encoding": s.ui.text_encoding,
+                "ring_buffer_capacity": s.ui.ring_buffer_capacity,
+                "log_buffer_max_bytes": s.ui.log_buffer_max_bytes,
+                "background_mode": s.ui.background_mode,
+            })
+        });
+        let connections = build_sanitized_connections_summary(core);
+        let mcp = crate::get_mcp_status(core).ok();
+        let logging = core.file_logger.lock().ok().map(|logger| logger.is_some());
 
-        let mut events = self.store.snapshot().unwrap_or_default();
-        let mut seen_seq: BTreeSet<u64> = events
-            .iter()
-            .filter_map(|v| v.get("seq").and_then(Value::as_u64))
-            .collect();
-        for ev in self.recent_events(RING_CAPACITY) {
-            let seq = ev.get("seq").and_then(Value::as_u64);
-            if seq.is_none_or(|s| seen_seq.insert(s)) {
-                events.push(ev);
-            }
-        }
-
-        let panics = read_crash_and_panic_records(&self.panics_dir, &self.sanitizer);
-        let env_sanitized = self
-            .sanitizer
-            .sanitize_value(&serde_json::to_value(env_info).unwrap_or_default());
-
-        Ok(json!({
+        json!({
             "schema": DIAGNOSTICS_SCHEMA,
             "exported_at": chrono::Local::now().to_rfc3339(),
             "app_version": env!("CARGO_PKG_VERSION"),
             "os": std::env::consts::OS,
             "arch": std::env::consts::ARCH,
-            "pid": std::process::id(),
             "uptime_ms": self.uptime_ms(),
-            "dir_mode": core.paths.mode,
-            "policy": {
-                "mcp_enabled": core.policy.mcp_enabled,
-                "mcp_ephemeral_port": core.policy.mcp_ephemeral_port,
-                "updates_enabled": core.policy.updates_enabled,
-                "auto_connect_enabled": core.policy.auto_connect_enabled,
-            },
-            "environment": env_sanitized,
-            "settings_summary": settings_summary,
+            "environment": self.sanitizer.sanitize_value(&json!(env_info)),
+            "settings_summary": settings,
             "runtime_state": {
-                "live_windows": live_windows,
-                "connections": connections_summary,
-                "mcp": mcp_summary,
-                "file_logging_active": file_logging_active,
-                "event_wakeups": event_wakeups,
-                "events_processed": events_processed,
-                "dropped_diagnostic_records": self.dropped_count(),
+                "window_count": window_count,
+                "connections": self.sanitizer.sanitize_value(&json!(connections)),
+                "mcp": mcp,
+                "file_logging_active": logging,
             },
-            "privacy_guarantee": {
-                "serial_traffic_excluded": true,
-                "credentials_and_tokens_excluded": true,
-                "user_paths_redacted": true,
-            },
-            "events": events,
-            "panics": panics,
-        }))
+            "recent_errors": self.recent_errors(),
+            "panics": read_crash_and_panic_records(&self.panics_dir, &self.sanitizer),
+        })
     }
 
     /// 导出脱敏诊断包到指定路径（拒绝写入诊断存储目录内部，原子替换落盘）。
@@ -638,39 +404,23 @@ impl DiagnosticsHub {
         dest: &Path,
         core: &AppCore,
         env_info: &HostEnvironmentInfo,
-        live_windows: &[String],
-        event_wakeups: u64,
-        events_processed: u64,
+        window_count: usize,
     ) -> Result<(), String> {
-        reject_storage_destination(dest, self.store.dir())?;
-        let bundle = self.build_bundle(
-            core,
-            env_info,
-            live_windows,
-            event_wakeups,
-            events_processed,
-        )?;
+        reject_storage_destination(dest, self.diagnostics_dir())?;
+        let bundle = self.build_bundle(core, env_info, window_count);
         if let Some(parent) = dest.parent().filter(|p| !p.as_os_str().is_empty()) {
             fs::create_dir_all(parent).map_err(|e| format!("创建导出目录失败: {e}"))?;
         }
-        let tmp = dest.with_extension("json.tmp");
-        let file = fs::File::create(&tmp).map_err(|e| format!("创建诊断文件失败: {e}"))?;
-        let mut writer = BufWriter::new(file);
-        serde_json::to_writer_pretty(&mut writer, &bundle)
-            .map_err(|e| format!("序列化诊断报告失败: {e}"))?;
-        writer
-            .flush()
-            .map_err(|e| format!("写入诊断报告失败: {e}"))?;
-        drop(writer);
-        if dest.exists() {
-            let _ = fs::remove_file(dest);
-        }
-        fs::rename(&tmp, dest).map_err(|e| {
+        let bytes =
+            serde_json::to_vec_pretty(&bundle).map_err(|e| format!("序列化诊断报告失败: {e}"))?;
+        let tmp = dest.with_extension(format!("json.{}.tmp", std::process::id()));
+        let mut file = fs::File::create_new(&tmp).map_err(|e| format!("创建诊断文件失败: {e}"))?;
+        let result = file.write_all(&bytes);
+        drop(file);
+        result.and_then(|_| fs::rename(&tmp, dest)).map_err(|e| {
             let _ = fs::remove_file(&tmp);
             format!("保存诊断文件失败: {e}")
-        })?;
-        self.record("info", "diagnostics", "diagnostics.exported", json!({}));
-        Ok(())
+        })
     }
 }
 
@@ -711,63 +461,6 @@ pub fn install_panic_hook(hub: Arc<DiagnosticsHub>) {
     }));
 }
 
-fn build_sanitized_settings_summary(core: &AppCore) -> Value {
-    let kb_cred = crate::services::command_index::kb_credential_status(core);
-    let Ok(s) = core.settings.lock() else {
-        return json!({ "error": "settings_lock_poisoned" });
-    };
-    json!({
-        "config_version": s.version,
-        "serial_defaults": {
-            "baud_rate": s.serial_defaults.baud_rate,
-            "data_bits": s.serial_defaults.data_bits,
-            "parity": s.serial_defaults.parity,
-            "stop_bits": s.serial_defaults.stop_bits,
-            "flow_control": s.serial_defaults.flow_control,
-        },
-        "ui": {
-            "display_mode": s.ui.display_mode,
-            "line_ending": s.ui.line_ending,
-            "text_encoding": s.ui.text_encoding,
-            "ring_buffer_capacity": s.ui.ring_buffer_capacity,
-            "log_buffer_max_bytes": s.ui.log_buffer_max_bytes,
-            "pause_follow_on_scroll": s.ui.pause_follow_on_scroll,
-            "background_mode": s.ui.background_mode,
-            "tray_hint_shown": s.ui.tray_hint_shown,
-            "log_font_size": s.ui.log_font_size,
-            "log_line_height": s.ui.log_line_height,
-            "log_dir_label": s.ui.log_dir_label,
-            "show_log_tools": s.ui.show_log_tools,
-            "show_file_log_panel": s.ui.show_file_log_panel,
-            "show_suggest_tab": s.ui.show_suggest_tab,
-            "show_data_tab": s.ui.show_data_tab,
-            "show_mcp_tab": s.ui.show_mcp_tab,
-        },
-        "theme": s.presets.theme,
-        "baud_presets_count": s.presets.baud_rates.len(),
-        "command_groups_count": s.command_groups.len(),
-        "error_keywords_count": s.error_keywords.len(),
-        "mcp": {
-            "auto_start": s.mcp.auto_start,
-            "preferred_port": s.mcp.port,
-        },
-        "command_index": {
-            "suggest_enabled": s.command_index.suggest_enabled,
-            "auto_refresh": s.command_index.auto_refresh,
-            "base_url_configured": !s.command_index.effective_base_url().is_empty(),
-            "api_key_configured": kb_cred.user_key == crate::config::secret::KeyState::Set
-                || kb_cred.builtin_api_key,
-            "disabled_docs_count": s.command_index.disabled_doc_ids.len(),
-        },
-        "updater": {
-            "auto_check": s.updater.auto_check,
-            "checked_version": s.updater.checked_version,
-            "available_version": s.updater.available_version,
-            "ignored_version": s.updater.ignored_version,
-        },
-    })
-}
-
 fn build_sanitized_connections_summary(core: &AppCore) -> Vec<Value> {
     let Ok(conns) = core.connections.lock() else {
         return Vec::new();
@@ -775,17 +468,11 @@ fn build_sanitized_connections_summary(core: &AppCore) -> Vec<Value> {
     conns
         .values()
         .map(|h| {
-            let label = h
-                .window_label
-                .read()
-                .map(|l| l.clone())
-                .unwrap_or_default();
+            let label = h.window_label.read().map(|l| l.clone()).unwrap_or_default();
             json!({
                 "port": h.port,
                 "baud": h.baud,
-                "conn_id": h.rx_history.conn_id(),
                 "detached": is_detached_label(&label),
-                "window_label": label,
                 "mcp_origin": h.mcp_origin.load(Ordering::Relaxed),
                 "tx_bytes": h.tx_bytes.load(Ordering::Relaxed),
                 "rx_bytes": h.rx_bytes.load(Ordering::Relaxed),
@@ -794,67 +481,66 @@ fn build_sanitized_connections_summary(core: &AppCore) -> Vec<Value> {
         .collect()
 }
 
-fn build_sanitized_mcp_summary(core: &AppCore) -> Value {
-    let port = core.mcp_port.lock().ok().and_then(|g| *g);
-    let call_records = crate::services::mcp_log::get_mcp_call_log(core);
-    let recent_calls: Vec<Value> = call_records
-        .iter()
-        .rev()
-        .take(25)
-        .map(|rec| {
-            // 仅记录工具名、时间、耗时与成功状态，绝不导出参数与串口响应。
-            json!({
-                "ts": rec.ts,
-                "tool": rec.tool,
-                "ok": rec.ok,
-                "duration_ms": rec.duration_ms,
+/// Windows 异常和 Rust panic 共用配额。不要读取其他 JSON、旧事件日志或转储文件。
+fn crash_files(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<_> = entries
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name().and_then(|s| s.to_str()).is_some_and(|s| {
+                s.ends_with(".json") && (s.starts_with("panic-") || s.starts_with("crash-"))
             })
         })
         .collect();
-    json!({
-        "running": port.is_some(),
-        "port": port,
-        "call_log_count": call_records.len(),
-        "recent_calls": recent_calls,
-    })
-}
-
-fn read_crash_and_panic_records(panics_dir: &Path, sanitizer: &Sanitizer) -> Vec<Value> {
-    let Ok(entries) = fs::read_dir(panics_dir) else {
-        return Vec::new();
-    };
-    let mut files: Vec<PathBuf> = entries
-        .filter_map(|e| e.ok().map(|entry| entry.path()))
-        .filter(|p| p.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("json")))
-        .collect();
-    files.sort();
-    let skip = files.len().saturating_sub(MAX_PANIC_FILES);
+    // 文件名前缀不同，不能按全名排序，否则刚发生的 Windows 异常会被优先淘汰。
+    files.sort_by_cached_key(|p| std::cmp::Reverse(p.metadata().and_then(|m| m.modified()).ok()));
     files
-        .into_iter()
-        .skip(skip)
-        .filter_map(|p| {
-            let raw = fs::read_to_string(&p).ok()?;
-            let val: Value = serde_json::from_str(&raw).ok()?;
-            Some(sanitizer.sanitize_value(&val))
-        })
-        .collect()
 }
 
-fn prune_old_files(dir: &Path, max_keep: usize) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    let mut files: Vec<PathBuf> = entries
-        .filter_map(|e| e.ok().map(|entry| entry.path()))
-        .filter(|p| p.is_file())
-        .collect();
-    if files.len() <= max_keep {
-        return;
-    }
-    files.sort();
-    for old in &files[..files.len() - max_keep] {
+pub fn prune_crash_records(dir: &Path) {
+    for old in crash_files(dir).into_iter().skip(MAX_PANIC_FILES) {
         let _ = fs::remove_file(old);
     }
+}
+
+fn read_crash_and_panic_records(dir: &Path, sanitizer: &Sanitizer) -> Vec<Value> {
+    crash_files(dir)
+        .into_iter()
+        .filter_map(|path| {
+            let mut record: Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+            let obj = record.as_object_mut()?;
+            if !matches!(obj.get("kind")?.as_str()?, "panic" | "unhandled_exception") {
+                return None;
+            }
+            // 旧版 panic 文件带有日常操作轨迹，只取排障需要的字段。
+            obj.retain(|key, _| {
+                matches!(
+                    key.as_str(),
+                    "kind"
+                        | "ts"
+                        | "app_version"
+                        | "os"
+                        | "arch"
+                        | "pid"
+                        | "tid"
+                        | "uptime_ms"
+                        | "thread"
+                        | "location"
+                        | "message"
+                        | "backtrace"
+                        | "exception_code"
+                        | "exception_address"
+                        | "recent_errors"
+                )
+            });
+            Some(sanitizer.sanitize_value(&record))
+        })
+        .take(MAX_PANIC_FILES)
+        .collect()
 }
 
 #[cfg(test)]
@@ -863,6 +549,7 @@ mod tests {
     use crate::events::NoopEventSink;
     use crate::host::NoopHostBridge;
     use crate::paths::{CorePolicy, StoragePaths};
+    use std::sync::atomic::AtomicU64;
 
     struct TempDir(PathBuf);
     impl TempDir {
@@ -887,14 +574,20 @@ mod tests {
     #[test]
     fn sanitizer_redacts_paths_credentials_and_tokens() {
         let sanitizer = Sanitizer::from_custom_paths(vec![
-            (r"C:\Users\Alice\AppData\Local\neoserial-gpui-dev".into(), "<LOCAL_DIR>"),
+            (
+                r"C:\Users\Alice\AppData\Local\neoserial-gpui-dev".into(),
+                "<LOCAL_DIR>",
+            ),
             (r"C:\Users\Alice".into(), "<USER_HOME>"),
         ]);
         let raw = r#"Failed at C:\Users\Alice\AppData\Local\neoserial-gpui-dev\settings.json and C:\Users\Bob\secret.txt with Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload and api_key="sk-123456" and https://admin:hunter2@kb.internal/api"#;
         let clean = sanitizer.sanitize_text(raw);
         assert!(!clean.contains("Alice"), "泄露用户名 Alice: {clean}");
         assert!(!clean.contains("Bob"), "泄露用户名 Bob: {clean}");
-        assert!(!clean.contains("eyJhbGciOiJIUzI1NiJ9"), "泄露 Bearer Token: {clean}");
+        assert!(
+            !clean.contains("eyJhbGciOiJIUzI1NiJ9"),
+            "泄露 Bearer Token: {clean}"
+        );
         assert!(!clean.contains("sk-123456"), "泄露 api_key: {clean}");
         assert!(!clean.contains("hunter2"), "泄露 URL 密码: {clean}");
         assert!(clean.contains("<LOCAL_DIR>"));
@@ -913,25 +606,46 @@ mod tests {
     }
 
     #[test]
-    fn diagnostic_store_rotates_and_recovers_from_partial_tail() {
-        let tmp = TempDir::new("rotate");
-        let store = DiagnosticStore::with_limit(tmp.0.join("diag"), 200);
-        for seq in 0..30 {
-            store
-                .append(&[json!({ "seq": seq, "msg": "中文 🦀".repeat(3) })])
-                .unwrap();
+    fn recent_errors_are_bounded_in_memory_only() {
+        let tmp = TempDir::new("errors");
+        let paths = StoragePaths::isolated(tmp.0.clone());
+        let hub = DiagnosticsHub::new(&paths);
+        for i in 0..MAX_ERRORS + 3 {
+            hub.record_error("serial.read_failed", &format!("COM{i}"));
         }
-        OpenOptions::new()
-            .append(true)
-            .open(store.path(0))
-            .unwrap()
-            .write_all(b"{broken-tail")
-            .unwrap();
-        store.append(&[json!({ "seq": 999 })]).unwrap();
+        let errors = hub.recent_errors();
+        assert_eq!(errors.len(), MAX_ERRORS);
+        assert_eq!(errors[0]["detail"], "COM3");
+        assert!(!paths.diagnostics_dir().exists());
+        assert!(DiagnosticsHub::new(&paths).recent_errors().is_empty());
+    }
 
-        let snap = store.snapshot().unwrap();
-        assert!(snap.iter().any(|r| r["kind"] == "storage.incomplete_record"));
-        assert_eq!(snap.last().unwrap()["seq"], 999);
+    #[test]
+    fn crash_retention_only_touches_owned_json_and_drops_legacy_events() {
+        let tmp = TempDir::new("crashes");
+        let dir = &tmp.0;
+        let sanitizer = Sanitizer::from_custom_paths(Vec::new());
+        for i in 0..MAX_PANIC_FILES + 3 {
+            let (prefix, kind) = if i % 2 == 0 {
+                ("panic", "panic")
+            } else {
+                ("crash", "unhandled_exception")
+            };
+            fs::write(
+                dir.join(format!("{prefix}-{i}.json")),
+                json!({"kind":kind,"recent_events":[{"kind":"app.bootstrap"}]}).to_string(),
+            )
+            .unwrap();
+        }
+        fs::write(dir.join("other.json"), "{}").unwrap();
+        fs::write(dir.join("crash-42.dmp"), "dump").unwrap();
+        prune_crash_records(dir);
+        assert_eq!(crash_files(dir).len(), MAX_PANIC_FILES);
+        let records = read_crash_and_panic_records(dir, &sanitizer);
+        assert_eq!(records.len(), MAX_PANIC_FILES);
+        assert!(records.iter().all(|r| r.get("recent_events").is_none()));
+        assert!(dir.join("other.json").exists());
+        assert!(dir.join("crash-42.dmp").exists());
     }
 
     #[test]
@@ -955,12 +669,10 @@ mod tests {
             s.error_keywords.push("SECRET_DEVICE_TOKEN".into());
         }
 
-        let hub = DiagnosticsHub::start(&paths.config_dir, &paths.local_dir);
-        hub.record(
-            "info",
-            "host",
-            "app.started",
-            json!({ "note": r"Bearer my-secret-token-999 C:\Users\TestUser\file.txt" }),
+        let hub = DiagnosticsHub::new(&paths);
+        hub.record_error(
+            "tray.init_failed",
+            r"Bearer my-secret-token-999 C:\Users\TestUser\file.txt",
         );
         hub.write_panic_record(
             "main",
@@ -969,50 +681,53 @@ mod tests {
             "frame 0: C:\\Users\\TestUser\\app.rs",
         )
         .unwrap();
-        hub.shutdown();
+        // 即使保留了旧版轮转文件，也不再读取或修改。
+        let legacy = paths.diagnostics_dir().join("native.jsonl");
+        fs::write(&legacy, r#"{"kind":"legacy_private_event"}"#).unwrap();
 
         // 拒绝导出到诊断目录自身
         let bad_dest = hub.diagnostics_dir().join("leak.json");
         assert!(hub
-            .export_bundle(
-                &bad_dest,
-                &core,
-                &HostEnvironmentInfo::default(),
-                &["main".into()],
-                10,
-                25,
-            )
+            .export_bundle(&bad_dest, &core, &HostEnvironmentInfo::default(), 1,)
             .is_err());
 
         // 正常导出到外部文件
         let out_file = tmp.0.join("exported-diag.json");
-        hub.export_bundle(
-            &out_file,
-            &core,
-            &HostEnvironmentInfo {
-                channel: "gpui-dev".into(),
-                windows_version: "Windows 11".into(),
-                dpi_awareness: "PerMonitorV2".into(),
-                ..Default::default()
-            },
-            &["main".into()],
-            10,
-            25,
-        )
-        .unwrap();
+        hub.export_bundle(&out_file, &core, &HostEnvironmentInfo::default(), 1)
+            .unwrap();
 
+        // 原子替换同名文件。
+        hub.export_bundle(&out_file, &core, &HostEnvironmentInfo::default(), 1)
+            .unwrap();
         let text = fs::read_to_string(&out_file).unwrap();
         assert!(!text.contains("secret-kb.internal"), "不得泄露知识库 URL");
-        assert!(!text.contains("SECRET_DEVICE_TOKEN"), "不得泄露用户错误关键词原文");
-        assert!(!text.contains("my-secret-token-999"), "不得泄露 Bearer Token");
+        assert!(
+            !text.contains("SECRET_DEVICE_TOKEN"),
+            "不得泄露用户错误关键词原文"
+        );
+        assert!(
+            !text.contains("my-secret-token-999"),
+            "不得泄露 Bearer Token"
+        );
         assert!(!text.contains("abc123456"), "不得泄露 panic 里的 api_key");
         assert!(!text.contains("TestUser"), "不得泄露用户名路径");
 
         let report: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(report["schema"], DIAGNOSTICS_SCHEMA);
-        assert_eq!(report["settings_summary"]["command_index"]["base_url_configured"], true);
-        assert_eq!(report["privacy_guarantee"]["serial_traffic_excluded"], true);
+        assert_eq!(report["runtime_state"]["window_count"], 1);
+        assert!(report.get("events").is_none());
+        assert!(report["runtime_state"].get("events_processed").is_none());
+        assert!(report["settings_summary"].get("command_index").is_none());
+        assert!(!text.contains("legacy_private_event"));
+        assert_eq!(
+            fs::read_to_string(legacy).unwrap(),
+            r#"{"kind":"legacy_private_event"}"#
+        );
         assert_eq!(report["panics"].as_array().unwrap().len(), 1);
-        assert!(!report["events"].as_array().unwrap().is_empty());
+        assert_eq!(report["recent_errors"][0]["kind"], "tray.init_failed");
+        assert_eq!(
+            report["panics"][0]["recent_errors"],
+            report["recent_errors"]
+        );
     }
 }

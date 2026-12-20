@@ -1,4 +1,4 @@
-//! R02 GPUI 原生性能基准套件（B3 多窗口增量、B5 高频刷屏帧耗时与零丢行、B6 万行搜索/筛选、B7 设置/主题窗）。
+//! R02 GPUI 原生性能基准套件（B3 多窗口增量、B5 高频刷屏帧耗时与零丢行、B6 万行搜索/筛选、B7 设置窗）。
 //!
 //! 用法（release 优化配置）：
 //! ```powershell
@@ -217,7 +217,7 @@ fn r02_gpui_internal_benchmarks() {
         b6_filter_ms.push(t.elapsed().as_secs_f64() * 1000.0);
     }
 
-    // ---- GPUI 真实窗口基准：B3 多窗口、B5 高频刷屏帧耗时、B7 设置/主题窗 ----
+    // ---- GPUI 真实窗口基准：B3 多窗口、B5 高频刷屏帧耗时、B7 设置窗 ----
     let report_slot: Arc<std::sync::Mutex<Option<Value>>> = Arc::new(std::sync::Mutex::new(None));
     let report_out = Arc::clone(&report_slot);
     let done = Arc::new(AtomicBool::new(false));
@@ -336,11 +336,10 @@ fn r02_gpui_internal_benchmarks() {
                     false,
                     vec![neoserial_core::diagnostics::DisplayDiagInfo {
                         index: 0,
-                        scale_factor,
+                        scale_factor: Some(scale_factor),
                         width: 1216,
                         height: 780,
                     }],
-                    Vec::new(),
                 );
 
                 // B3: 继续打开第 2、第 3 个串口窗口，记录增量内存

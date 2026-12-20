@@ -1,0 +1,903 @@
+//! 对齐 Tauri v0.3.13 设置页的共享视觉原语（`SettingsGroup`、`Collapsible`、`SettingsHelp`、开关行、胶囊与按钮）。
+
+use std::sync::{Arc, OnceLock};
+
+use crate::components::neo_icon;
+use crate::theme::NeoPalette;
+use gpui_kit::component::{
+    Sizable as _,
+    input::{Input, InputState},
+};
+use gpui_kit::gpui::{
+    AnyElement, App, CursorStyle, Div, ElementId, Entity, FontWeight, Image, ImageFormat,
+    InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _,
+    SharedString, Styled as _, Window, deferred, div, img, prelude::FluentBuilder as _, px,
+    white,
+};
+
+pub(super) const LATIN_FONT_PRESETS: &[(&str, &str)] = &[
+    ("default", "默认"),
+    ("Consolas", "Consolas"),
+    ("Cascadia Code", "Cascadia Code"),
+    ("JetBrains Mono", "JetBrains Mono"),
+    ("Courier New", "Courier New"),
+];
+
+pub(super) const CJK_FONT_PRESETS: &[(&str, &str)] = &[
+    ("default", "跟随英文"),
+    ("Microsoft YaHei", "微软雅黑"),
+    ("DengXian", "等线"),
+    ("SimSun", "宋体"),
+    ("KaiTi", "楷体"),
+    ("Sarasa Mono SC", "更纱黑体"),
+];
+
+pub(super) const SMS_VALIDITY_PRESETS: &[(Option<u8>, &str)] = &[
+    (None, "不指定"),
+    (Some(11), "1 小时"),
+    (Some(71), "6 小时"),
+    (Some(143), "12 小时"),
+    (Some(167), "1 天"),
+    (Some(168), "2 天"),
+    (Some(170), "4 天"),
+    (Some(173), "7 天"),
+    (Some(196), "30 天"),
+];
+
+pub(super) fn normalize_font_key(presets: &[(&str, &str)], raw: &str) -> String {
+    let cleaned = raw
+        .split(',')
+        .next()
+        .unwrap_or(raw)
+        .trim()
+        .trim_matches('"')
+        .trim_matches('\'');
+    presets
+        .iter()
+        .find(|(v, _)| v.eq_ignore_ascii_case(cleaned) || (*v == "default" && cleaned.is_empty()))
+        .map(|(v, _)| (*v).to_string())
+        .unwrap_or_else(|| {
+            if cleaned.is_empty() {
+                "default".to_string()
+            } else {
+                cleaned.to_string()
+            }
+        })
+}
+
+/// 加载并缓存 NeoSerial 应用图标（只读复用已入库的 `src/assets/icon.png`，避开 `.gitignore` 对 `*.png` 的忽略）。
+pub(super) fn app_icon_element(size_px: f32) -> impl IntoElement {
+    static ICON: OnceLock<Arc<Image>> = OnceLock::new();
+    let image = ICON
+        .get_or_init(|| {
+            Arc::new(Image::from_bytes(
+                ImageFormat::Png,
+                include_bytes!("../../../../../src/assets/icon.png").to_vec(),
+            ))
+        })
+        .clone();
+    img(image)
+        .w(px(size_px))
+        .h(px(size_px))
+        .rounded(px(8.0))
+        .shadow_sm()
+}
+
+/// 对应 `Input` 在亮色模式下显式纯白底色。
+pub(super) fn white_input(state: &Entity<InputState>, p: &NeoPalette) -> Input {
+    Input::new(state)
+        .small()
+        .bg(p.background_input)
+        .border_color(p.border)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum GroupVariant {
+    Rows,
+    Padded,
+    Bare,
+}
+
+/// 对应 `SettingsGroup.svelte`：组名在框外（12px semibold muted），框内支持 `Rows` / `Padded` / `Bare`。
+pub(super) fn settings_group(
+    label: impl Into<SharedString>,
+    first: bool,
+    variant: GroupVariant,
+    help: Option<AnyElement>,
+    description: Option<AnyElement>,
+    children: Vec<AnyElement>,
+    p: &NeoPalette,
+) -> Div {
+    let mut wrap = div().flex().flex_col().min_w_0().when(!first, |el| el.mt(px(12.0)));
+
+    wrap = wrap.child(
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(4.0))
+            .mx(px(2.0))
+            .mb(px(6.0))
+            .text_size(px(12.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(p.muted_foreground)
+            .child(label.into())
+            .when_some(help, |el, h| el.child(h)),
+    );
+
+    if let Some(desc) = description {
+        wrap = wrap.child(
+            div()
+                .mt(px(-2.0))
+                .mx(px(2.0))
+                .mb(px(6.0))
+                .text_size(px(12.0))
+                .line_height(px(18.0))
+                .text_color(p.muted_foreground)
+                .child(desc),
+        );
+    }
+
+    match variant {
+        GroupVariant::Bare => wrap.children(children),
+        GroupVariant::Padded => wrap.child(
+            div()
+                .flex()
+                .flex_col()
+                .min_w_0()
+                .border_1()
+                .border_color(p.border)
+                .rounded(px(p.radius))
+                .px(px(12.0))
+                .py(px(14.0))
+                .children(children),
+        ),
+        GroupVariant::Rows => {
+            let mut box_el = div()
+                .flex()
+                .flex_col()
+                .min_w_0()
+                .border_1()
+                .border_color(p.border)
+                .rounded(px(p.radius));
+            for (idx, child) in children.into_iter().enumerate() {
+                if idx > 0 {
+                    box_el = box_el.child(div().h(px(1.0)).w_full().bg(p.border));
+                }
+                box_el = box_el.child(child);
+            }
+            wrap.child(box_el)
+        }
+    }
+}
+
+/// 对应 `Collapsible.svelte`（`variant="row"`）。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn collapsible_row(
+    id: &'static str,
+    title: &'static str,
+    summary: String,
+    open: bool,
+    help: Option<AnyElement>,
+    p: &NeoPalette,
+    on_toggle: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    body: Option<AnyElement>,
+) -> Div {
+    let hover_bg = p.overlay_hover;
+    let icon_path = if open {
+        "icons/chevron-down.svg"
+    } else {
+        "icons/chevron-right.svg"
+    };
+    let mut header = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(4.0))
+        .pr(px(10.0))
+        .hover(move |s| s.bg(hover_bg))
+        .child(
+            div()
+                .id(SharedString::from(format!("collapse-{id}")))
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .pl(px(12.0))
+                .py(px(6.0))
+                .cursor(CursorStyle::PointingHand)
+                .on_mouse_down(MouseButton::Left, move |ev, w, cx| {
+                    cx.stop_propagation();
+                    on_toggle(ev, w, cx);
+                })
+                .child(neo_icon(icon_path, 13.0, p.muted_foreground))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(px(13.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(p.foreground)
+                        .child(title),
+                )
+                .when(!open && !summary.is_empty(), |el| {
+                    el.child(
+                        div()
+                            .ml_auto()
+                            .pl(px(8.0))
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(12.0))
+                            .text_color(p.muted_foreground)
+                            .child(summary),
+                    )
+                }),
+        );
+    if let Some(h) = help {
+        header = header.child(h);
+    }
+
+    let mut container = div().flex().flex_col().min_w_0().child(header);
+    if open {
+        if let Some(content) = body {
+            container = container.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .py(px(6.0))
+                    .pl(px(31.0))
+                    .pr(px(12.0))
+                    .child(content),
+            );
+        }
+    }
+    container
+}
+
+/// 对应 `Collapsible.svelte`（`variant="inline"`，用于 `McpSetup`）。
+pub(super) fn collapsible_inline(
+    id: &'static str,
+    title: &'static str,
+    open: bool,
+    p: &NeoPalette,
+    on_toggle: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    body: Option<AnyElement>,
+) -> Div {
+    let hover_bg = p.overlay_hover;
+    let icon_path = if open {
+        "icons/chevron-down.svg"
+    } else {
+        "icons/chevron-right.svg"
+    };
+    let mut wrap = div()
+        .flex()
+        .flex_col()
+        .min_w_0()
+        .mb(px(2.0))
+        .border_b_1()
+        .border_color(p.border_subtle)
+        .child(
+            div()
+                .id(SharedString::from(format!("collapse-in-{id}")))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .px(px(4.0))
+                .py(px(8.0))
+                .rounded(px(4.0))
+                .cursor(CursorStyle::PointingHand)
+                .hover(move |s| s.bg(hover_bg))
+                .on_mouse_down(MouseButton::Left, move |ev, w, cx| {
+                    cx.stop_propagation();
+                    on_toggle(ev, w, cx);
+                })
+                .child(neo_icon(icon_path, 13.0, p.muted_foreground))
+                .child(
+                    div()
+                        .text_size(px(13.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(p.foreground)
+                        .child(title),
+                ),
+        );
+    if open {
+        if let Some(content) = body {
+            wrap = wrap.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .px(px(4.0))
+                    .pt(px(8.0))
+                    .pb(px(12.0))
+                    .child(content),
+            );
+        }
+    }
+    wrap
+}
+
+/// 对应 `.switch-row`：标签在左、34×20 拨动轨道贴右，可选 `SettingsHelp` 紧跟轨道右侧。
+pub(super) fn switch_row(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    checked: bool,
+    disabled: bool,
+    help: Option<AnyElement>,
+    p: &NeoPalette,
+    on_toggle: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> Div {
+    let label_el = div()
+        .id(id)
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(px(12.0))
+        .when(disabled, |el| el.opacity(0.55).cursor(CursorStyle::Arrow))
+        .when(!disabled, |el| {
+            el.cursor(CursorStyle::PointingHand)
+                .on_mouse_down(MouseButton::Left, move |ev, w, cx| {
+                    cx.stop_propagation();
+                    on_toggle(ev, w, cx);
+                })
+        })
+        .child(
+            div()
+                .text_size(px(13.0))
+                .text_color(p.foreground)
+                .child(label.into()),
+        )
+        .child(crate::components::neo_switch_track(checked, p));
+
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(6.0))
+        .min_w_0()
+        .child(label_el)
+        .when_some(help, |el, h| el.child(h))
+}
+
+/// 对应 `SettingsHelp.svelte`：紧凑 `Info` / `CircleAlert` 图标按钮 + `deferred` 浮层说明气泡。
+pub(super) fn help_icon(
+    id: &'static str,
+    is_alert: bool,
+    open: bool,
+    title: &'static str,
+    body: &'static str,
+    p: &NeoPalette,
+    on_toggle: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    on_close: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let icon_path = if is_alert {
+        "icons/circle-alert.svg"
+    } else {
+        "icons/info.svg"
+    };
+    let fg = if open {
+        p.primary
+    } else {
+        p.muted_foreground
+    };
+    let hover_bg = p.overlay_hover;
+    let hover_fg = p.foreground;
+    div()
+        .relative()
+        .flex_shrink_0()
+        .child(
+            div()
+                .id(SharedString::from(format!("help-{id}")))
+                .flex()
+                .items_center()
+                .justify_center()
+                .w(px(18.0))
+                .h(px(18.0))
+                .rounded(px(9.0))
+                .cursor(CursorStyle::PointingHand)
+                .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+                .on_mouse_down(MouseButton::Left, move |ev, w, cx| {
+                    cx.stop_propagation();
+                    on_toggle(ev, w, cx);
+                })
+                .child(neo_icon(icon_path, 13.0, fg)),
+        )
+        .when(open, |el| {
+            el.child(deferred(
+                div()
+                    .id(SharedString::from(format!("help-pop-{id}")))
+                    .absolute()
+                    .top(px(22.0))
+                    .right_0()
+                    .w(px(260.0))
+                    .p(px(10.0))
+                    .rounded(px(p.radius_sm))
+                    .border_1()
+                    .border_color(p.border)
+                    .bg(p.background_elevated)
+                    .shadow_md()
+                    .occlude()
+                    .on_mouse_down_out(move |ev, w, cx| {
+                        on_close(ev, w, cx);
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.0))
+                            .child(
+                                div()
+                                    .text_size(px(12.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(p.foreground)
+                                    .child(title),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.0))
+                                    .line_height(px(18.0))
+                                    .text_color(p.muted_foreground)
+                                    .child(body),
+                            ),
+                    ),
+            ))
+        })
+        .into_any_element()
+}
+
+/// 对应 `.btn-secondary`（elevated 底 + `border-strong` 描边）。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn btn_secondary(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    icon_path: Option<&'static str>,
+    text_override: Option<gpui_kit::gpui::Hsla>,
+    disabled: bool,
+    h_px: f32,
+    px_pad: f32,
+    font_px: f32,
+    danger_hover: bool,
+    p: &NeoPalette,
+    on_click: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let fg = text_override.unwrap_or(p.foreground);
+    let hover_bg = if danger_hover {
+        p.danger_overlay
+    } else {
+        p.overlay_hover
+    };
+    let hover_border = if danger_hover {
+        p.error
+    } else {
+        p.border_strong
+    };
+    let hover_fg = if danger_hover { p.error } else { fg };
+    div()
+        .id(id)
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .gap(px(6.0))
+        .h(px(h_px))
+        .px(px(px_pad))
+        .flex_shrink_0()
+        .rounded(px(p.radius_sm))
+        .border_1()
+        .border_color(p.border_strong)
+        .bg(p.background_elevated)
+        .text_size(px(font_px))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(fg)
+        .when(disabled, |el| el.opacity(0.45).cursor(CursorStyle::Arrow))
+        .when(!disabled, |el| {
+            el.cursor(CursorStyle::PointingHand)
+                .hover(move |s| s.bg(hover_bg).border_color(hover_border).text_color(hover_fg))
+                .on_mouse_down(MouseButton::Left, move |ev, w, cx| {
+                    cx.stop_propagation();
+                    on_click(ev, w, cx);
+                })
+        })
+        .when_some(icon_path, |el, path| el.child(neo_icon(path, 13.0, fg)))
+        .child(label.into())
+}
+
+/// 对应 `.btn-primary`（实心主色按钮）。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn btn_primary(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    icon_path: Option<&'static str>,
+    disabled: bool,
+    h_px: f32,
+    px_pad: f32,
+    font_px: f32,
+    p: &NeoPalette,
+    on_click: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let fg = p.primary_foreground;
+    let hover_bg = p.primary_hover;
+    div()
+        .id(id)
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .gap(px(6.0))
+        .h(px(h_px))
+        .px(px(px_pad))
+        .flex_shrink_0()
+        .rounded(px(p.radius_sm))
+        .border_1()
+        .border_color(p.primary)
+        .bg(p.primary)
+        .text_size(px(font_px))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(fg)
+        .when(disabled, |el| el.opacity(0.45).cursor(CursorStyle::Arrow))
+        .when(!disabled, |el| {
+            el.cursor(CursorStyle::PointingHand)
+                .hover(move |s| s.bg(hover_bg).border_color(hover_bg))
+                .on_mouse_down(MouseButton::Left, move |ev, w, cx| {
+                    cx.stop_propagation();
+                    on_click(ev, w, cx);
+                })
+        })
+        .when_some(icon_path, |el, path| el.child(neo_icon(path, 13.0, fg)))
+        .child(label.into())
+}
+
+/// 对应 `.btn-ghost`（透明无描边按钮）。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn btn_ghost(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    disabled: bool,
+    h_px: f32,
+    px_pad: f32,
+    font_px: f32,
+    p: &NeoPalette,
+    on_click: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let hover_bg = p.overlay_hover;
+    let fg = p.foreground;
+    div()
+        .id(id)
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .gap(px(5.0))
+        .h(px(h_px))
+        .px(px(px_pad))
+        .flex_shrink_0()
+        .rounded(px(p.radius_sm))
+        .text_size(px(font_px))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(fg)
+        .when(disabled, |el| el.opacity(0.45).cursor(CursorStyle::Arrow))
+        .when(!disabled, |el| {
+            el.cursor(CursorStyle::PointingHand)
+                .hover(move |s| s.bg(hover_bg))
+                .on_mouse_down(MouseButton::Left, move |ev, w, cx| {
+                    cx.stop_propagation();
+                    on_click(ev, w, cx);
+                })
+        })
+        .child(label.into())
+}
+
+/// 对应 `.btn-danger-solid`（实心红底白字）。
+pub(super) fn btn_danger_solid(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    disabled: bool,
+    h_px: f32,
+    px_pad: f32,
+    font_px: f32,
+    p: &NeoPalette,
+    on_click: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let hover_bg = p.error_hover;
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .h(px(h_px))
+        .px(px(px_pad))
+        .flex_shrink_0()
+        .rounded(px(p.radius_sm))
+        .border_1()
+        .border_color(p.error)
+        .bg(p.error)
+        .text_size(px(font_px))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(white())
+        .when(disabled, |el| el.opacity(0.45).cursor(CursorStyle::Arrow))
+        .when(!disabled, |el| {
+            el.cursor(CursorStyle::PointingHand)
+                .hover(move |s| s.bg(hover_bg).border_color(hover_bg))
+                .on_mouse_down(MouseButton::Left, move |ev, w, cx| {
+                    cx.stop_propagation();
+                    on_click(ev, w, cx);
+                })
+        })
+        .child(label.into())
+}
+
+/// 对应设置页内纯图标 ghost 按钮（测试连通性、显示/隐藏密码、单本刷新）。
+pub(super) fn icon_ghost_btn(
+    id: impl Into<ElementId>,
+    icon_path: &'static str,
+    icon_size: f32,
+    w_px: f32,
+    h_px: f32,
+    disabled: bool,
+    p: &NeoPalette,
+    on_click: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let hover_bg = p.overlay_hover;
+    let fg = p.muted_foreground;
+    let hover_fg = p.foreground;
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .w(px(w_px))
+        .h(px(h_px))
+        .flex_shrink_0()
+        .rounded(px(p.radius_sm))
+        .when(disabled, |el| el.opacity(0.45).cursor(CursorStyle::Arrow))
+        .when(!disabled, |el| {
+            el.cursor(CursorStyle::PointingHand)
+                .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+                .on_mouse_down(MouseButton::Left, move |ev, w, cx| {
+                    cx.stop_propagation();
+                    on_click(ev, w, cx);
+                })
+        })
+        .child(neo_icon(icon_path, icon_size, fg))
+}
+
+/// 对应 `ASCII / UTF-8 / GBK` 和 `Tx / Rx`、`发送 / 接收` 的分段切换按钮。
+pub(super) fn seg_btn(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    active: bool,
+    p: &NeoPalette,
+    on_click: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let bg = if active {
+        p.primary
+    } else {
+        p.background_elevated.alpha(0.0)
+    };
+    let fg = if active {
+        p.primary_foreground
+    } else {
+        p.muted_foreground
+    };
+    let border = if active { p.primary } else { p.border };
+    let hover_bg = if active { p.primary } else { p.overlay_hover };
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .px(px(12.0))
+        .py(px(4.0))
+        .flex_shrink_0()
+        .rounded(px(p.radius_sm))
+        .border_1()
+        .border_color(border)
+        .bg(bg)
+        .text_size(px(13.0))
+        .text_color(fg)
+        .cursor(CursorStyle::PointingHand)
+        .hover(move |s| s.bg(hover_bg))
+        .on_mouse_down(MouseButton::Left, move |ev, w, cx| {
+            cx.stop_propagation();
+            on_click(ev, w, cx);
+        })
+        .child(label)
+}
+
+/// 对应预设波特率与错误关键词 chip（内置不可删项不显示 `×`）。
+pub(super) fn chip_pill(
+    id: impl Into<ElementId>,
+    label: String,
+    removable: bool,
+    p: &NeoPalette,
+    on_remove: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> Div {
+    let err_col = p.error;
+    let muted = p.muted_foreground;
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(4.0))
+        .rounded(px(p.radius_sm))
+        .border_1()
+        .border_color(p.border)
+        .bg(p.border_subtle)
+        .px(px(8.0))
+        .py(px(3.0))
+        .text_size(px(13.0))
+        .text_color(p.foreground)
+        .child(label)
+        .when(removable, |el| {
+            el.child(
+                div()
+                    .id(id)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .pl(px(2.0))
+                    .text_size(px(13.0))
+                    .line_height(px(13.0))
+                    .text_color(muted)
+                    .cursor(CursorStyle::PointingHand)
+                    .hover(move |s| s.text_color(err_col))
+                    .on_mouse_down(MouseButton::Left, move |ev, w, cx| {
+                        cx.stop_propagation();
+                        on_remove(ev, w, cx);
+                    })
+                    .child("×"),
+            )
+        })
+}
+
+/// 对应 `.dir-badge`（日志预览里的 `Rx` / `Tx` / `接收` / `发送` 浅底徽章）。
+pub(super) fn dir_badge(is_tx: bool, label: &'static str, p: &NeoPalette) -> Div {
+    let col = if is_tx { p.tx } else { p.rx };
+    div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .min_w(px(28.0))
+        .px(px(5.0))
+        .py(px(0.5))
+        .rounded(px(4.0))
+        .bg(col.alpha(0.14))
+        .text_size(px(11.0))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(col)
+        .child(label)
+}
+
+/// 对应 `label + checkbox` 勾选行（支持 `固定` 灰色标签）。
+pub(super) fn check_label_row(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    fixed: bool,
+    checked: bool,
+    p: &NeoPalette,
+    on_toggle: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let fg = if fixed {
+        p.muted_foreground
+    } else {
+        p.foreground
+    };
+    let check_id = id.into();
+    let row_id = SharedString::from(format!("cl-{check_id:?}"));
+    let mut wrap = div()
+        .id(row_id)
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .min_w_0()
+        .when(!fixed, |el| {
+            el.cursor(CursorStyle::PointingHand)
+                .on_mouse_down(MouseButton::Left, move |ev, w, cx| {
+                    cx.stop_propagation();
+                    on_toggle(ev, w, cx);
+                })
+        })
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .w(px(15.0))
+                .h(px(15.0))
+                .flex_shrink_0()
+                .rounded(px(3.5))
+                .border_1()
+                .border_color(if checked { p.primary } else { p.border_strong })
+                .bg(if checked {
+                    p.primary
+                } else {
+                    p.background_input
+                })
+                .when(fixed, |el| el.opacity(0.55))
+                .when(checked, |el| {
+                    el.child(neo_icon("icons/check.svg", 10.0, p.primary_foreground))
+                }),
+        )
+        .child(div().text_size(px(13.0)).text_color(fg).child(label.into()));
+    if fixed {
+        wrap = wrap.child(
+            div()
+                .text_size(px(11.0))
+                .text_color(p.muted_foreground)
+                .child("固定"),
+        );
+    }
+    wrap
+}
+
+/// 对应子页的返回栏（`‹ 返回扩展`）和标题行（`15px semibold` + 问号 + 可选右侧标记）。
+pub(super) fn ext_subpage_header(
+    title: &'static str,
+    help: Option<AnyElement>,
+    right_badge: Option<&'static str>,
+    p: &NeoPalette,
+    on_back: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> Div {
+    let fg = p.foreground;
+    let muted = p.muted_foreground;
+    div()
+        .flex()
+        .flex_col()
+        .min_w_0()
+        .child(
+            div()
+                .id("ext-back-btn")
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(4.0))
+                .mb(px(12.0))
+                .self_start()
+                .text_size(px(13.0))
+                .text_color(muted)
+                .cursor(CursorStyle::PointingHand)
+                .hover(move |s| s.text_color(fg))
+                .on_mouse_down(MouseButton::Left, move |ev, w, cx| {
+                    cx.stop_propagation();
+                    on_back(ev, w, cx);
+                })
+                .child(neo_icon("icons/chevron-left.svg", 14.0, muted))
+                .child("返回扩展"),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .mb(px(4.0))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(4.0))
+                        .text_size(px(15.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(fg)
+                        .child(title)
+                        .when_some(help, |el, h| el.child(h)),
+                )
+                .when_some(right_badge, |el, badge| {
+                    el.child(
+                        div()
+                            .ml_auto()
+                            .text_size(px(12.0))
+                            .text_color(p.primary)
+                            .child(badge),
+                    )
+                }),
+        )
+}

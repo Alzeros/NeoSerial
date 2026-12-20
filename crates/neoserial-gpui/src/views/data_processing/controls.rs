@@ -1,4 +1,7 @@
 use super::*;
+use crate::components::{neo_checkbox, neo_icon};
+use crate::theme::NeoPalette;
+use gpui_kit::gpui::{CursorStyle, FontWeight, MouseButton, MouseDownEvent};
 use neoserial_core::dataproc::codec_tool::CodecConfig;
 
 pub(crate) const SOURCES: &[(&str, &str)] = &[
@@ -21,12 +24,12 @@ pub(crate) const CHECKSUM: &[(&str, &str)] = &[
     ("xor8", "XOR8"),
 ];
 pub(crate) const OPS: &[(&str, &str)] = &[
-    ("text_to_hex", "文本 → HEX"),
-    ("hex_to_text", "HEX → 文本"),
+    ("text_to_hex", "文本 → Hex"),
+    ("hex_to_text", "Hex → 文本"),
     ("base64_encode", "Base64 编码"),
     ("base64_decode", "Base64 解码"),
-    ("escaped_to_hex", "转义文本 → HEX"),
-    ("hex_to_escaped", "HEX → 转义文本"),
+    ("escaped_to_hex", "转义文本 → Hex"),
+    ("hex_to_escaped", "Hex → 转义文本"),
 ];
 pub(crate) const ENCODINGS: &[(&str, &str)] = &[
     ("utf8", "UTF-8"),
@@ -39,22 +42,30 @@ pub(crate) const SMS_ENCODINGS: &[(&str, &str)] = &[
     ("gsm7", "GSM 7-bit"),
     ("ucs2", "UCS-2（中文）"),
 ];
-const FORMAT: &[(&str, &str)] = &[("text", "文本"), ("hex", "HEX")];
-const ENDIAN: &[(&str, &str)] = &[("le", "小端"), ("be", "大端")];
+const FORMAT: &[(&str, &str)] = &[("hex", "Hex"), ("text", "文本")];
+const LEN_SIZE: &[(&str, &str)] = &[("none", "不含"), ("one", "1 字节"), ("two", "2 字节")];
+const ENDIAN: &[(&str, &str)] = &[("le", "小端 (LE)"), ("be", "大端 (BE)")];
+const COVERAGE: &[(&str, &str)] = &[
+    ("data", "仅数据域"),
+    ("data_plus_checksum", "数据域+校验"),
+    ("whole_frame", "整帧"),
+];
+const SMS_VALIDITY: &[(Option<u8>, &str)] = &[
+    (None, "不指定"),
+    (Some(11), "1 小时"),
+    (Some(71), "6 小时"),
+    (Some(143), "12 小时"),
+    (Some(167), "1 天"),
+    (Some(168), "2 天"),
+    (Some(170), "4 天"),
+    (Some(173), "7 天"),
+    (Some(196), "30 天"),
+];
 
-fn line() -> Div {
-    div().flex().items_center().gap_1p5().flex_wrap()
-}
-fn stack() -> Div {
-    div().flex().flex_col().gap_2().min_w_0()
-}
-fn hint(text: impl Into<SharedString>, cx: &App) -> Div {
-    div()
-        .text_size(px(11.))
-        .text_color(NeoThemeState::global(cx).palette.muted_foreground)
-        .child(text.into())
-}
-fn hidden<'a>(path: &str, ui: &'a neoserial_core::config::settings::UiSettings) -> &'a [String] {
+pub(super) fn hidden<'a>(
+    path: &str,
+    ui: &'a neoserial_core::config::settings::UiSettings,
+) -> &'a [String] {
     match path {
         "/data/source" => &ui.hidden_data_fill_patterns,
         "/checksum/algo" => &ui.hidden_checksum_algorithms,
@@ -64,524 +75,1480 @@ fn hidden<'a>(path: &str, ui: &'a neoserial_core::config::settings::UiSettings) 
     }
 }
 
-impl DataPanel {
-    fn choices(
-        &self,
-        path: &'static str,
-        items: &'static [(&str, &str)],
-        cx: &Context<Self>,
-    ) -> Div {
-        let cfg = self.cfg(cx);
-        let hidden = hidden(path, &self.hub.read(cx).settings.ui);
-        let current = match path {
-            "/data/source" if cfg["data"]["mode"] == "content" => "content",
-            "/data/source" => cfg["data"]["pattern"].as_str().unwrap_or(""),
-            "/encoding" if self.current == Tool::Codec => {
-                cfg["encoding"].as_str().unwrap_or("utf8")
-            }
-            _ => cfg
-                .pointer(path)
-                .and_then(Value::as_str)
-                .unwrap_or_default(),
-        };
-        let mut row = line();
-        for &(key, label) in items {
-            if !ui_model::available(hidden, key) {
-                if current == key {
-                    row = row.child(hint(format!("{label}（已隐藏）"), cx));
-                }
-                continue;
-            }
-            row = row.child(
-                Button::new(SharedString::from(format!("dp{path}-{key}")))
-                    .xsmall()
-                    .label(label)
-                    .when(current == key, |b| b.primary())
-                    .on_click(cx.listener(move |s, _, _, cx| s.set(path, json!(key), cx))),
-            );
+fn filtered_options(
+    items: &[(&str, &str)],
+    hidden_list: &[String],
+    current: &str,
+) -> Vec<NeoSelectOption> {
+    let mut out = Vec::new();
+    for &(val, label) in items {
+        if ui_model::available(hidden_list, val) {
+            out.push(NeoSelectOption::simple(val, label));
+        } else if val == current {
+            out.push(NeoSelectOption::simple(val, format!("{label}（已隐藏）")));
         }
-        row
     }
-    fn flag(&self, path: &'static str, label: &'static str, cx: &Context<Self>) -> Button {
-        let checked = self
-            .cfg(cx)
-            .pointer(path)
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        Button::new(path)
-            .xsmall()
-            .when(checked, |b| b.primary())
-            .label(label)
-            .on_click(cx.listener(move |s, _, _, cx| s.set(path, json!(!checked), cx)))
+    if out.is_empty() {
+        out.push(NeoSelectOption::simple(current, current));
     }
-    fn field(&self, path: &str, width: f32) -> Input {
-        Input::new(&self.fields[path]).small().w(px(width))
+    out
+}
+
+pub(super) fn dp_tool_btn(
+    id: impl Into<gpui_kit::gpui::ElementId>,
+    label: impl Into<SharedString>,
+    icon_path: Option<&'static str>,
+    h_px: f32,
+    px_pad: f32,
+    active: bool,
+    danger_hover: bool,
+    disabled: bool,
+    p: &NeoPalette,
+    on_click: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let bg = if active {
+        p.primary.alpha(0.14)
+    } else {
+        p.foreground.alpha(0.06)
+    };
+    let fg = if active {
+        p.primary
+    } else {
+        p.foreground_secondary
+    };
+    let hover_bg = if active {
+        p.primary.alpha(0.18)
+    } else if danger_hover {
+        p.danger_overlay
+    } else {
+        p.foreground.alpha(0.10)
+    };
+    let hover_fg = if active {
+        p.primary
+    } else if danger_hover {
+        p.error
+    } else {
+        p.foreground
+    };
+    div()
+        .id(id)
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .gap(px(5.0))
+        .h(px(h_px))
+        .px(px(px_pad))
+        .flex_shrink_0()
+        .rounded(px(p.radius_sm))
+        .bg(bg)
+        .text_size(px(12.0))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(fg)
+        .when(disabled, |el| el.opacity(0.45).cursor(CursorStyle::Arrow))
+        .when(!disabled, |el| {
+            el.cursor(CursorStyle::PointingHand)
+                .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+                .on_mouse_down(MouseButton::Left, move |ev, w, cx| {
+                    cx.stop_propagation();
+                    on_click(ev, w, cx);
+                })
+        })
+        .when_some(icon_path, |el, path| el.child(neo_icon(path, 12.5, fg)))
+        .child(label.into())
+}
+
+pub(super) fn dp_soft_action_btn(
+    id: impl Into<gpui_kit::gpui::ElementId>,
+    label: impl Into<SharedString>,
+    w_px: Option<f32>,
+    h_px: f32,
+    px_pad: f32,
+    disabled: bool,
+    p: &NeoPalette,
+    on_click: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let hover_bg = p.primary.alpha(0.15);
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .h(px(h_px))
+        .px(px(px_pad))
+        .when_some(w_px, |el, w| el.w(px(w)))
+        .flex_shrink_0()
+        .rounded(px(p.radius_sm))
+        .border_1()
+        .border_color(p.primary)
+        .bg(p.primary.alpha(0.08))
+        .text_size(px(if h_px >= 34. { 13.0 } else { 12.0 }))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(p.primary)
+        .when(disabled, |el| el.opacity(0.45).cursor(CursorStyle::Arrow))
+        .when(!disabled, |el| {
+            el.cursor(CursorStyle::PointingHand)
+                .hover(move |s| s.bg(hover_bg))
+                .on_mouse_down(MouseButton::Left, move |ev, w, cx| {
+                    cx.stop_propagation();
+                    on_click(ev, w, cx);
+                })
+        })
+        .child(label.into())
+}
+
+pub(super) fn dp_white_input(
+    state: &Entity<InputState>,
+    has_err: bool,
+    disabled: bool,
+    p: &NeoPalette,
+) -> Input {
+    // Medium = 32px 高，对齐 Tauri `.data-input`（`.small()` 只有 24px）。
+    Input::new(state)
+        .bg(p.background_input)
+        .border_color(if has_err { p.error } else { p.border_strong })
+        .disabled(disabled)
+}
+
+pub(super) fn dp_white_area(
+    state: &Entity<TextareaState>,
+    h_px: Option<f32>,
+    has_err: bool,
+    readonly: bool,
+    p: &NeoPalette,
+) -> Textarea {
+    let t = Textarea::new(state)
+        .small()
+        .bg(p.background_input)
+        .border_color(if has_err { p.error } else { p.border })
+        .readonly(readonly);
+    if let Some(h) = h_px {
+        t.h(px(h))
+    } else {
+        t.h_full()
     }
-    fn area(&self, path: &str, h: f32) -> Textarea {
-        Textarea::new(&self.areas[path]).small().h(px(h))
-    }
-    fn section(
-        &self,
-        key: &'static str,
-        title: &'static str,
-        active: bool,
-        cx: &Context<Self>,
-    ) -> Button {
-        Button::new(key)
-            .small()
-            .when(active, |b| b.primary())
-            .label(title)
-            .on_click(cx.listener(move |s, _, _, cx| {
-                let (open, path, off) = match key {
-                    "header" => (&mut s.sections.header, "/header_hex", ""),
-                    "length" => (&mut s.sections.length, "/length/size", "none"),
-                    _ => (&mut s.sections.checksum, "/checksum/algo", "none"),
-                };
-                *open = !*open;
-                if !*open {
-                    s.set(path, json!(off), cx);
+}
+
+fn dp_check_label(
+    id: impl Into<gpui_kit::gpui::ElementId>,
+    label: &'static str,
+    checked: bool,
+    disabled: bool,
+    p: &NeoPalette,
+    on_toggle: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let on_toggle_cb = std::rc::Rc::new(on_toggle);
+    let cb2 = on_toggle_cb.clone();
+    div()
+        .id(id)
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(6.))
+        .when(disabled, |el| el.opacity(0.5))
+        .when(!disabled, |el| {
+            el.cursor(CursorStyle::PointingHand)
+                .on_mouse_down(MouseButton::Left, move |ev, w, cx| {
+                    cx.stop_propagation();
+                    cb2(ev, w, cx);
+                })
+        })
+        .child(neo_checkbox(
+            SharedString::from(format!("dp-cb-{label}")),
+            checked,
+            disabled,
+            p,
+            move |ev, w, cx| on_toggle_cb(ev, w, cx),
+        ))
+        .child(
+            div()
+                .text_size(px(13.))
+                .text_color(if disabled {
+                    p.muted_foreground
+                } else {
+                    p.foreground
+                })
+                .child(label),
+        )
+}
+
+fn dp_card(p: &NeoPalette) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .min_w_0()
+        .rounded(px(p.radius_sm))
+        .border_1()
+        .border_color(p.border)
+        .bg(p.background_elevated)
+        .p(px(12.))
+}
+
+fn field_label(text: &'static str, p: &NeoPalette) -> Div {
+    div()
+        .text_size(px(12.))
+        .text_color(p.muted_foreground)
+        .child(text)
+}
+
+impl DataPanel {
+    pub(super) fn sync_selects(&self, cx: &mut Context<Self>) {
+        let hub = self.hub.read(cx);
+        let ui = hub.settings.ui.clone();
+        let cfg = hub.scripts.book.tool(self.current)["config"].clone();
+        let set_sel = |key: &'static str,
+                       opts: Vec<NeoSelectOption>,
+                       selected: String,
+                       disabled: bool,
+                       cx: &mut Context<Self>| {
+            if let Some(sel) = self.selects.get(key) {
+                sel.update(cx, |s, cx| {
+                    s.set_options(opts, cx);
+                    s.set_selected(selected, cx);
+                    s.set_disabled(disabled, cx);
+                });
+            }
+        };
+
+        match self.current {
+            Tool::Frame => {
+                let len_size = cfg["length"]["size"].as_str().unwrap_or("none").to_string();
+                let len_endian = cfg["length"]["endian"].as_str().unwrap_or("le").to_string();
+                let len_cov = cfg["length"]["coverage"]
+                    .as_str()
+                    .unwrap_or("data")
+                    .to_string();
+                let source = if cfg["data"]["mode"] == "content" {
+                    "content"
+                } else {
+                    cfg["data"]["pattern"].as_str().unwrap_or("zeros")
                 }
-                cx.notify();
-            }))
-    }
-    fn templates(&self, cx: &Context<Self>) -> Div {
-        let p = &NeoThemeState::global(cx).palette;
-        let mut strip = div()
-            .id("template-strip")
-            .flex()
-            .gap_1()
-            .overflow_x_scroll()
-            .w_full();
-        if let Some(templates) = self.tool(cx)["templates"].as_array() {
-            for (i, t) in templates.iter().enumerate() {
-                let name = t["name"].as_str().unwrap_or("未命名").to_owned();
-                let revision = self.hub.read(cx).scripts.revision;
-                let confirming = self.deleting == Some((i, revision));
-                strip = strip.child(
-                    div()
-                        .flex()
-                        .flex_shrink_0()
-                        .items_center()
-                        .rounded(px(5.))
-                        .bg(p.background_deep)
-                        .child(
-                            Button::new(("load-tpl", i))
-                                .xsmall()
-                                .max_w(px(225.))
-                                .label(name)
-                                .on_click(
-                                    cx.listener(move |s, _, w, cx| s.load_template(i, w, cx)),
-                                ),
+                .to_string();
+                let data_fmt = cfg["data"]["format"].as_str().unwrap_or("hex").to_string();
+                let custom_fmt = cfg["data"]["custom_format"]
+                    .as_str()
+                    .unwrap_or("hex")
+                    .to_string();
+                let ck_algo = cfg["checksum"]["algo"]
+                    .as_str()
+                    .unwrap_or("none")
+                    .to_string();
+                let ck_endian = cfg["checksum"]["endian"]
+                    .as_str()
+                    .unwrap_or("le")
+                    .to_string();
+
+                set_sel(
+                    "len_size",
+                    LEN_SIZE
+                        .iter()
+                        .map(|&(v, l)| NeoSelectOption::simple(v, l))
+                        .collect(),
+                    len_size.clone(),
+                    false,
+                    cx,
+                );
+                let endian_dis = len_size == "none" || len_size == "one";
+                set_sel(
+                    "len_endian",
+                    ENDIAN
+                        .iter()
+                        .map(|&(v, l)| NeoSelectOption::simple(v, l))
+                        .collect(),
+                    len_endian,
+                    endian_dis,
+                    cx,
+                );
+                set_sel(
+                    "len_cov",
+                    COVERAGE
+                        .iter()
+                        .map(|&(v, l)| NeoSelectOption::simple(v, l))
+                        .collect(),
+                    len_cov,
+                    false,
+                    cx,
+                );
+                set_sel(
+                    "data_source",
+                    filtered_options(SOURCES, &ui.hidden_data_fill_patterns, &source),
+                    source,
+                    false,
+                    cx,
+                );
+                set_sel(
+                    "data_format",
+                    FORMAT
+                        .iter()
+                        .map(|&(v, l)| NeoSelectOption::simple(v, l))
+                        .collect(),
+                    data_fmt,
+                    false,
+                    cx,
+                );
+                set_sel(
+                    "custom_format",
+                    FORMAT
+                        .iter()
+                        .map(|&(v, l)| NeoSelectOption::simple(v, l))
+                        .collect(),
+                    custom_fmt,
+                    false,
+                    cx,
+                );
+                set_sel(
+                    "ck_algo",
+                    filtered_options(CHECKSUM, &ui.hidden_checksum_algorithms, &ck_algo),
+                    ck_algo.clone(),
+                    false,
+                    cx,
+                );
+                set_sel(
+                    "ck_endian",
+                    ENDIAN
+                        .iter()
+                        .map(|&(v, l)| NeoSelectOption::simple(v, l))
+                        .collect(),
+                    ck_endian,
+                    ck_algo == "none",
+                    cx,
+                );
+            }
+            Tool::Codec => {
+                let op = cfg["operation"]
+                    .as_str()
+                    .unwrap_or("text_to_hex")
+                    .to_string();
+                let fmt = cfg["format"].as_str().unwrap_or("text").to_string();
+                let enc = cfg["encoding"].as_str().unwrap_or("utf8").to_string();
+                set_sel(
+                    "codec_op",
+                    filtered_options(OPS, &ui.hidden_codec_operations, &op),
+                    op,
+                    false,
+                    cx,
+                );
+                set_sel(
+                    "codec_fmt",
+                    [("text", "文本"), ("hex", "Hex")]
+                        .iter()
+                        .map(|&(v, l)| NeoSelectOption::simple(v, l))
+                        .collect(),
+                    fmt,
+                    false,
+                    cx,
+                );
+                set_sel(
+                    "codec_enc",
+                    ENCODINGS
+                        .iter()
+                        .map(|&(v, l)| NeoSelectOption::simple(v, l))
+                        .collect(),
+                    enc,
+                    false,
+                    cx,
+                );
+            }
+            Tool::Sms => {
+                let enc = cfg["encoding"].as_str().unwrap_or("auto").to_string();
+                let vp = cfg["validity_period"].as_u64();
+                let mut vp_opts: Vec<NeoSelectOption> = SMS_VALIDITY
+                    .iter()
+                    .map(|&(n, l)| {
+                        NeoSelectOption::simple(
+                            n.map(|v| v.to_string()).unwrap_or_else(|| "none".into()),
+                            l,
                         )
-                        .child(
-                            Button::new(("del-tpl", i))
-                                .xsmall()
-                                .when(confirming, |b| b.danger())
-                                .label(if confirming { "确认删除" } else { "×" })
-                                .on_click(cx.listener(move |s, _, _, cx| {
-                                    if s.deleting == Some((i, revision))
-                                        && revision == s.hub.read(cx).scripts.revision
-                                    {
-                                        s.hub.update(cx, |h, cx| {
-                                            h.change_tool(
-                                                Tool::Frame,
-                                                false,
-                                                |tool| {
-                                                    if let Some(items) = tool["templates"]
-                                                        .as_array_mut()
-                                                        .filter(|v| i < v.len())
-                                                    {
-                                                        items.remove(i);
-                                                    }
-                                                },
-                                                cx,
-                                            )
-                                        });
-                                        s.deleting = None;
-                                        s.notice = Some(Ok("模板已删除".into()));
-                                    } else {
-                                        s.deleting = Some((i, revision));
-                                    }
-                                    cx.notify();
-                                })),
-                        )
-                        .when(confirming, |el| {
-                            el.on_mouse_down_out(cx.listener(|s, _, _, cx| {
-                                s.deleting = None;
-                                cx.notify();
-                            }))
-                        }),
+                    })
+                    .collect();
+                if let Some(n) = vp {
+                    if !SMS_VALIDITY.iter().any(|(v, _)| v.map(u64::from) == Some(n)) {
+                        vp_opts.push(NeoSelectOption::simple(
+                            n.to_string(),
+                            format!("自定义（{n}）"),
+                        ));
+                    }
+                }
+                set_sel(
+                    "sms_enc",
+                    SMS_ENCODINGS
+                        .iter()
+                        .map(|&(v, l)| NeoSelectOption::simple(v, l))
+                        .collect(),
+                    enc,
+                    false,
+                    cx,
+                );
+                set_sel(
+                    "sms_vp",
+                    vp_opts,
+                    vp.map(|n| n.to_string()).unwrap_or_else(|| "none".into()),
+                    false,
+                    cx,
                 );
             }
         }
-        let tpl_input = self.template_name.read(cx).value().trim().to_string();
-        let will_overwrite = !tpl_input.is_empty()
-            && self.tool(cx)["templates"].as_array().is_some_and(|list| {
-                list.iter()
-                    .any(|t| t["name"].as_str().map(str::trim) == Some(tpl_input.as_str()))
-            });
-        let warn_color = NeoThemeState::global(cx).palette.warning;
-        stack()
-            .child(
-                line()
-                    .child("模板")
-                    .child(Input::new(&self.template_name).small().flex_1())
-                    .child(
-                        Button::new("save-tpl")
-                            .xsmall()
-                            .when(will_overwrite, |b| b.primary())
-                            .label(if will_overwrite {
-                                "覆盖模板"
-                            } else {
-                                "保存模板"
-                            })
-                            .on_click(cx.listener(|s, _, _, cx| s.save_template(cx))),
-                    ),
-            )
-            .when(will_overwrite, |el| {
-                el.child(
+    }
+
+    pub(super) fn frame_section_bar(&self, p: &NeoPalette, cx: &Context<Self>) -> Div {
+        let sec = self.sections;
+        let cell = |id: &'static str,
+                    label: &'static str,
+                    checked: bool,
+                    disabled: bool,
+                    last: bool,
+                    key: &'static str| {
+            div()
+                .id(id)
+                .flex()
+                .flex_1()
+                .h_full()
+                .items_center()
+                .justify_center()
+                .gap(px(6.))
+                .when(!last, |el| el.border_r_1().border_color(p.border))
+                .when(disabled, |el| el.opacity(0.5))
+                .when(!disabled, |el| {
+                    el.cursor(CursorStyle::PointingHand)
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |s, _, _, cx| {
+                                let (open, path, off) = match key {
+                                    "header" => (&mut s.sections.header, "/header_hex", ""),
+                                    "length" => (&mut s.sections.length, "/length/size", "none"),
+                                    _ => (&mut s.sections.checksum, "/checksum/algo", "none"),
+                                };
+                                *open = !*open;
+                                if !*open {
+                                    s.set(path, json!(off), cx);
+                                }
+                                cx.notify();
+                            }),
+                        )
+                })
+                .child(neo_checkbox(
+                    SharedString::from(format!("fsec-cb-{key}")),
+                    checked,
+                    disabled,
+                    p,
+                    cx.listener(move |s, _, _, cx| {
+                        let (open, path, off) = match key {
+                            "header" => (&mut s.sections.header, "/header_hex", ""),
+                            "length" => (&mut s.sections.length, "/length/size", "none"),
+                            _ => (&mut s.sections.checksum, "/checksum/algo", "none"),
+                        };
+                        *open = !*open;
+                        if !*open {
+                            s.set(path, json!(off), cx);
+                        }
+                        cx.notify();
+                    }),
+                ))
+                .child(
                     div()
-                        .text_size(px(11.))
-                        .text_color(warn_color)
-                        .child("同名模板将被覆盖"),
+                        .text_size(px(13.))
+                        .text_color(if checked {
+                            p.foreground
+                        } else {
+                            p.muted_foreground
+                        })
+                        .child(label),
                 )
-            })
-            .child(strip)
-    }
-
-    fn err_wrap(&self, field_key: &str, child: impl IntoElement, cx: &App) -> Div {
-        let has_err = self
-            .active_error(cx)
-            .and_then(|e| e.field.as_deref())
-            .is_some_and(|f| f == field_key);
-        let err_color = NeoThemeState::global(cx).palette.error;
+        };
         div()
-            .flex_1()
-            .min_w_0()
-            .rounded(px(4.))
-            .when(has_err, |el| el.border_1().border_color(err_color))
-            .child(child)
+            .flex()
+            .flex_row()
+            .h(px(36.))
+            .flex_shrink_0()
+            .border_b_1()
+            .border_color(p.border)
+            .bg(p.background_elevated)
+            .child(cell("fsec-header", "帧头", sec.header, false, false, "header"))
+            .child(cell("fsec-length", "长度", sec.length, false, false, "length"))
+            .child(cell("fsec-data", "数据", true, true, false, "data"))
+            .child(cell(
+                "fsec-checksum",
+                "校验",
+                sec.checksum,
+                false,
+                true,
+                "checksum",
+            ))
     }
 
-    pub(super) fn frame_form(&self, cx: &Context<Self>) -> Div {
+    pub(super) fn frame_form(&self, p: &NeoPalette, cx: &Context<Self>) -> Div {
         let cfg = self.cfg(cx);
         let d = &cfg["data"];
         let fill = d["mode"] == "fill";
         let pattern = d["pattern"].as_str().unwrap_or_default();
-        let algo = cfg["checksum"]["algo"].as_str().unwrap_or("none");
+        let data_fmt = d["format"].as_str().unwrap_or("hex");
+        let custom_fmt = d["custom_format"].as_str().unwrap_or("hex");
         let sec = self.sections;
-        let digits_on = cfg["data"]["random_text"]["digits"] == json!(true);
-        let special_on = cfg["data"]["random_text"]["special"] == json!(true);
-        let charset_open = self.charset_open;
-        let mut form = stack()
-            .child(self.templates(cx))
-            .child(
-                line()
-                    .child(self.section("header", "帧头", sec.header, cx))
-                    .child(self.section("length", "长度字段", sec.length, cx))
+        let err_field = self.active_error(cx).and_then(|e| e.field.as_deref());
+        let err_msg = self.active_error(cx).map(|e| e.message.clone());
+
+        let rt_upper = d["random_text"]["upper"] == json!(true);
+        let rt_lower = d["random_text"]["lower"] == json!(true);
+        let rt_digits = d["random_text"]["digits"] == json!(true);
+        let rt_special = d["random_text"]["special"] == json!(true);
+        let is_rt = fill && pattern == "random_text";
+        let charset_open = self.charset_open || err_field == Some("charset");
+
+        let ck_algo = cfg["checksum"]["algo"].as_str().unwrap_or("none");
+        let ck_off = ck_algo == "none";
+        let ck_inc_header = cfg["checksum"]["include_header"] == json!(true);
+        let ck_inc_length = cfg["checksum"]["include_length"] == json!(true);
+
+        let mut wrap = div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .px(px(8.))
+            .py(px(12.))
+            .min_w_0();
+
+        if sec.header {
+            wrap = wrap.child(
+                dp_card(p)
+                    .gap(px(8.))
                     .child(
-                        Button::new("data-field")
-                            .small()
-                            .primary()
-                            .disabled(true)
-                            .label("数据域"),
+                        div()
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(p.muted_foreground)
+                            .child("帧头"),
                     )
-                    .child(self.section("checksum", "校验", sec.checksum, cx))
-                    .child(hint("点击切换参与构帧的字段", cx)),
-            )
-            .when(sec.header, |el| {
-                el.child(line().child("帧头 HEX").child(self.err_wrap(
-                    "header",
-                    Input::new(&self.fields["/header_hex"]).small().w_full(),
-                    cx,
-                )))
-            })
-            .when(sec.length, |el| {
-                el.child(
-                    line()
-                        .child("长度")
-                        .child(self.choices(
-                            "/length/size",
-                            &[("none", "无"), ("one", "1 字节"), ("two", "2 字节")],
-                            cx,
-                        ))
-                        .when(cfg["length"]["size"] == "two", |r| {
-                            r.child(self.choices("/length/endian", ENDIAN, cx))
-                        }),
-                )
-                .child(self.choices(
-                    "/length/coverage",
-                    &[
-                        ("data", "仅数据域"),
-                        ("data_plus_checksum", "数据 + 校验"),
-                        ("whole_frame", "整帧"),
-                    ],
-                    cx,
-                ))
-            })
-            .child(hint("数据来源", cx))
-            .child(self.choices("/data/source", SOURCES, cx));
-        if !fill {
-            form = form
-                .child(self.choices("/data/format", FORMAT, cx))
-                .child(self.err_wrap("data", self.area("/data/value", 88.), cx));
-        } else {
-            form = form.child(
-                line()
-                    .child("数据长度")
-                    .child(self.err_wrap("length", self.field("/data/length", 96.), cx))
-                    .child("字节")
-                    .when(pattern == "increment", |el| {
-                        el.child("起始值").child(self.field("/data/start", 72.))
-                    }),
-            );
-            if pattern == "custom_loop" {
-                form = form
-                    .child(self.choices("/data/custom_format", FORMAT, cx))
-                    .child(self.err_wrap("custom", self.area("/data/custom_value", 68.), cx));
-            } else if pattern == "random_text" {
-                let charset_err = self
-                    .active_error(cx)
-                    .and_then(|e| e.field.as_deref())
-                    .is_some_and(|f| f == "charset");
-                form = form
                     .child(
-                        line()
+                        dp_white_input(&self.fields["/header_hex"], err_field == Some("header"), false, p)
+                            .w_full()
+                            .font_family("Consolas"),
+                    ),
+            );
+        }
+
+        if sec.length {
+            wrap = wrap.child(
+                dp_card(p)
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(p.muted_foreground)
+                            .child("长度域"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(self.selects["len_size"].clone())
+                            .child(self.selects["len_endian"].clone())
+                            .child(self.selects["len_cov"].clone()),
+                    ),
+            );
+        }
+
+        // 数据域卡片（恒显示，对齐 dp_tauri_frame.png）
+        let mut data_card = dp_card(p).child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .h(px(24.))
+                .mb(px(12.))
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(p.foreground)
+                        .child("数据域"),
+                )
+                .when(is_rt, |el| {
+                    el.child(dp_tool_btn(
+                        "toggle-charset",
+                        "字符设置",
+                        Some(if charset_open {
+                            "icons/chevron-up.svg"
+                        } else {
+                            "icons/chevron-down.svg"
+                        }),
+                        24.,
+                        9.,
+                        charset_open,
+                        false,
+                        false,
+                        p,
+                        cx.listener(|s, _, _, cx| {
+                            s.charset_open = !s.charset_open;
+                            cx.notify();
+                        }),
+                    ))
+                }),
+        );
+
+        let right_col = if fill {
+            div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .flex_col()
+                .gap(px(6.))
+                .child(field_label("数据长度", p))
+                .child(
+                    div()
+                        .relative()
+                        .w_full()
+                        .child(
+                            dp_white_input(
+                                &self.fields["/data/length"],
+                                err_field == Some("length"),
+                                false,
+                                p,
+                            )
+                            .w_full()
+                            .pr(px(40.)),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .right(px(10.))
+                                .top_0()
+                                .h(px(32.))
+                                .flex()
+                                .items_center()
+                                .text_size(px(12.))
+                                .text_color(p.muted_foreground)
+                                .child("字节"),
+                        ),
+                )
+        } else {
+            div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .flex_col()
+                .gap(px(6.))
+                .child(field_label("内容格式", p))
+                .child(self.selects["data_format"].clone())
+        };
+
+        data_card = data_card.child(
+            div()
+                .flex()
+                .flex_row()
+                .gap(px(12.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .flex_col()
+                        .gap(px(6.))
+                        .child(field_label("生成方式", p))
+                        .child(self.selects["data_source"].clone()),
+                )
+                .child(right_col),
+        );
+
+        if is_rt && charset_open {
+            data_card = data_card.child(
+                div()
+                    .mt(px(12.))
+                    .pt(px(12.))
+                    .border_t_1()
+                    .border_color(p.border)
+                    .flex()
+                    .flex_col()
+                    .child(field_label("包含字符", p))
+                    .child(
+                        div()
+                            .mt(px(8.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.))
                             .child(
-                                Button::new("toggle-charset")
-                                    .xsmall()
-                                    .label(if charset_open || charset_err {
-                                        "▾ 收起字符设置"
-                                    } else {
-                                        "▸ 字符设置（大小写/数字/特殊字符）"
-                                    })
-                                    .on_click(cx.listener(|s, _, _, cx| {
-                                        s.charset_open = !s.charset_open;
-                                        cx.notify();
-                                    })),
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .gap(px(12.))
+                                    .child(div().flex_1().child(dp_check_label(
+                                        "rt-upper",
+                                        "大写 A–Z",
+                                        rt_upper,
+                                        false,
+                                        p,
+                                        cx.listener(move |s, _, _, cx| {
+                                            s.set("/data/random_text/upper", json!(!rt_upper), cx)
+                                        }),
+                                    )))
+                                    .child(div().flex_1().child(dp_check_label(
+                                        "rt-lower",
+                                        "小写 a–z",
+                                        rt_lower,
+                                        false,
+                                        p,
+                                        cx.listener(move |s, _, _, cx| {
+                                            s.set("/data/random_text/lower", json!(!rt_lower), cx)
+                                        }),
+                                    ))),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .gap(px(12.))
+                                    .child(div().flex_1().child(dp_check_label(
+                                        "rt-digits",
+                                        "数字 0–9",
+                                        rt_digits,
+                                        false,
+                                        p,
+                                        cx.listener(move |s, _, _, cx| {
+                                            s.set("/data/random_text/digits", json!(!rt_digits), cx)
+                                        }),
+                                    )))
+                                    .child(div().flex_1().child(dp_check_label(
+                                        "rt-special",
+                                        "特殊字符",
+                                        rt_special,
+                                        false,
+                                        p,
+                                        cx.listener(move |s, _, _, cx| {
+                                            s.set(
+                                                "/data/random_text/special",
+                                                json!(!rt_special),
+                                                cx,
+                                            )
+                                        }),
+                                    ))),
                             ),
                     )
-                    .when(charset_open || charset_err, |el| {
-                        el.child(self.err_wrap(
-                            "charset",
-                            stack()
-                                .p_1p5()
-                                .child(
-                                    line()
-                                        .child(self.flag("/data/random_text/upper", "大写 A–Z", cx))
-                                        .child(self.flag("/data/random_text/lower", "小写 a–z", cx))
-                                        .child(self.flag("/data/random_text/digits", "数字", cx))
-                                        .child(
-                                            self.flag("/data/random_text/special", "特殊字符", cx),
-                                        ),
-                                )
-                                .child(
-                                    line()
-                                        .child("字符集")
-                                        .child(
-                                            Input::new(&self.fields["/data/random_text/special_chars"])
-                                                .small()
-                                                .w(px(110.))
-                                                .disabled(!special_on),
+                    .child(
+                        div()
+                            .mt(px(12.))
+                            .flex()
+                            .flex_row()
+                            .gap(px(12.))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(6.))
+                                    .child(field_label("特殊字符集合", p))
+                                    .child(
+                                        dp_white_input(
+                                            &self.fields["/data/random_text/special_chars"],
+                                            err_field == Some("charset"),
+                                            !rt_special,
+                                            p,
                                         )
-                                        .child("最少数字")
-                                        .child(
-                                            Input::new(&self.fields["/data/random_text/min_digits"])
-                                                .small()
-                                                .w(px(58.))
-                                                .disabled(!digits_on),
-                                        )
-                                        .child("最少特殊")
-                                        .child(
-                                            Input::new(&self.fields["/data/random_text/min_special"])
-                                                .small()
-                                                .w(px(58.))
-                                                .disabled(!special_on),
-                                        ),
-                                ),
-                            cx,
-                        ))
-                    });
-            }
-        }
-        form.when(sec.checksum, |el| {
-            el.child(hint("校验算法", cx))
-                .child(self.choices("/checksum/algo", CHECKSUM, cx))
-                .when(algo != "none", |el| {
-                    el.child(
-                        line()
-                            .when(algo.starts_with("crc"), |r| {
-                                r.child(self.choices("/checksum/endian", ENDIAN, cx))
-                            })
-                            .child(self.flag("/checksum/include_header", "包含帧头", cx))
-                            .child(self.flag("/checksum/include_length", "包含长度", cx)),
+                                        .w_full()
+                                        .font_family("Consolas"),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_row()
+                                    .gap(px(8.))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(6.))
+                                            .child(field_label("数字最少", p))
+                                            .child(
+                                                dp_white_input(
+                                                    &self.fields["/data/random_text/min_digits"],
+                                                    false,
+                                                    !rt_digits,
+                                                    p,
+                                                )
+                                                .w_full(),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(6.))
+                                            .child(field_label("特殊最少", p))
+                                            .child(
+                                                dp_white_input(
+                                                    &self.fields["/data/random_text/min_special"],
+                                                    false,
+                                                    !rt_special,
+                                                    p,
+                                                )
+                                                .w_full(),
+                                            ),
+                                    ),
+                            ),
                     )
-                })
-        })
+                    .when(err_field == Some("charset"), |el| {
+                        el.child(
+                            div()
+                                .mt(px(8.))
+                                .text_size(px(12.))
+                                .text_color(p.error)
+                                .child(err_msg.clone().unwrap_or_default()),
+                        )
+                    }),
+            );
+        }
+
+        if !fill {
+            data_card = data_card.child(
+                div()
+                    .mt(px(12.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(field_label("数据内容", p))
+                    .child(
+                        dp_white_area(
+                            &self.areas["/data/value"],
+                            Some(32.),
+                            err_field == Some("data"),
+                            false,
+                            p,
+                        )
+                        .when(data_fmt == "hex", |a| a.font_family("Consolas")),
+                    ),
+            );
+        } else if pattern == "increment" {
+            data_card = data_card.child(
+                div()
+                    .mt(px(12.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(field_label("起始值（0–255）", p))
+                    .child(dp_white_input(&self.fields["/data/start"], false, false, p).w_full()),
+            );
+        } else if pattern == "custom_loop" {
+            data_card = data_card.child(
+                div()
+                    .mt(px(12.))
+                    .flex()
+                    .flex_row()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .w(px(96.))
+                            .flex_shrink_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            .child(field_label("循环格式", p))
+                            .child(self.selects["custom_format"].clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            .child(field_label("循环内容", p))
+                            .child(
+                                dp_white_area(
+                                    &self.areas["/data/custom_value"],
+                                    Some(32.),
+                                    err_field == Some("custom"),
+                                    false,
+                                    p,
+                                )
+                                .when(custom_fmt == "hex", |a| a.font_family("Consolas")),
+                            ),
+                    ),
+            );
+        }
+
+        wrap = wrap.child(data_card);
+
+        if sec.checksum {
+            wrap = wrap.child(
+                dp_card(p)
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(p.muted_foreground)
+                            .child("校验"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(self.selects["ck_algo"].clone())
+                            .child(self.selects["ck_endian"].clone())
+                            .child(dp_check_label(
+                                "ck-inc-header",
+                                "含帧头",
+                                ck_inc_header,
+                                ck_off,
+                                p,
+                                cx.listener(move |s, _, _, cx| {
+                                    s.set("/checksum/include_header", json!(!ck_inc_header), cx)
+                                }),
+                            ))
+                            .child(dp_check_label(
+                                "ck-inc-length",
+                                "含长度",
+                                ck_inc_length,
+                                ck_off,
+                                p,
+                                cx.listener(move |s, _, _, cx| {
+                                    s.set("/checksum/include_length", json!(!ck_inc_length), cx)
+                                }),
+                            )),
+                    ),
+            );
+        }
+
+        wrap
     }
 
-    fn defaults(&self, cx: &Context<Self>) -> Div {
-        line().child(Button::new("restore-tool").xsmall().label("恢复默认参数")
-            .on_click(cx.listener(|s,_,_,cx|s.restore_defaults(true,cx))))
-            .child(Button::new("remember-tool").xsmall().label("设为默认").disabled(self.saving)
-                .on_click(cx.listener(|s,_,_,cx|{
-                    let c=s.cfg(cx);
-                    if c["validity_period"].as_i64().is_some_and(|n|!(0..=255).contains(&n)){
-                        s.notice=Some(Err("有效期应在 0–255 之间".into()));cx.notify();return;
-                    }
-                    let patch=if s.current==Tool::Codec {json!({"codec_default_encoding":c["encoding"].as_str().unwrap_or("utf8")})}
-                        else{json!({"sms_default_smsc":c["smsc"],"sms_default_encoding":c["encoding"],"sms_default_validity_period":c["validity_period"]})};
-                    s.save_prefs(patch,cx);
-                })))
-    }
-
-    pub(super) fn codec_form(&self, cx: &Context<Self>) -> Div {
+    /// 编解码：完整表单（控制行 + 输入 + 转换按钮 + 结果），输入与结果等分剩余高度，对齐 Tauri `CodecTool`。
+    pub(super) fn codec_form(&self, p: &NeoPalette, cx: &Context<Self>) -> Div {
         let cfg = self.cfg(cx);
-        let op = cfg["operation"].as_str().unwrap_or("");
-        let uses =
-            serde_json::from_value::<CodecConfig>(cfg.clone()).is_ok_and(|c| c.uses_encoding());
-        let label = match op {
-            "base64_decode" => "标准 Base64，允许省略末尾补位",
-            "escaped_to_hex" => r"普通文本按所选编码转换，\r \n \xHH 等转义按单字节写入",
-            "text_to_hex" => "文本输入，保留空白与换行",
-            "base64_encode" if cfg["format"] == "text" => "文本输入，保留空白与换行",
-            _ => "HEX 输入，每字节两位，可连续输入或用空白分隔",
+        let op = cfg["operation"].as_str().unwrap_or("text_to_hex");
+        let fmt = cfg["format"].as_str().unwrap_or("text");
+        let enc = cfg["encoding"].as_str().unwrap_or("utf8");
+        let default_enc = match self.hub.read(cx).settings.ui.codec_default_encoding {
+            neoserial_core::config::settings::CodecTextEncoding::Utf8 => "utf8",
+            neoserial_core::config::settings::CodecTextEncoding::Gbk => "gbk",
+            neoserial_core::config::settings::CodecTextEncoding::Utf16le => "utf16le",
+            neoserial_core::config::settings::CodecTextEncoding::Utf16be => "utf16be",
         };
-        stack()
-            .child(self.choices("/operation", OPS, cx))
-            .when(op.starts_with("base64_"), |r| {
-                r.child(
-                    line()
-                        .child(if op == "base64_decode" {
-                            "输出格式"
-                        } else {
-                            "输入格式"
-                        })
-                        .child(self.choices("/format", FORMAT, cx)),
-                )
-            })
-            .when(uses, |r| {
-                r.child(self.choices("/encoding", ENCODINGS, cx))
-                    .child(self.defaults(cx))
-            })
-            .child(hint(label, cx))
-            .child(self.area("/input", 125.))
+        let enc_label = ENCODINGS
+            .iter()
+            .find(|(v, _)| *v == enc)
+            .map(|(_, l)| *l)
+            .unwrap_or("UTF-8");
+        let is_base64 = op.starts_with("base64_");
+        let uses_enc =
+            serde_json::from_value::<CodecConfig>(cfg.clone()).is_ok_and(|c| c.uses_encoding());
+        let is_escaped_in = op == "escaped_to_hex";
+        let input_format = match op {
+            "base64_decode" => "Base64".to_string(),
+            "escaped_to_hex" => "转义文本".to_string(),
+            "hex_to_text" | "hex_to_escaped" => "Hex".to_string(),
+            "base64_encode" if fmt == "hex" => "Hex".to_string(),
+            _ => format!("文本（{enc_label}）"),
+        };
+        let action_label = match op {
+            "base64_encode" => "编码",
+            "base64_decode" => "解码",
+            _ => "转换",
+        };
+        let input_empty = cfg["input"].as_str().unwrap_or_default().is_empty();
+        let busy = self.work.is_some();
+        let slot = self.slot(cx);
+        let stale = self
+            .results
+            .get(&slot)
+            .is_some_and(|sn| !slot.matches(cfg, &sn.config));
+        let err = self.active_error(cx).map(|e| e.message.clone());
+
+        let mut col = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .gap(px(12.))
             .child(
-                Button::new("clear-codec")
-                    .xsmall()
-                    .disabled(cfg["input"].as_str().unwrap_or_default().is_empty())
-                    .label("清空输入")
-                    .on_click(cx.listener(|s, _, _, cx| s.set("/input", json!(""), cx))),
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(field_label("处理方式", p))
+                            .child(self.selects["codec_op"].clone()),
+                    )
+                    .when(is_base64, |r| {
+                        r.child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(8.))
+                                .child(field_label(
+                                    if op == "base64_encode" {
+                                        "输入格式"
+                                    } else {
+                                        "输出格式"
+                                    },
+                                    p,
+                                ))
+                                .child(self.selects["codec_fmt"].clone()),
+                        )
+                    })
+                    .when(uses_enc, |r| {
+                        r.child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(8.))
+                                .child(field_label("文本编码", p))
+                                .child(self.selects["codec_enc"].clone()),
+                        )
+                        .child(dp_tool_btn(
+                            "restore-codec-enc",
+                            "使用默认编码",
+                            Some("icons/rotate-ccw.svg"),
+                            24.,
+                            9.,
+                            false,
+                            false,
+                            enc == default_enc,
+                            p,
+                            cx.listener(|s, _, _, cx| s.restore_defaults(true, cx)),
+                        ))
+                    }),
+            );
+
+        if is_escaped_in {
+            col = col.child(
+                div()
+                    .text_size(px(11.))
+                    .line_height(px(17.))
+                    .text_color(p.muted_foreground)
+                    .child(r"\r、\n、\t、\0、\b、\f、\v、\\、\xHH 和转义引号直接表示字节；普通文字按所选编码转换。"),
+            );
+        }
+
+        col = col
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h(px(120.))
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(p.foreground)
+                                    .child(format!("输入 · {input_format}")),
+                            )
+                            .child(dp_tool_btn(
+                                "clear-codec",
+                                "清空",
+                                Some("icons/trash.svg"),
+                                24.,
+                                9.,
+                                false,
+                                true,
+                                input_empty,
+                                p,
+                                cx.listener(|s, _, _, cx| s.set("/input", json!(""), cx)),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h(px(70.))
+                            .child(dp_white_area(&self.areas["/input"], None, false, false, p).font_family("Consolas")),
+                    ),
             )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(dp_soft_action_btn(
+                        "dp-run",
+                        if busy { "处理中…" } else { action_label },
+                        None,
+                        32.,
+                        16.,
+                        busy,
+                        p,
+                        cx.listener(|s, _, w, cx| s.run(w, cx)),
+                    ))
+                    .when(stale, |el| {
+                        el.child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(p.warning)
+                                .child(format!("已过期 · 输入或设置已改，请重新{action_label}")),
+                        )
+                    }),
+            );
+
+        if let Some(msg) = err {
+            col = col.child(div().text_size(px(12.)).text_color(p.error).child(msg));
+        }
+
+        col.child(self.codec_result_section(p, cx))
     }
 
-    pub(super) fn sms_form(&self, cx: &Context<Self>) -> Div {
+    pub(super) fn sms_form(&self, p: &NeoPalette, cx: &Context<Self>) -> Div {
         let cfg = self.cfg(cx);
-        let mut form = stack().child(self.choices(
-            "/mode",
-            &[("parse", "解析 PDU"), ("generate", "生成 PDU")],
-            cx,
-        ));
-        if cfg["mode"] != "generate" {
-            return form
-                .child(hint(
-                    "含 SMSC 长度字段。支持多条 PDU、AT 返回头、长短信重组及缺段检查。",
-                    cx,
-                ))
-                .child(self.area("/pdu_input", 146.))
+        let is_parse = cfg["mode"] != "generate";
+        let mode_bar = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(6.))
+            .child(crate::components::neo_ui::tab_chip(
+                "sms-mode-parse",
+                "解析 PDU",
+                p,
+                is_parse,
+                cx.listener(|s, _, _, cx| s.set("/mode", json!("parse"), cx)),
+            ))
+            .child(crate::components::neo_ui::tab_chip(
+                "sms-mode-gen",
+                "生成 PDU",
+                p,
+                !is_parse,
+                cx.listener(|s, _, _, cx| s.set("/mode", json!("generate"), cx)),
+            ));
+
+        let slot = self.slot(cx);
+        let stale = self
+            .results
+            .get(&slot)
+            .is_some_and(|sn| !slot.matches(cfg, &sn.config));
+        let busy = self.work.is_some();
+
+        let mut col = div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(mode_bar);
+
+        if is_parse {
+            let empty = cfg["pdu_input"].as_str().unwrap_or_default().is_empty();
+            return col
                 .child(
-                    Button::new("clear-sms")
-                        .xsmall()
-                        .disabled(cfg["pdu_input"].as_str().unwrap_or_default().is_empty())
-                        .label("清空输入")
-                        .on_click(cx.listener(|s, _, _, cx| s.set("/pdu_input", json!(""), cx))),
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .text_size(px(12.))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(p.foreground)
+                                        .child("完整 PDU"),
+                                )
+                                .child(dp_tool_btn(
+                                    "clear-sms",
+                                    "清空",
+                                    Some("icons/trash.svg"),
+                                    24.,
+                                    9.,
+                                    false,
+                                    true,
+                                    empty,
+                                    p,
+                                    cx.listener(|s, _, _, cx| s.set("/pdu_input", json!(""), cx)),
+                                )),
+                        )
+                        .child(
+                            dp_white_area(&self.areas["/pdu_input"], Some(88.), false, false, p)
+                                .font_family("Consolas"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(p.muted_foreground)
+                                .child("支持 PDU 模式的 +CMGR / +CMT / +CMGL 返回内容；可粘贴多段长短信一起解析。"),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(dp_soft_action_btn(
+                            "dp-run",
+                            if busy { "解析中…" } else { "解析" },
+                            None,
+                            32.,
+                            16.,
+                            busy,
+                            p,
+                            cx.listener(|s, _, w, cx| s.run(w, cx)),
+                        ))
+                        .when(stale, |el| {
+                            el.child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(p.warning)
+                                    .child("已过期 · 输入已改，请重新解析"),
+                            )
+                        }),
                 );
         }
-        let vp = cfg["validity_period"].as_i64();
-        let label = vp
-            .and_then(|n| u8::try_from(n).ok())
-            .map(neoserial_core::dataproc::sms_pdu::relative_validity)
-            .unwrap_or_default();
+
         let more_open = self.sms_more_open;
-        form = form
+        col = col
             .child(
-                line()
-                    .child("接收号码")
-                    .child(self.field("/recipient", 180.))
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
                     .child(
-                        Button::new("sms-more-toggle")
-                            .xsmall()
-                            .label(if more_open {
-                                "▾ 收起更多参数"
-                            } else {
-                                "▸ 更多参数（SMSC/编码/有效期）"
-                            })
-                            .on_click(cx.listener(|s, _, _, cx| {
-                                s.sms_more_open = !s.sms_more_open;
-                                cx.notify();
-                            })),
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(p.foreground)
+                                    .child("接收号码"),
+                            )
+                            .child(
+                                dp_white_input(&self.fields["/recipient"], false, false, p)
+                                    .flex_1()
+                                    .min_w_0(),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(p.foreground)
+                                    .child("短信编码"),
+                            )
+                            .child(self.selects["sms_enc"].clone())
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(p.muted_foreground)
+                                    .child("自动优先 GSM 7-bit"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(p.foreground)
+                            .child("短信正文"),
+                    )
+                    .child(
+                        dp_white_area(&self.areas["/text"], Some(72.), false, false, p)
+                            .font_family("Consolas"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .id("sms-more-toggle")
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .self_start()
+                                    .text_size(px(12.))
+                                    .text_color(p.muted_foreground)
+                                    .cursor(CursorStyle::PointingHand)
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|s, _, _, cx| {
+                                            s.sms_more_open = !s.sms_more_open;
+                                            cx.notify();
+                                        }),
+                                    )
+                                    .child(neo_icon(
+                                        if more_open {
+                                            "icons/chevron-down.svg"
+                                        } else {
+                                            "icons/chevron-right.svg"
+                                        },
+                                        12.0,
+                                        p.muted_foreground,
+                                    ))
+                                    .child("更多参数"),
+                            )
+                            .when(more_open, |el| {
+                                el.child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(8.))
+                                        .mt(px(8.))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_row()
+                                                .items_center()
+                                                .gap(px(8.))
+                                                .child(
+                                                    div()
+                                                        .text_size(px(12.))
+                                                        .text_color(p.foreground)
+                                                        .child("有效期"),
+                                                )
+                                                .child(self.selects["sms_vp"].clone()),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(11.))
+                                                .text_color(p.muted_foreground)
+                                                .child("从短信中心收到短信时起计算；不指定时不携带有效期字段。"),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_row()
+                                                .items_center()
+                                                .gap(px(8.))
+                                                .child(
+                                                    div()
+                                                        .text_size(px(12.))
+                                                        .text_color(p.foreground)
+                                                        .child("短信中心"),
+                                                )
+                                                .child(
+                                                    dp_white_input(
+                                                        &self.fields["/smsc"],
+                                                        false,
+                                                        false,
+                                                        p,
+                                                    )
+                                                    .flex_1()
+                                                    .min_w_0(),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_row()
+                                                .flex_wrap()
+                                                .items_center()
+                                                .gap(px(8.))
+                                                .child(
+                                                    div()
+                                                        .text_size(px(12.))
+                                                        .text_color(p.foreground)
+                                                        .child("长短信参考号"),
+                                                )
+                                                .child(
+                                                    dp_white_input(
+                                                        &self.fields["/reference"],
+                                                        false,
+                                                        false,
+                                                        p,
+                                                    )
+                                                    .w(px(80.)),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_size(px(11.))
+                                                        .text_color(p.muted_foreground)
+                                                        .child("0–255，同一条短信各段共用；不同长短信请更换。"),
+                                                ),
+                                        )
+                                        .child(
+                                            div().flex().flex_row().child(dp_tool_btn(
+                                                "restore-tool",
+                                                "恢复默认参数",
+                                                Some("icons/rotate-ccw.svg"),
+                                                24.,
+                                                9.,
+                                                false,
+                                                false,
+                                                false,
+                                                p,
+                                                cx.listener(|s, _, _, cx| {
+                                                    s.restore_defaults(true, cx)
+                                                }),
+                                            )),
+                                        ),
+                                )
+                            }),
                     ),
             )
-            .when(more_open, |el| {
-                el.child(
-                    line()
-                        .child("短信中心")
-                        .child(self.field("/smsc", 160.))
-                        .child("参考号")
-                        .child(self.field("/reference", 74.)),
-                )
-                .child(self.choices("/encoding", SMS_ENCODINGS, cx))
-                .child(
-                    line()
-                        .child("有效期 TP-VP")
-                        .child(self.field("/validity_period", 96.))
-                        .child(hint(label, cx)),
-                )
-                .child(
-                    line().children(
-                        [
-                            (None, "不指定"),
-                            (Some(11), "1h"),
-                            (Some(71), "6h"),
-                            (Some(143), "12h"),
-                            (Some(167), "1 天"),
-                            (Some(168), "2 天"),
-                            (Some(170), "4 天"),
-                            (Some(173), "7 天"),
-                            (Some(196), "30 天"),
-                        ]
-                        .into_iter()
-                        .enumerate()
-                        .map(|(i, (n, label))| {
-                            Button::new(("vp", i))
-                                .xsmall()
-                                .when(vp == n, |b| b.primary())
-                                .label(label)
-                                .on_click(cx.listener(move |s, _, _, cx| {
-                                    s.set("/validity_period", json!(n), cx)
-                                }))
-                        }),
-                    ),
-                )
-                .child(self.defaults(cx))
-            })
-            .child(self.area("/text", 94.))
-            .child(hint(
-                "CMGS 长度不含短信中心地址部分。PDU 在模组输入提示符后以文本字符输入。",
-                cx,
-            ));
-        form
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(dp_soft_action_btn(
+                        "dp-run",
+                        if busy { "生成中…" } else { "生成" },
+                        None,
+                        32.,
+                        16.,
+                        busy,
+                        p,
+                        cx.listener(|s, _, w, cx| s.run(w, cx)),
+                    ))
+                    .when(stale, |el| {
+                        el.child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(p.warning)
+                                .child("已过期 · 输入已改，请重新生成"),
+                        )
+                    }),
+            );
+        col
     }
 
     fn save_prefs(&mut self, patch: Value, cx: &mut Context<Self>) {
         let core = self.hub.read(cx).core.clone();
-        let job = core
-            .runtime
-            .clone()
-            .spawn(neoserial_core::services::config::patch_settings(
-                core,
-                json!({"ui":patch}),
-            ));
+        let rt = core.runtime.clone();
+        let job = rt.spawn(neoserial_core::services::config::patch_settings(
+            core,
+            json!({"ui": patch}),
+        ));
         self.saving = true;
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -598,9 +1565,15 @@ impl DataPanel {
         })
         .detach();
     }
+
     pub(super) fn preferences(&self, cx: &Context<Self>) -> Div {
+        let p = &NeoThemeState::global(cx).palette;
         let ui = &self.hub.read(cx).settings.ui;
-        let mut form = stack().child(hint("选中项可见。隐藏不会清空草稿，基础选项始终保留。", cx));
+        let mut form = div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(field_label("选中项可见。隐藏不会清空草稿，基础选项始终保留。", p));
         for (title, path, key, items) in [
             (
                 "工具",
@@ -627,26 +1600,31 @@ impl DataPanel {
             ("编解码方式", "/operation", "hidden_codec_operations", OPS),
         ] {
             let excluded = hidden(path, ui);
-            form = form
-                .child(title)
-                .child(line().children(items.iter().map(|&(id, label)| {
-                    let fixed = matches!(id, "content" | "none" | "text_to_hex" | "hex_to_text");
-                    let visible = ui_model::available(excluded, id);
-                    Button::new(SharedString::from(format!("pref-{key}-{id}")))
-                        .small()
-                        .label(label)
-                        .when(visible, |b| b.primary())
-                        .disabled(fixed || self.saving)
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            let mut next = hidden(path, &s.hub.read(cx).settings.ui).to_vec();
-                            if visible {
-                                next.push(id.into());
-                            } else {
-                                next.retain(|x| x != id);
-                            }
-                            s.save_prefs(json!({(key):next}), cx);
-                        }))
-                })));
+            form = form.child(div().text_size(px(12.)).text_color(p.foreground).child(title)).child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .gap(px(6.))
+                    .children(items.iter().map(|&(id, label)| {
+                        let fixed = matches!(id, "content" | "none" | "text_to_hex" | "hex_to_text");
+                        let visible = ui_model::available(excluded, id);
+                        Button::new(SharedString::from(format!("pref-{key}-{id}")))
+                            .small()
+                            .label(label)
+                            .when(visible, |b| b.primary())
+                            .disabled(fixed || self.saving)
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                let mut next = hidden(path, &s.hub.read(cx).settings.ui).to_vec();
+                                if visible {
+                                    next.push(id.into());
+                                } else {
+                                    next.retain(|x| x != id);
+                                }
+                                s.save_prefs(json!({(key): next}), cx);
+                            }))
+                    })),
+            );
         }
         form
     }

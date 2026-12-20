@@ -1,11 +1,9 @@
-//! 4 套内置主题预设 + 自定义 14 色/圆角派生引擎 + JSON 主题文件导入导出。
+//! 四套内置主题预设，兼容旧配置中的自定义配色和圆角。
 //!
 //! 统一采用原 `src/app.css` 中通过 WCAG AA（对比度 >= 4.5）验收的色板作为唯一真相，
 //! 同步修复原 `customTheme.ts` 中 `preset-2`/`preset-4` 与 `app.css` 的轻微色值及圆角偏差。
 
 use std::collections::HashMap;
-
-use serde::{Deserialize, Serialize};
 
 /// 通用 RGBA 颜色（0.0..=1.0，与 GPUI `Rgba` / `Hsla` 无损转换）。
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -81,24 +79,6 @@ impl ThemePreset {
         }
     }
 }
-
-/// 用户可编辑的 14 项颜色字段元信息（key 与 `settings.json` / 导出 JSON 完全一致）。
-pub const CUSTOM_THEME_FIELDS: &[(&str, &str)] = &[
-    ("background", "主背景"),
-    ("background-elevated", "卡片背景"),
-    ("background-input", "输入框背景"),
-    ("background-data", "日志区背景"),
-    ("background-deep", "深层背景"),
-    ("foreground", "正文文字"),
-    ("foreground-secondary", "次要文字"),
-    ("muted-foreground", "弱化文字"),
-    ("primary", "主色调"),
-    ("rx", "接收 Rx"),
-    ("tx", "发送 Tx"),
-    ("error", "错误色"),
-    ("warning", "警告色"),
-    ("border", "边框"),
-];
 
 pub const DEFAULT_RADIUS: u8 = 8;
 
@@ -194,26 +174,6 @@ impl CustomThemePalette {
                 radius: DEFAULT_RADIUS,
             },
         }
-    }
-
-    pub fn to_vars_map(&self) -> HashMap<String, String> {
-        let mut m = HashMap::with_capacity(15);
-        m.insert("background".into(), self.background.clone());
-        m.insert("background-elevated".into(), self.background_elevated.clone());
-        m.insert("background-input".into(), self.background_input.clone());
-        m.insert("background-data".into(), self.background_data.clone());
-        m.insert("background-deep".into(), self.background_deep.clone());
-        m.insert("foreground".into(), self.foreground.clone());
-        m.insert("foreground-secondary".into(), self.foreground_secondary.clone());
-        m.insert("muted-foreground".into(), self.muted_foreground.clone());
-        m.insert("primary".into(), self.primary.clone());
-        m.insert("rx".into(), self.rx.clone());
-        m.insert("tx".into(), self.tx.clone());
-        m.insert("error".into(), self.error.clone());
-        m.insert("warning".into(), self.warning.clone());
-        m.insert("border".into(), self.border.clone());
-        m.insert("radius".into(), self.radius.to_string());
-        m
     }
 }
 
@@ -351,7 +311,7 @@ pub fn contrast_ratio(hex_a: &str, hex_b: &str) -> f64 {
     (hi + 0.05) / (lo + 0.05)
 }
 
-/// 把用户保存或导入的残缺自定义色表合并到默认底稿上，不改写用户已保存的合法颜色。
+/// 把旧配置的残缺自定义色表合并到默认底稿上，不改写用户已保存的合法颜色。
 pub fn normalize_custom_theme(raw: Option<&HashMap<String, String>>) -> CustomThemePalette {
     let mut base = CustomThemePalette::preset(ThemePreset::Preset1);
     let Some(map) = raw else {
@@ -456,56 +416,6 @@ pub fn derive_theme(p: &CustomThemePalette) -> ResolvedNeoTheme {
     }
 }
 
-/// 导出主题 JSON 结构（与旧版 `buildThemeFile` 100% 兼容）。
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct ThemeFile {
-    #[serde(rename = "neoserialTheme")]
-    pub neoserial_theme: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    pub vars: HashMap<String, String>,
-}
-
-pub fn build_theme_file(palette: &CustomThemePalette, name: Option<&str>) -> ThemeFile {
-    ThemeFile {
-        neoserial_theme: 1,
-        name: Some(
-            name.filter(|s| !s.trim().is_empty())
-                .unwrap_or("自定义主题")
-                .to_string(),
-        ),
-        vars: palette.to_vars_map(),
-    }
-}
-
-/// 解析导入的主题 JSON（兼容完整 `ThemeFile` 与裸 `vars` 对象；至少需包含 1 个合法颜色字段）。
-pub fn parse_theme_file(raw: &serde_json::Value) -> Option<CustomThemePalette> {
-    let obj = raw.as_object()?;
-    let vars_obj = obj
-        .get("vars")
-        .and_then(|v| v.as_object())
-        .unwrap_or(obj);
-
-    let mut map = HashMap::new();
-    for (k, v) in vars_obj {
-        if let Some(s) = v.as_str() {
-            map.insert(k.clone(), s.to_string());
-        } else if let Some(n) = v.as_i64() {
-            if k == "radius" {
-                map.insert(k.clone(), n.to_string());
-            }
-        }
-    }
-
-    let has_any = CUSTOM_THEME_FIELDS
-        .iter()
-        .any(|(k, _)| map.get(*k).is_some_and(|v| is_hex_color(v)));
-    if !has_any {
-        return None;
-    }
-    Some(normalize_custom_theme(Some(&map)))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -557,21 +467,20 @@ mod tests {
     }
 
     #[test]
-    fn theme_file_roundtrip_and_raw_vars_import() {
-        let p3 = CustomThemePalette::preset(ThemePreset::Preset3);
-        let file = build_theme_file(&p3, Some("夜间主题"));
-        let val = serde_json::to_value(&file).unwrap();
-        let parsed = parse_theme_file(&val).unwrap();
-        assert_eq!(parsed, p3);
-        assert!(derive_theme(&parsed).is_dark);
-
-        // 兼容裸 vars 对象
-        let bare = serde_json::json!({ "background": "#112233", "radius": 12 });
-        let bare_parsed = parse_theme_file(&bare).unwrap();
-        assert_eq!(bare_parsed.background, "#112233");
-        assert_eq!(bare_parsed.radius, 12);
-
-        // 无合法颜色字段应拒绝
-        assert!(parse_theme_file(&serde_json::json!({ "foo": "bar" })).is_none());
+    fn legacy_custom_theme_still_resolves_from_settings() {
+        let vars = HashMap::from([
+            ("background".into(), "#112233".into()),
+            ("primary".into(), "#416AC7".into()),
+            ("radius".into(), "12".into()),
+        ]);
+        let theme = resolve_theme("custom", Some(&vars));
+        assert!(theme.is_dark);
+        assert_eq!(theme.primary, ThemeRgba::from_hex("#416AC7").unwrap());
+        for preset in ThemePreset::ALL {
+            assert_eq!(
+                resolve_theme(preset.key(), Some(&vars)),
+                resolve_theme(preset.key(), None)
+            );
+        }
     }
 }

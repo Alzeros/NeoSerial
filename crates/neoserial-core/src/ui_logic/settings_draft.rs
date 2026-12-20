@@ -66,15 +66,6 @@ impl SettingsDraft {
         }
     }
 
-    /// 主题编辑器独立保存后，设置窗中的旧主题草稿不能再覆盖这次保存。
-    pub fn accept_theme(&mut self, settings: &Settings) {
-        for key in ["theme", "custom_theme"] {
-            let value = &json!(settings.presets)[key];
-            self.base["presets"][key] = value.clone();
-            self.current["presets"][key] = value.clone();
-        }
-    }
-
     /// 只预览可逆的显示项，日志缓存缩容、自动连接和后台服务必须等应用后生效。
     pub fn preview(&self) -> Value {
         let patch = self.patch();
@@ -95,10 +86,8 @@ impl SettingsDraft {
                 out["ui"][key] = value.clone();
             }
         }
-        for key in ["theme", "custom_theme"] {
-            if let Some(value) = patch["presets"].get(key) {
-                out["presets"][key] = value.clone();
-            }
+        if let Some(theme) = patch["presets"].get("theme") {
+            out["presets"]["theme"] = theme.clone();
         }
         out
     }
@@ -167,21 +156,19 @@ mod tests {
     }
 
     #[test]
-    fn preview_is_reversible_and_independent_of_theme_commits() {
+    fn preview_only_includes_reversible_ui_and_preset_changes() {
         let s = Settings::default_settings();
         let mut edit = SettingsDraft::new(&s);
         edit.current["ui"]["ring_buffer_capacity"] = json!(1000);
         edit.current["ui"]["log_font_size"] = json!(17);
         edit.current["presets"]["theme"] = json!("preset-2");
-        edit.accept_theme(
-            &s.apply_patch(&json!({"presets":{"theme":"custom","custom_theme":{"rx":"#123456"}}}))
-                .unwrap(),
-        );
-        assert_eq!(edit.preview(), json!({"ui":{"log_font_size":17}}));
         assert_eq!(
-            edit.patch(),
-            json!({"ui":{"log_font_size":17,"ring_buffer_capacity":1000}})
+            edit.preview(),
+            json!({"ui":{"log_font_size":17}, "presets":{"theme":"preset-2"}})
         );
+        assert_eq!(edit.patch()["ui"]["ring_buffer_capacity"], 1000);
+        edit.current["presets"]["theme"] = json!(s.presets.theme);
+        assert_eq!(edit.preview(), json!({"ui":{"log_font_size":17}}));
     }
 
     #[test]

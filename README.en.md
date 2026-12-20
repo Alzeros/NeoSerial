@@ -34,7 +34,7 @@
 - **Quick commands and script sequences**: multi-page command tables with per-row delays, looping, drag-to-reorder and JSON import/export.
 - **Data tools**: frame builder (automatic length and CRC/SUM/XOR checksums), codec (GBK/UTF-8/UTF-16, Base64, escaped text), SMS PDU decoding and encoding.
 - **AT command suggestions**: hooks up to a knowledge base and suggests commands from module manuals as you type, with syntax, parameter tables and examples. Without a knowledge base it suggests from your send history only.
-- **Everyday details**: HEX/ASCII display, timestamps, error keyword highlighting, log search, file sending, log-to-file, CTS/DSR indicators, theme editor, auto update.
+- **Everyday details**: HEX/ASCII display, timestamps, error keyword highlighting, log search, file sending, log-to-file, CTS/DSR indicators, preset themes, auto update.
 
 ## Download
 
@@ -63,7 +63,7 @@ NeoSerial is **single-instance**: launching it again just brings the existing wi
 
 - Parameters: port, baud rate (add custom presets via "Add… (添加…)" in the dropdown), data bits 5–8, parity None/Odd/Even, stop bits 1/2, flow control None/Software/Hardware.
 - The port dropdown shows friendly device names (via SetupAPI, non-USB ports included). The list is de-duplicated and COM names are normalized. While disconnected, it polls for hot-plugged ports every 2 seconds.
-- The connect button's dropdown offers an **Auto reconnect (自动重连)** checkbox, off by default and limited to the current window/run. Checking it selects the connection mode; pressing **Connect** binds the current port and serial parameters and starts connecting. It waits for that port after a disconnect and retries quietly when missing or busy without taking over GUI/MCP connections. Read interruptions on that port use the waiting/connecting status instead of error banners, with the cause retained in diagnostics; failed sends and other operation errors still report normally. Manual disconnect stops retries but keeps the checkbox selected until **Connect** is pressed again. Unchecking stops retries while keeping an established connection open; closing the window clears the option. Reconnection never replays commands, sequences or file transfers.
+- The connect button's dropdown offers an **Auto reconnect (自动重连)** checkbox, off by default and limited to the current window/run. Checking it selects the connection mode; pressing **Connect** binds the current port and serial parameters and starts connecting. It waits for that port after a disconnect and retries quietly when missing or busy without taking over GUI/MCP connections. Read interruptions on that port use the waiting/connecting status instead of error banners, and GPUI keeps the error category and port in memory for the current session’s diagnostic report. Failed sends and other operation errors still report normally. Manual disconnect stops retries but keeps the checkbox selected until **Connect** is pressed again. Unchecking stops retries while keeping an established connection open; closing the window clears the option. Reconnection never replays commands, sequences or file transfers.
 - If a port is already open in another window, a hint appears below the connect button.
 - Sending: ASCII / HEX, optional CRLF, and **Send Ctrl-Z** (0x1A, used to end input in SMS text mode).
 - **Full-width punctuation to half-width** (Settings → General → Send processing / 设置 → 通用 → 发送处理): converts `？，：（）` etc. to ASCII before sending, leaving quoted text untouched. Applies to the input box and quick commands only; MCP sends are passed through as-is.
@@ -97,6 +97,13 @@ Connection, send, sequence, configuration and file-logging failures appear as di
 - Create/overwrite a file or append to the same one; optionally include sent data.
 - Non-printable bytes are written as `\xHH`. The default location is `logs\` under the cache directory.
 - Logging is global: all connections write to the same file, and starting/stopping in any window syncs to the others.
+
+### Application diagnostics (Rust + GPUI)
+
+Choose **Settings → About → Export diagnostics** or use the tray menu to save a local JSON report. It includes system, GPU and display information, selected settings, serial connection details and byte counts, MCP server status, recent errors and crash records.
+
+- Export before restarting if possible. The last 16 critical errors are kept in memory. On a crash, NeoSerial attempts to save a Rust panic backtrace or Windows exception details under `diagnostics\panics\` in the cache directory. It retains up to 20 JSON records.
+- The report excludes serial traffic, MCP call records, credentials and old rotating logs. Nothing is uploaded automatically. Review error messages for sensitive information before sharing.
 
 ### Quick commands and script sequences
 
@@ -143,7 +150,7 @@ This needs a knowledge base service that serves a "manual AT command index" (HTT
 
 ### Appearance
 
-- 4 preset themes (3 light, 1 dark) plus a custom theme editor: edit colors by category, preview live in the main window, hover to highlight the affected area, import/export JSON.
+- Four presets (three light and one dark) with live preview. GPUI loads existing custom colors. Applying a preset keeps those colors in the settings file, but you cannot switch back in the UI. Only the Tauri version includes the theme editor and JSON import/export.
 - Frameless window with a custom title bar (new window, always on top, collapse side panel, settings), custom context menus and dropdowns.
 
 ### Auto update
@@ -269,13 +276,13 @@ Data lives in two places: the **config directory** (default `%APPDATA%\neoserial
 | `kb-credential.dat` | config | Knowledge base API key, encrypted with the current Windows user's DPAPI |
 | `command-index.json` | cache | Manual command cache, rebuildable by refreshing |
 | `logs\` | cache | Default log file location |
-| `diagnostics\` | cache | Automatically retained frontend diagnostic logs, independent of serial log files |
+| `diagnostics\` | cache | Crash reports in GPUI or frontend diagnostic logs in Tauri, separate from serial log files |
 | `mcp-registry.json` | **fixed** `%APPDATA%\neoserial` | MCP port and open ports, for agents to discover the instance |
 
 - **Portable mode**: put an empty file `neoserial.portable` next to the exe and config, cache and WebView2 data all go to `<exe folder>\data`. The `NEOSERIAL_DATA_DIR` environment variable does the same with higher priority. Both are read at startup only; existing data is not moved automatically.
 - **The registry does not move with portable mode**: it is the agreed location for agents to find the instance. Entries carry a heartbeat and readers check freshness, so a copy roamed to another machine cannot mislead an agent.
 - A corrupted config file is renamed to `.bad` as a backup and defaults are used. Files are written to a temp file first and then renamed, so a power loss never leaves half a JSON file.
-- When several windows, an agent and the theme editor change settings at once, each submits only the fields it changed, so they don't overwrite each other.
+- When several windows and an agent change settings at once, each submits only the fields it changed, so they don't overwrite each other.
 
 ## Development
 

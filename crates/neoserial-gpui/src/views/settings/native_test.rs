@@ -1,4 +1,4 @@
-//! 三个串口窗口 + 设置窗口 + 主题编辑器，全部使用独立临时数据根和虚拟端口。
+//! 三个串口窗口 + 设置窗口，全部使用独立临时数据根和虚拟端口。
 use super::*;
 use crate::views::SerialWindow;
 use gpui_kit::gpui::{AsyncApp, Focusable as _, Keystroke};
@@ -72,6 +72,11 @@ fn m07_native_windows() {
     let paths = StoragePaths::isolated(root.clone());
     let mut initial = Settings::default_settings();
     initial.command_index.auto_refresh = false;
+    initial.presets.theme = "custom".into();
+    initial
+        .presets
+        .custom_theme
+        .insert("primary".into(), "#416AC7".into());
     initial.save_to(&paths.settings_file()).unwrap();
     let done = Arc::new(AtomicBool::new(false));
     let finished = done.clone();
@@ -87,9 +92,11 @@ fn m07_native_windows() {
             }
             let targets = connection::get_mcp_only_connections(&core).unwrap();
             let create = |name: &'static str, target, cx: &mut App| {
-                gpui_kit::open_window(options("M07", 1240., cx), cx, move |w, cx| {
-                    cx.new(|cx| SerialWindow::new(name.into(), target, w, cx))
-                })
+                gpui_kit::open_window(
+                    options("M07", 1240., 682., 760., 530., cx),
+                    cx,
+                    move |w, cx| cx.new(|cx| SerialWindow::new(name.into(), target, w, cx)),
+                )
             };
             let a = create("main", Some(targets[0].clone()), cx);
             let b = create("win-1", Some(targets[1].clone()), cx);
@@ -156,46 +163,24 @@ fn m07_native_windows() {
                 }
                 ws.update(cx, |_, _, cx| {
                     s.update(cx, |d, cx| {
+                        assert_eq!(NeoThemeState::global(cx).active_key, "custom");
+                        assert_eq!(NeoThemeState::global(cx).custom_vars["primary"], "#416AC7");
                         d.set("/ui/log_font_size", json!(18), cx);
                         d.set("/presets/theme", json!("preset-3"), cx);
-                        open_editor(cx);
-                        open_editor(cx);
                     })
                 })
                 .unwrap();
-                wait(cx, |cx| cx.global::<Panels>().editor.is_some()).await;
-                let (we, weak) = cx.update(|cx| cx.global::<Panels>().editor.clone().unwrap());
-                let e = weak.upgrade().unwrap();
-                we.update(cx, |_, w, cx| {
-                    assert_eq!(cx.windows().len(), 5);
+                ws.update(cx, |_, w, cx| {
+                    assert_eq!(cx.windows().len(), 4);
                     for serial in [&a, &b, &c] {
                         assert_eq!(serial.read(cx).log_view.read(cx).options.font_size, 18.);
                     }
+                    assert_eq!(NeoThemeState::global(cx).active_key, "preset-3");
                     assert_eq!(core.settings.lock().unwrap().ui.log_font_size, 14);
+                    assert_eq!(core.settings.lock().unwrap().presets.theme, "custom");
                     w.draw(cx).clear(cx);
-                    e.update(cx, |d, cx| {
-                        d.change("primary", "#416AC7", w, cx);
-                        d.save(cx);
-                    });
                 })
                 .unwrap();
-                wait(cx, |cx| !e.read(cx).saving).await;
-                we.update(cx, |_, w, cx| {
-                    assert_eq!(
-                        core.settings.lock().unwrap().presets.custom_theme["primary"],
-                        "#416AC7"
-                    );
-                    e.update(cx, |d, cx| d.change("primary", "#33AAFF", w, cx));
-                    assert_eq!(NeoThemeState::global(cx).custom_vars["primary"], "#33AAFF");
-                    set_highlight_zone(Some(crate::theme::ThemeHighlightZone::Data), cx);
-                    w.remove_window();
-                })
-                .unwrap();
-                wait(cx, |cx| cx.global::<Panels>().editor.is_none()).await;
-                cx.update(|cx| {
-                    assert_eq!(NeoThemeState::global(cx).custom_vars["primary"], "#416AC7");
-                    assert!(NeoThemeState::global(cx).highlight_zone.is_none());
-                });
                 config::patch_settings_impl(
                     &core,
                     &json!({"last_port":"COM19","ui":{"log_send":false}}),
@@ -218,12 +203,17 @@ fn m07_native_windows() {
                     assert_eq!(saved.ui.log_font_size, 18);
                     assert_eq!(saved.last_port, "COM19");
                     assert!(!saved.ui.log_send);
-                    assert_eq!(saved.presets.theme, "custom");
+                    assert_eq!(saved.presets.theme, "preset-3");
+                    assert_eq!(saved.presets.custom_theme["primary"], "#416AC7");
+                    drop(saved);
+                    s.update(cx, |d, cx| d.set("/presets/theme", json!("preset-2"), cx));
+                    assert_eq!(NeoThemeState::global(cx).active_key, "preset-2");
                     w.remove_window();
                 })
                 .unwrap();
                 wait(cx, |cx| cx.global::<Panels>().settings.is_none()).await;
                 wb.update(cx, |_, w, cx| {
+                    assert_eq!(NeoThemeState::global(cx).active_key, "preset-3");
                     assert_eq!(b.read(cx).log_view.read(cx).options.font_size, 18.);
                     assert!(b.update(cx, |view, cx| view.request_close(false, w, cx)));
                     w.remove_window();

@@ -1,17 +1,12 @@
 //! NeoSerial GPUI 主题引擎：将 `neoserial-core::ui_logic::theme` 映射到 GPUI `Hsla` 与 `gpui-component::Theme`。
 //!
-//! 支持：
-//! - 4 套 WCAG AA 预设主题（暖白青 / 雾灰松 / 深海夜航 / 暖砂陶）+ 自定义 14 色主题实时无闪烁热切换；
-//! - 主题编辑器内存级实时预览（不落盘即可预览，取消即回滚）；
-//! - 主题编辑器悬停色项时主窗口对应区域高亮（零跨进程 IPC）。
+//! 支持四套内置预设，并兼容旧配置中保存的自定义配色。
 
 use std::collections::HashMap;
 
 use gpui_kit::component::{Theme, ThemeMode};
-use gpui_kit::gpui::{App, Global, Hsla, Rgba, px};
-use neoserial_core::ui_logic::theme::{
-    CustomThemePalette, ResolvedNeoTheme, ThemePreset, ThemeRgba, derive_theme, resolve_theme,
-};
+use gpui_kit::gpui::{px, App, Global, Hsla, Rgba};
+use neoserial_core::ui_logic::theme::{resolve_theme, ResolvedNeoTheme, ThemePreset, ThemeRgba};
 
 #[inline]
 pub fn to_hsla(c: ThemeRgba) -> Hsla {
@@ -21,25 +16,6 @@ pub fn to_hsla(c: ThemeRgba) -> Hsla {
         b: c.b,
         a: c.a,
     })
-}
-
-/// 主题编辑器悬停色项时，主窗口需要叠加高亮边框的目标区域。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ThemeHighlightZone {
-    Background,
-    Elevated,
-    Input,
-    Data,
-    Deep,
-    Foreground,
-    Secondary,
-    Muted,
-    Primary,
-    Rx,
-    Tx,
-    Error,
-    Warning,
-    Border,
 }
 
 /// 预转为 GPUI `Hsla` 的 NeoSerial 语义色板（render 期间 O(1) 读取）。
@@ -128,7 +104,6 @@ pub struct NeoThemeState {
     pub active_key: String,
     pub custom_vars: HashMap<String, String>,
     pub palette: NeoPalette,
-    pub highlight_zone: Option<ThemeHighlightZone>,
 }
 
 impl Global for NeoThemeState {}
@@ -153,9 +128,6 @@ pub fn apply_neo_theme(
         active_key: theme_key.to_string(),
         custom_vars: custom_vars.cloned().unwrap_or_default(),
         palette,
-        highlight_zone: cx
-            .try_global::<NeoThemeState>()
-            .and_then(|s| s.highlight_zone),
     };
     cx.set_global(state);
     cx.refresh_windows();
@@ -167,28 +139,6 @@ pub fn apply_preset(preset: ThemePreset, cx: &mut App) {
         .try_global::<NeoThemeState>()
         .map(|s| s.custom_vars.clone());
     apply_neo_theme(preset.key(), custom.as_ref(), cx);
-}
-
-/// 主题编辑器实时预览（只改内存渲染态，不改持久化 `active_key`）。
-pub fn preview_custom_palette(palette_cfg: &CustomThemePalette, cx: &mut App) {
-    let resolved = derive_theme(palette_cfg);
-    let palette = NeoPalette::from(&resolved);
-    sync_gpui_component_theme(&palette, cx);
-    if cx.has_global::<NeoThemeState>() {
-        cx.global_mut::<NeoThemeState>().palette = palette;
-    }
-    cx.refresh_windows();
-}
-
-/// 设置主题编辑器悬停高亮区域（零 IPC，直接重绘所有窗口）。
-pub fn set_highlight_zone(zone: Option<ThemeHighlightZone>, cx: &mut App) {
-    if cx.has_global::<NeoThemeState>() {
-        let state = cx.global_mut::<NeoThemeState>();
-        if state.highlight_zone != zone {
-            state.highlight_zone = zone;
-            cx.refresh_windows();
-        }
-    }
 }
 
 /// 将 `NeoPalette` 映射到 `gpui-component::Theme::global_mut(cx)`，确保所有内置控件颜色统一。

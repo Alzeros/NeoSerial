@@ -7,7 +7,6 @@ use neoserial_core::{
         connection::{self, WindowPort},
         send, sequence,
     },
-    ui_logic::theme::{build_theme_file, parse_theme_file, CustomThemePalette, ThemePreset},
     AppCore, CorePolicy, NoopEventSink, NoopHostBridge, StoragePaths,
 };
 use serde_json::json;
@@ -119,7 +118,7 @@ async fn disconnected_and_reassigned_windows_cannot_send_or_reset() {
 }
 
 #[tokio::test]
-async fn commit_validation_and_real_theme_files() {
+async fn commit_validation_and_preset_preserve_existing_custom_colors() {
     let core = core();
     for patch in [
         json!({"mcp":{"port":2}}),
@@ -132,21 +131,12 @@ async fn commit_validation_and_real_theme_files() {
             .is_err());
     }
     assert!(!core.paths.settings_file().exists());
-    for preset in ThemePreset::ALL {
-        let file = core
-            .paths
-            .config_dir
-            .join("theme.json")
-            .to_string_lossy()
-            .to_string();
-        let palette = CustomThemePalette::preset(preset);
-        let value = json!(build_theme_file(&palette, Some("导出测试")));
-        config::export_theme_file(file.clone(), value)
-            .await
-            .unwrap();
-        let imported = config::import_theme_file(file).await.unwrap();
-        assert_eq!(parse_theme_file(&imported).unwrap(), palette);
-    }
+    let legacy = json!({"primary":"#416AC7","radius":"12","future-color":"#123456"});
+    config::patch_settings_impl(
+        &core,
+        &json!({"presets":{"theme":"custom","custom_theme":legacy}}),
+    )
+    .unwrap();
     config::commit_dialog(
         core.clone(),
         json!({"presets":{"theme":"preset-2"},"ui":{"log_font_size":19}}),
@@ -157,6 +147,7 @@ async fn commit_validation_and_real_theme_files() {
     let saved = Settings::load_from(&core.paths.settings_file());
     assert_eq!(saved.ui.log_font_size, 19);
     assert_eq!(saved.presets.theme, "preset-2");
+    assert_eq!(json!(saved.presets.custom_theme), legacy);
     fs::remove_dir_all(&core.paths.config_dir).unwrap();
 }
 

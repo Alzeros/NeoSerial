@@ -1,5 +1,5 @@
 //! 串口主窗口：连接、日志、发送区、业务侧栏与辅助窗口入口。
-//! - 32px 无边框自定义 `TitleBar`（标题、版本、已连端口、4 主题快切、右侧栏开关、`+` 新建多窗与 MCP 连接接管菜单、原生窗口控制）
+//! - 32px 无边框自定义 `TitleBar`（标题、版本、已连端口、右侧栏开关、`+` 新建多窗与 MCP 连接接管菜单、原生窗口控制）
 //! - `ConnectionBar` + `SerialLogView`（含搜索栏/筛选诊断工具条/AI 引用） + `NotificationOverlay` + `BottomPanel` + 右侧 `McpCallLogView` + `StatusBar`
 //! - 订阅 `AppHub` 强类型事件，驱动 `WindowLogBackfill` 历史回填、200ms 防抖差异 `patch_settings`、跨窗口防回声同步与 MCP 实时活动摘要。
 
@@ -27,7 +27,7 @@ use neoserial_core::{GlobalEvent, WindowEvent};
 use crate::app_hub::{GlobalAppHub, HubNotification};
 use crate::components::neo_ui::neo_icon;
 use crate::components::NeoTitleBar;
-use crate::theme::{NeoThemeState, ThemeHighlightZone as Zone};
+use crate::theme::NeoThemeState;
 
 use super::bottom_panel::{BottomPanel, BottomPanelEvent};
 use super::command_detail::{CommandDetail, FillCommand};
@@ -995,7 +995,6 @@ impl Render for SerialWindow {
         let radius = px(p.radius);
         let radius_sm = px(p.radius_sm);
 
-        let _ = NeoThemeState::global(cx).active_key.clone();
         let port_display = self.current_port.clone();
         let mcp_only_conns = cx
             .global::<GlobalAppHub>()
@@ -1024,15 +1023,6 @@ impl Render for SerialWindow {
             || self.sidebar_tab == SidebarTab::Mcp;
         let updater_saving = hub_ref.updater_saving_pref;
         let updater_pref_err = hub_ref.updater_pref_error.clone();
-        let zone = NeoThemeState::global(cx).highlight_zone;
-        let mark = move || {
-            div()
-                .absolute()
-                .inset_0()
-                .border_2()
-                .border_color(primary)
-                .bg(primary.alpha(0.08))
-        };
         let takeover_open = self.takeover_menu_open && mcp_only_count > 0;
         let pinned = self.always_on_top;
 
@@ -1501,14 +1491,7 @@ impl Render for SerialWindow {
                                 div()
                                     .relative()
                                     .flex_shrink_0()
-                                    .child(self.connection_bar.clone())
-                                    .when(
-                                        matches!(
-                                            zone,
-                                            Some(Zone::Primary | Zone::Secondary | Zone::Elevated)
-                                        ),
-                                        |el| el.child(mark()),
-                                    ),
+                                    .child(self.connection_bar.clone()),
                             )
                             .when_some(self.shared_mode_warning.clone(), |el, msg| {
                                 el.child(
@@ -1536,40 +1519,19 @@ impl Render for SerialWindow {
                                     .flex()
                                     .flex_col()
                                     .child(self.log_view.clone())
-                                    .when(
-                                        matches!(
-                                            zone,
-                                            Some(
-                                                Zone::Data
-                                                    | Zone::Foreground
-                                                    | Zone::Rx
-                                                    | Zone::Tx
-                                                    | Zone::Error
-                                                    | Zone::Muted
-                                            )
-                                        ),
-                                        |el| el.child(mark()),
-                                    )
                                     .child(self.notifications.clone()),
                             )
                             .child(
                                 div()
                                     .relative()
                                     .flex_shrink_0()
-                                    .child(self.bottom_panel.clone())
-                                    .when(matches!(zone, Some(Zone::Input | Zone::Deep)), |el| {
-                                        el.child(mark())
-                                    }),
+                                    .child(self.bottom_panel.clone()),
                             )
                             .child(
                                 div()
                                     .relative()
                                     .flex_shrink_0()
-                                    .child(self.status_bar.clone())
-                                    .when(
-                                        matches!(zone, Some(Zone::Warning | Zone::Rx | Zone::Tx)),
-                                        |el| el.child(mark()),
-                                    ),
+                                    .child(self.status_bar.clone()),
                             ),
                     )
                     // 可拖拽分栏分隔条（对齐 App.svelte 拖拽调节右栏宽）
@@ -1711,11 +1673,7 @@ impl Render for SerialWindow {
                                 })
                                 .when(self.sidebar_tab == SidebarTab::Mcp, |el| {
                                     el.child(self.mcp_call_log.clone())
-                                })
-                                .when(
-                                    matches!(zone, Some(Zone::Elevated | Zone::Input | Zone::Deep)),
-                                    |el| el.child(mark()),
-                                ),
+                                }),
                         )
                     }),
             )
@@ -1730,7 +1688,7 @@ impl Render for SerialWindow {
                     if !text.is_empty() {
                         text.push('\n');
                     }
-                    text.push_str("尚未应用的设置或自定义主题修改将被放弃。");
+                    text.push_str("尚未应用的设置将被放弃。");
                 }
                 el.child(
                     div()
@@ -1845,9 +1803,6 @@ impl Render for SerialWindow {
                                 ),
                         ),
                 )
-            })
-            .when(matches!(zone, Some(Zone::Background | Zone::Border)), |el| {
-                el.child(mark())
             })
     }
 }

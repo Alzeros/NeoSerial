@@ -5,7 +5,7 @@ use crate::connection::is_detached_label;
 pub const APP_NAME: &str = "NeoSerial";
 const PORT_MENU_ID_PREFIX: &str = "tray-port:";
 
-/// 串口窗口 label：启动时的 `main` 与 `+` 号开的 `win-N`。设置窗、主题编辑器等辅助窗口不算。
+/// 串口窗口 label：启动时的 `main` 与 `+` 号开的 `win-N`。设置窗等辅助窗口不算。
 pub fn is_serial_window_label(label: &str) -> bool {
     label == "main" || label.starts_with("win-")
 }

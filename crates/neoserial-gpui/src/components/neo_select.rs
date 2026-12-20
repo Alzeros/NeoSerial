@@ -69,6 +69,7 @@ pub struct NeoSelect {
     hovered_idx: Option<usize>,
     footer_action: Option<String>,
     min_width: Pixels,
+    fill_width: bool,
     max_menu_height: Pixels,
 }
 
@@ -93,8 +94,15 @@ impl NeoSelect {
             hovered_idx: None,
             footer_action: None,
             min_width: px(120.0),
+            fill_width: false,
             max_menu_height: px(240.0),
         }
+    }
+
+    /// 让下拉框撑满父容器宽度（用于设置页表单行）。
+    pub fn fill_width(mut self) -> Self {
+        self.fill_width = true;
+        self
     }
 
     pub fn placeholder(mut self, text: impl Into<String>) -> Self {
@@ -185,11 +193,13 @@ impl Render for NeoSelect {
             .clone();
         let fh_click = fh.clone();
 
+        let fill_width = self.fill_width;
         div()
             .id(self.id.clone())
             .track_focus(&fh)
             .relative()
-            .w(self.min_width)
+            .when(fill_width, |el| el.w_full().min_w(self.min_width))
+            .when(!fill_width, |el| el.w(self.min_width))
             .on_key_down(cx.listener(|this: &mut Self, ev: &KeyDownEvent, _, cx| {
                 if this.disabled {
                     return;
@@ -342,6 +352,7 @@ impl Render for NeoSelect {
                         .id("neo-select-menu")
                         .absolute()
                         .left_0()
+                        .when(fill_width, |m| m.w_full())
                         .min_w(self.min_width.max(px(if footer.is_some() { 150.0 } else { 80.0 })))
                         .when(!open_upward, |m| m.top(px(36.0)))
                         .when(open_upward, |m| m.bottom(px(36.0)))

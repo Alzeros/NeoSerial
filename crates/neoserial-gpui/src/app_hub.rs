@@ -19,9 +19,7 @@ use gpui_kit::gpui::{
 };
 use neoserial_core::config::settings::{Settings, UiSettings};
 use neoserial_core::connection::is_detached_label;
-use neoserial_core::diagnostics::{
-    default_diagnostics_filename, DiagnosticsHub, DisplayDiagInfo, HostEnvironmentInfo,
-};
+use neoserial_core::diagnostics::{default_diagnostics_filename, DiagnosticsHub, DisplayDiagInfo};
 use neoserial_core::mcp::activity::McpActivityState;
 use neoserial_core::mcp::call_log::McpCallRecord;
 use neoserial_core::policy::tray::{
@@ -30,7 +28,6 @@ use neoserial_core::policy::tray::{
 use neoserial_core::services::connection::McpOnlyConn;
 use neoserial_core::services::logging::LoggingStatus;
 use neoserial_core::ui_logic::suggest::ManualIndex;
-use neoserial_core::ui_logic::theme::CustomThemePalette;
 use neoserial_core::ui_logic::updater::{
     self, DownloadProgress, ResolvedGpuiUpdate, UpdateAssetKind, UpdateChannelConfig,
 };
@@ -38,7 +35,6 @@ use neoserial_core::{
     cleanup_and_shutdown, start_background_services, AppCore, ChannelEventSink, CoreEvent,
     CorePolicy, GlobalEvent, HostBridge, StoragePaths, WindowEvent,
 };
-use serde_json::json;
 
 use crate::host::dialog::{FileFilter, SaveFileRequest};
 use crate::host::single_instance::SingleInstanceGuard;
@@ -74,16 +70,6 @@ impl GpuiHostBridge {
 
     pub fn live_window_count(&self) -> usize {
         self.live_windows.read().map(|s| s.len()).unwrap_or(0)
-    }
-
-    pub fn live_window_labels(&self) -> Vec<String> {
-        let mut labels: Vec<String> = self
-            .live_windows
-            .read()
-            .map(|s| s.iter().cloned().collect())
-            .unwrap_or_default();
-        labels.sort();
-        labels
     }
 
     pub fn background_mode_flag(&self) -> bool {
@@ -174,7 +160,6 @@ pub enum HubNotification {
     ScriptStatus,
     ManualReady,
     AppearanceChanged,
-    ThemeSaved,
     UpdaterChanged,
 }
 
@@ -187,7 +172,6 @@ pub struct AppHub {
     pub settings: Settings,
     preview: serde_json::Value,
     preview_ui: Option<UiSettings>,
-    pub editor_palette: Option<CustomThemePalette>,
     pub send_history: Vec<String>,
     pub scripts: ScriptDraft,
     pub manuals: ManualIndex,
@@ -205,7 +189,6 @@ pub struct AppHub {
     pub host_attached: bool,
     quit_requested: bool,
     last_background_mode: bool,
-    pub activation_count: u64,
     pub updater_config: UpdateChannelConfig,
     pub updater_state: UpdaterUiState,
     pub updater_release_notes: String,
@@ -239,20 +222,7 @@ impl AppHub {
         policy: CorePolicy,
         cx: &mut App,
     ) -> Result<Entity<Self>, String> {
-        let diagnostics = DiagnosticsHub::start(&paths.config_dir, &paths.local_dir);
-        diagnostics.record(
-            "info",
-            "app",
-            "app.bootstrap",
-            json!({
-                "version": env!("CARGO_PKG_VERSION"),
-                "dir_mode": paths.mode,
-                "mcp_enabled": policy.mcp_enabled,
-                "updates_enabled": policy.updates_enabled,
-                "auto_connect_enabled": policy.auto_connect_enabled,
-            }),
-        );
-
+        let diagnostics = DiagnosticsHub::new(&paths);
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .thread_name("neoserial-core-rt")
@@ -331,7 +301,6 @@ impl AppHub {
                 settings,
                 preview: serde_json::json!({}),
                 preview_ui: None,
-                editor_palette: None,
                 send_history,
                 scripts,
                 manuals: ManualIndex::default(),
@@ -349,7 +318,6 @@ impl AppHub {
                 host_attached: false,
                 quit_requested: false,
                 last_background_mode: initial_bg,
-                activation_count: 0,
                 updater_config: UpdateChannelConfig::default_gpui(),
                 updater_state: initial_updater_state,
                 updater_release_notes: initial_release_notes,
@@ -430,12 +398,7 @@ impl AppHub {
                     }));
                 }
                 Err(err) => {
-                    self.diagnostics.record(
-                        "warn",
-                        "tray",
-                        "tray.init_failed",
-                        json!({ "error": err }),
-                    );
+                    self.diagnostics.record_error("tray.init_failed", &err);
                 }
             }
         }
@@ -445,17 +408,6 @@ impl AppHub {
                 focus_any_or_create_serial_window(cx);
             });
         }
-
-        self.diagnostics.record(
-            "info",
-            "host",
-            "host.attached",
-            json!({
-                "tray_installed": self.tray.is_some(),
-                "tray_visible": self.tray_active(),
-                "updates_enabled": self.core.policy.updates_enabled,
-            }),
-        );
 
         self.schedule_automatic_update_check(cx);
     }
@@ -483,8 +435,6 @@ impl AppHub {
             return;
         }
         self.quit_requested = true;
-        self.diagnostics
-            .record("info", "host", "app.quit_requested", json!({}));
         cx.defer(|cx| {
             let hub = cx.global::<GlobalAppHub>().0.clone();
             hub.update(cx, |h, _| h.shutdown());
@@ -494,46 +444,37 @@ impl AppHub {
 
     fn handle_host_event(&mut self, event: HostEvent, cx: &mut Context<Self>) {
         match event {
-            HostEvent::ActivateFromSecondaryLaunch { args } => {
-                self.activation_count += 1;
-                self.diagnostics.record(
-                    "info",
-                    "single_instance",
-                    "single_instance.activated",
-                    json!({ "arg_count": args.len(), "activations": self.activation_count }),
-                );
-                cx.defer(|cx| focus_any_or_create_serial_window(cx));
-            }
-            HostEvent::TrayFocusOrCreate => {
-                self.diagnostics
-                    .record("info", "tray", "tray.left_click", json!({}));
+            HostEvent::ActivateFromSecondaryLaunch { .. } | HostEvent::TrayFocusOrCreate => {
                 cx.defer(|cx| focus_any_or_create_serial_window(cx));
             }
             HostEvent::TrayNewWindow => {
-                self.diagnostics
-                    .record("info", "tray", "tray.new_window", json!({}));
                 cx.defer(|cx| {
-                    let label = cx
-                        .global::<GlobalAppHub>()
-                        .0
-                        .read(cx)
-                        .next_window_label();
+                    let label = cx.global::<GlobalAppHub>().0.read(cx).next_window_label();
                     crate::views::serial_window::open_serial_window(label, cx);
                 });
             }
             HostEvent::TrayActivatePort(port) => {
-                self.diagnostics.record(
-                    "info",
-                    "tray",
-                    "tray.activate_port",
-                    json!({ "port": port }),
-                );
                 cx.defer(move |cx| activate_port_from_tray(&port, cx));
             }
             HostEvent::TrayExportDiagnostics => {
-                self.diagnostics
-                    .record("info", "tray", "tray.export_diagnostics", json!({}));
-                self.export_diagnostics_via_dialog(true, cx);
+                let export = self.export_diagnostics(cx);
+                cx.spawn(async move |this, cx| {
+                    let result = export.await;
+                    let _ = this.update(cx, |hub, cx| match result {
+                        Ok(Some(dest)) => {
+                            let name = dest.file_name().unwrap_or_default().to_string_lossy();
+                            hub.notify_system(
+                                "diag-export",
+                                "诊断文件已导出",
+                                &format!("已保存脱敏诊断报告：{name}"),
+                                cx,
+                            );
+                        }
+                        Ok(None) => {}
+                        Err(err) => hub.notify_system("diag-export", "导出诊断文件失败", &err, cx),
+                    });
+                })
+                .detach();
             }
             HostEvent::TrayQuit => {
                 self.request_quit(cx);
@@ -597,12 +538,6 @@ impl AppHub {
             .map(|c| c.keys().cloned().collect())
             .unwrap_or_default();
         let body = format_tray_hint_body(&ports);
-        self.diagnostics.record(
-            "info",
-            "tray",
-            "tray.first_hide_hint",
-            json!({ "connected_ports": ports.len() }),
-        );
         self.notify_system("tray-hint", "NeoSerial 仍在后台运行", &body, cx);
     }
 
@@ -620,66 +555,16 @@ impl AppHub {
         }
     }
 
-    /// 采集脱敏宿主环境信息（OS、PerMonitorV2 DPI、显示器缩放、DXGI 显卡/WARP、后台任务）。
-    pub fn collect_host_environment(&self, cx: &App) -> HostEnvironmentInfo {
-        let displays: Vec<DisplayDiagInfo> = cx
-            .displays()
-            .into_iter()
-            .enumerate()
-            .map(|(index, d)| {
-                let bounds = d.bounds();
-                DisplayDiagInfo {
-                    index,
-                    width: f32::from(bounds.size.width).round().max(0.0) as u32,
-                    height: f32::from(bounds.size.height).round().max(0.0) as u32,
-                    scale_factor: 0.0,
-                }
-            })
-            .collect();
-        let mut tasks = vec!["core-event-pump".to_string(), "diagnostics-writer".to_string()];
-        if self.tray.is_some() {
-            tasks.push("win32-tray-loop".into());
-        }
-        if self.single_instance.is_some() {
-            tasks.push("single-instance-pipe".into());
-        }
-        if self
-            .core
-            .mcp_port
-            .lock()
-            .ok()
-            .and_then(|p| *p)
-            .is_some()
-        {
-            tasks.push("mcp-http-server".into());
-        }
-        crate::host::sysinfo::collect_environment_info(
-            "gpui-dev",
-            &self.instance_id,
-            self.tray_active(),
-            displays,
-            tasks,
-        )
-    }
-
-    /// 弹出原生保存对话框并导出脱敏诊断包（供托盘零窗入口复用）。
-    pub fn export_diagnostics_via_dialog(
-        &self,
-        notify_os: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let env_info = self.collect_host_environment(cx);
-        let core = Arc::clone(&self.core);
-        let diagnostics = Arc::clone(&self.diagnostics);
-        let live_windows = self.host.live_window_labels();
-        let wakeups = self.event_wakeups;
-        let processed = self.events_processed;
-        let initial_dir = core.paths.local_dir.clone();
-        let _ = std::fs::create_dir_all(&initial_dir);
-
+    /// 设置窗口和托盘共用同一入口，确认保存后才采集显示器、GPU 和崩溃记录。
+    pub fn export_diagnostics(&self, cx: &mut App) -> Task<Result<Option<PathBuf>, String>> {
+        let core = self.core.clone();
+        let diagnostics = self.diagnostics.clone();
+        let host = self.host.clone();
+        let instance_id = self.instance_id.clone();
+        let tray_active = self.tray_active();
         let picker = crate::host::dialog::save_file_async(SaveFileRequest {
             title: "导出 NeoSerial 脱敏诊断文件".into(),
-            initial_dir: Some(initial_dir),
+            initial_dir: Some(core.paths.local_dir.clone()),
             default_name: Some(default_diagnostics_filename()),
             default_ext: Some("json".into()),
             filters: vec![
@@ -688,53 +573,51 @@ impl AppHub {
             ],
         });
 
-        cx.spawn(async move |this, cx| {
-            let picked = picker.recv().await.ok().and_then(|r| r.ok()).flatten();
-            let Some(mut dest) = picked else {
-                return;
+        cx.spawn(async move |cx| {
+            let Some(mut dest) = picker.recv().await.map_err(|e| e.to_string())?? else {
+                return Ok(None);
             };
             if dest.extension().is_none() {
                 dest.set_extension("json");
             }
-            let dest_for_work = dest.clone();
-            let core_work = Arc::clone(&core);
-            let res = core
-                .runtime
-                .spawn_blocking(move || {
-                    diagnostics.export_bundle(
-                        &dest_for_work,
-                        &core_work,
-                        &env_info,
-                        &live_windows,
-                        wakeups,
-                        processed,
-                    )
-                })
-                .await
-                .map_err(|e| format!("导出诊断任务异常: {e}"))
-                .and_then(|r| r);
-
-            if notify_os {
-                let _ = this.update(cx, |hub, cx| match res {
-                    Ok(()) => {
-                        let name = dest
-                            .file_name()
-                            .map(|s| s.to_string_lossy().to_string())
-                            .unwrap_or_else(|| "diagnostics.json".into());
-                        hub.notify_system(
-                            "diag-export",
-                            "诊断文件已导出",
-                            &format!("已保存脱敏诊断报告：{name}"),
-                            cx,
-                        );
-                    }
-                    Err(err) => {
-                        hub.notify_system("diag-export", "导出诊断文件失败", &err, cx);
-                    }
-                });
-            }
+            let displays = cx.update(|cx| {
+                // GPUI 只在窗口上提供缩放值。没有窗口的屏幕省略缩放值。
+                let mut scales = HashMap::new();
+                for handle in cx.windows() {
+                    let _ = handle.update(cx, |_, w, cx| {
+                        if let Some(display) = w.display(cx) {
+                            scales.insert(display.id(), w.scale_factor());
+                        }
+                    });
+                }
+                cx.displays()
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, d)| {
+                        let size = d.bounds().size;
+                        DisplayDiagInfo {
+                            index,
+                            width: f32::from(size.width).round() as u32,
+                            height: f32::from(size.height).round() as u32,
+                            scale_factor: scales.get(&d.id()).copied(),
+                        }
+                    })
+                    .collect()
+            });
+            let rt = core.runtime.clone();
+            rt.spawn_blocking(move || {
+                let env = crate::host::sysinfo::collect_environment_info(
+                    "gpui-dev",
+                    &instance_id,
+                    tray_active,
+                    displays,
+                );
+                diagnostics.export_bundle(&dest, &core, &env, host.live_window_count())?;
+                Ok(Some(dest))
+            })
+            .await
+            .map_err(|e| format!("导出诊断任务异常: {e}"))?
         })
-        .detach();
     }
 
     // -----------------------------------------------------------------------
@@ -784,8 +667,6 @@ impl AppHub {
         let cfg = self.updater_config.clone();
         let core = Arc::clone(&self.core);
         let epoch = self.updater_epoch;
-        self.diagnostics
-            .record("info", "updater", "updater.auto_check_started", json!({}));
 
         cx.spawn(async move |this, cx| {
             let _ = core
@@ -870,8 +751,6 @@ impl AppHub {
         let cfg = self.updater_config.clone();
         let core = Arc::clone(&self.core);
         let current = env!("CARGO_PKG_VERSION").to_string();
-        self.diagnostics
-            .record("info", "updater", "updater.manual_check", json!({}));
 
         cx.spawn(async move |this, cx| {
             let res = core
@@ -921,12 +800,7 @@ impl AppHub {
                         if hub.updater_epoch != epoch {
                             return;
                         }
-                        hub.diagnostics.record(
-                            "warn",
-                            "updater",
-                            "updater.check_failed",
-                            json!({ "error": err }),
-                        );
+                        hub.diagnostics.record_error("updater.check_failed", &err);
                         hub.updater_state = UpdaterUiState::Error(err);
                         cx.emit(HubNotification::UpdaterChanged);
                         cx.notify();
@@ -1052,12 +926,8 @@ impl AppHub {
                 Err(err) => {
                     let _ = this.update(cx, |hub, cx| {
                         if hub.updater_epoch == epoch {
-                            hub.diagnostics.record(
-                                "error",
-                                "updater",
-                                "updater.verify_or_download_failed",
-                                json!({ "error": err }),
-                            );
+                            hub.diagnostics
+                                .record_error("updater.verify_or_download_failed", &err);
                             hub.updater_state = UpdaterUiState::Error(err);
                             cx.emit(HubNotification::UpdaterChanged);
                             cx.notify();
@@ -1097,12 +967,6 @@ impl AppHub {
             match install_res {
                 Ok(relaunch_exe) => {
                     let _ = this.update(cx, |hub, cx| {
-                        hub.diagnostics.record(
-                            "info",
-                            "updater",
-                            "updater.installed_relaunching",
-                            json!({ "kind": format!("{:?}", verified.kind) }),
-                        );
                         hub.quit_requested = true;
                         hub.shutdown();
                         if verified.kind == UpdateAssetKind::PortableExe {
@@ -1113,12 +977,7 @@ impl AppHub {
                 }
                 Err(err) => {
                     let _ = this.update(cx, |hub, cx| {
-                        hub.diagnostics.record(
-                            "error",
-                            "updater",
-                            "updater.install_failed",
-                            json!({ "error": err }),
-                        );
+                        hub.diagnostics.record_error("updater.install_failed", &err);
                         hub.updater_state = UpdaterUiState::Error(err);
                         cx.emit(HubNotification::UpdaterChanged);
                         cx.notify();
@@ -1248,11 +1107,6 @@ impl AppHub {
         }
     }
 
-    pub fn preview_palette(&mut self, palette: Option<CustomThemePalette>, cx: &mut Context<Self>) {
-        self.editor_palette = palette;
-        self.resolve_appearance(cx);
-    }
-
     fn resolve_appearance(&mut self, cx: &mut Context<Self>) {
         let overlay = self.settings.apply_patch(&self.preview).ok();
         self.preview_ui = overlay
@@ -1260,14 +1114,8 @@ impl AppHub {
             .filter(|_| self.preview.get("ui").is_some())
             .map(|s| s.ui.clone());
         let presets = &overlay.as_ref().unwrap_or(&self.settings).presets;
-        let (key, colors) = if let Some(custom) = &self.editor_palette {
-            ("custom", custom.to_vars_map())
-        } else {
-            (
-                presets.theme.as_str(),
-                presets.custom_theme.clone().into_iter().collect(),
-            )
-        };
+        let key = presets.theme.as_str();
+        let colors = presets.custom_theme.clone().into_iter().collect();
         let shown = crate::theme::NeoThemeState::global(cx);
         if shown.active_key != key || shown.custom_vars != colors {
             crate::theme::apply_neo_theme(key, Some(&colors), cx);
@@ -1306,12 +1154,6 @@ impl AppHub {
             // 后台模式在零串口窗口状态下被关闭（如经 MCP patch_settings）：
             // 托盘移除后若不补窗会变成隐身进程，自动拉起一个空白串口窗口（对齐原版 tray.rs）。
             if prev_bg && !next_bg && self.tray.is_some() && self.serial_windows.is_empty() {
-                self.diagnostics.record(
-                    "info",
-                    "tray",
-                    "tray.disabled_with_zero_windows_reopening",
-                    json!({}),
-                );
                 cx.defer(|cx| focus_any_or_create_serial_window(cx));
             }
         }
@@ -1329,12 +1171,6 @@ impl AppHub {
         self.host.register_window(label);
         if is_serial_window_label(label) {
             self.serial_windows.insert(label.to_string(), handle);
-            self.diagnostics.record(
-                "info",
-                "window",
-                "window.opened",
-                json!({ "label": label, "live_count": self.serial_windows.len() }),
-            );
             self.sync_tray_snapshot();
         }
     }
@@ -1342,12 +1178,6 @@ impl AppHub {
     pub fn unregister_serial_window(&mut self, label: &str) {
         self.host.unregister_window(label);
         if self.serial_windows.remove(label).is_some() {
-            self.diagnostics.record(
-                "info",
-                "window",
-                "window.closed",
-                json!({ "label": label, "live_count": self.serial_windows.len() }),
-            );
             self.sync_tray_snapshot();
         }
     }
@@ -1377,22 +1207,6 @@ impl AppHub {
         self._updater_auto_task = None;
         self._updater_flash_task = None;
 
-        let conn_count = self
-            .core
-            .connections
-            .lock()
-            .map(|c| c.len())
-            .unwrap_or(0);
-        self.diagnostics.record(
-            "info",
-            "app",
-            "app.shutdown",
-            json!({
-                "remaining_connections": conn_count,
-                "remaining_windows": self.serial_windows.len(),
-            }),
-        );
-
         if let Some(mut tray) = self.tray.take() {
             tray.shutdown();
         }
@@ -1404,18 +1218,29 @@ impl AppHub {
         }
         cleanup_and_shutdown(&self.core);
         rt.shutdown_timeout(Duration::from_secs(2));
-        self.diagnostics.shutdown();
     }
 
     fn handle_core_event(&mut self, event: CoreEvent, cx: &mut Context<Self>) {
         match event {
             CoreEvent::Window { label, event } => {
+                if let WindowEvent::Error(err) = &event {
+                    use neoserial_core::connection::SerialErrorSource;
+                    let kind = match err.source {
+                        SerialErrorSource::Read => "serial.read_failed",
+                        SerialErrorSource::ReadLock => "serial.read_lock_failed",
+                        SerialErrorSource::Write => "serial.write_failed",
+                    };
+                    self.diagnostics.record_error(kind, &err.port);
+                }
                 cx.emit(HubNotification::Window { label, event });
             }
             CoreEvent::Global(global) => {
                 match &global {
                     GlobalEvent::SettingsChanged => self.refresh_settings(cx),
                     GlobalEvent::LoggingChanged(status) => {
+                        if status.error.is_some() {
+                            self.diagnostics.record_error("logging.write_failed", "");
+                        }
                         self.logging_status = status.clone();
                     }
                     GlobalEvent::SendHistoryChanged(items) => {

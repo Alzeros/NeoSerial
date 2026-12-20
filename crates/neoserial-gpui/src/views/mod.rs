@@ -1,4 +1,4 @@
-//! NeoSerial GPUI 串口工作台、业务侧栏、设置和主题窗口。
+//! NeoSerial GPUI 串口工作台、业务侧栏、设置窗口。
 
 pub mod bottom_panel;
 pub mod command_detail;

@@ -288,8 +288,7 @@ pub struct PresetSettings {
     /// 主题预设 key：preset-1..preset-4 或 custom，默认 preset-1
     #[serde(default = "default_theme")]
     pub theme: String,
-    /// 自定义主题色板：变量名 → 颜色值/数值，结构由前端定义并透传。
-    /// 空 map = 用户从未配置过自定义主题（前端以预设 1 为底稿初始化）。
+    /// 兼容旧版自定义色板。切换预设时保留原值，避免覆盖已有配色。
     #[serde(default)]
     pub custom_theme: std::collections::BTreeMap<String, String>,
     #[serde(flatten, default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -707,7 +706,7 @@ impl Settings {
     /// 局部更新:以本份(后端内存态)为底,把 `patch` 深合并进来并校验,返回新 Settings;
     /// 不改 self。patch 是 Settings 的任意子集:对象按键递归合并,数组与标量整体替换。
     /// 各窗口只回写自己改动的字段——原先前端整份回写,持旧快照的窗口一保存就把别处
-    /// (另一窗口的设置页、主题编辑器、agent)刚改的字段冲回旧值。
+    /// (另一窗口的设置页、agent)刚改的字段冲回旧值。
     /// 合并结果反序列化失败(类型不对、端口越界等)→ Err,内存与磁盘都不动。
     pub fn apply_patch(&self, patch: &serde_json::Value) -> Result<Settings, String> {
         if !patch.is_object() {

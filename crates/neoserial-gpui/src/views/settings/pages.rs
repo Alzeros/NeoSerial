@@ -1,208 +1,50 @@
+use super::ui::*;
 use super::*;
+use crate::components::neo_icon;
+use gpui_kit::component::slider::Slider;
+use gpui_kit::gpui::{CursorStyle, FontWeight, MouseButton};
+
+fn format_with_commas(n: u64) -> String {
+    let s = n.to_string();
+    let mut out = String::with_capacity(s.len() + s.len() / 3);
+    for (i, ch) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
 
 impl SettingsDialog {
-    pub(super) fn input(&self, key: &str, width: f32) -> Input {
-        Input::new(&self.fields[key]).small().w(px(width))
-    }
-    pub(super) fn toggle(
-        &self,
-        path: &'static str,
-        title: &'static str,
-        cx: &Context<Self>,
-    ) -> Button {
-        let on = self.draft.current.pointer(path) == Some(&Value::Bool(true));
-        Button::new(path)
-            .small()
-            .when(on, |b| b.primary())
-            .label(format!("{} {title}", if on { "✓" } else { "○" }))
-            .on_click(cx.listener(move |s, _, _, cx| s.set(path, json!(!on), cx)))
-    }
-    pub(super) fn options(
-        &self,
-        path: &'static str,
-        choices: &'static [(&str, &str)],
-        cx: &Context<Self>,
-    ) -> Div {
-        let current = self
-            .draft
-            .current
-            .pointer(path)
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        row().children(choices.iter().map(|&(key, name)| {
-            Button::new(SharedString::from(format!("{path}-{key}")))
-                .small()
-                .when(current == key, |b| b.primary())
-                .label(name)
-                .on_click(cx.listener(move |s, _, _, cx| s.set(path, json!(key), cx)))
-        }))
-    }
-
-    pub(super) fn font(&self, title: &'static str, path: &'static str, cx: &Context<Self>) -> Div {
-        let choices: &[(&str, &str)] = if path.ends_with("cjk") {
-            &[
-                ("default", "默认"),
-                ("Microsoft YaHei", "微软雅黑"),
-                ("DengXian", "等线"),
-                ("SimSun", "宋体"),
-                ("SimHei", "黑体"),
-                ("KaiTi", "楷体"),
-            ]
-        } else {
-            &[
-                ("default", "默认"),
-                ("Cascadia Code", "Cascadia Code"),
-                ("JetBrains Mono", "JetBrains Mono"),
-                ("Consolas", "Consolas"),
-                ("Courier New", "Courier New"),
-            ]
-        };
-        stack()
-            .child(row().child(title).child(self.input(path, 230.)))
-            .child(row().children(choices.iter().enumerate().map(|(i, &(font, label))| {
-                Button::new(SharedString::from(format!("font-{path}-{i}")))
-                    .xsmall()
-                    .label(label)
-                    .on_click(cx.listener(move |s, _, w, cx| {
-                        s.fields[path].update(cx, |input, cx| input.set_value(font, w, cx));
-                        s.set(path, json!(font), cx);
-                    }))
-            })))
-    }
-
-    fn list(&self, baud: bool, cx: &Context<Self>) -> Div {
-        let (path, field, title) = if baud {
-            ("/presets/baud_rates", "baud", "波特率预设")
-        } else {
-            ("/error_keywords", "keyword", "接收错误关键词")
-        };
-        let items = self
-            .draft
-            .current
-            .pointer(path)
-            .and_then(Value::as_array)
-            .unwrap();
-        let entries = items.iter().enumerate().map(|(i, item)| {
-            let fixed = baud && matches!(item.as_u64(), Some(9600 | 115200 | 921600));
-            let text = item
-                .as_str()
-                .map(str::to_owned)
-                .unwrap_or_else(|| item.to_string());
-            Button::new((field, i))
-                .small()
-                .label(if fixed { text } else { format!("{text}  ×") })
-                .disabled(fixed)
-                .on_click(cx.listener(move |s, _, _, cx| {
-                    let mut list = s
-                        .draft
-                        .current
-                        .pointer(path)
-                        .unwrap()
-                        .as_array()
-                        .unwrap()
-                        .clone();
-                    if i < list.len() {
-                        list.remove(i);
-                        s.set(path, json!(list), cx);
-                    }
-                }))
-        });
-        card(title, cx)
-            .child(hint(
-                if baud {
-                    "内置的三档波特率始终保留。添加后点击应用即可在各窗口选择。"
-                } else {
-                    "忽略大小写，只标记新接收的数据。点击关键词移除。"
-                },
-                cx,
-            ))
-            .child(row().children(entries))
-            .child(
-                row().child(self.input(field, 210.)).child(
-                    Button::new(field)
-                        .small()
-                        .primary()
-                        .label("添加")
-                        .on_click(cx.listener(move |s, _, w, cx| s.add_item(field, w, cx))),
-                ),
-            )
-    }
-
     fn export_diagnostics(&mut self, cx: &mut Context<Self>) {
         if self.busy {
             return;
         }
-        let hub = self.hub.read(cx);
-        let env_info = hub.collect_host_environment(cx);
-        let core = std::sync::Arc::clone(&hub.core);
-        let diagnostics = std::sync::Arc::clone(&hub.diagnostics);
-        let live_windows = hub.host.live_window_labels();
-        let wakeups = hub.event_wakeups;
-        let processed = hub.events_processed;
-        let initial_dir = core.paths.local_dir.clone();
-        let _ = std::fs::create_dir_all(&initial_dir);
-
+        let export = self.hub.update(cx, |hub, cx| hub.export_diagnostics(cx));
         self.busy = true;
         self.status = None;
         cx.notify();
-
-        let picker = crate::host::dialog::save_file_async(crate::host::dialog::SaveFileRequest {
-            title: "导出 NeoSerial 脱敏诊断文件".into(),
-            initial_dir: Some(initial_dir),
-            default_name: Some(neoserial_core::diagnostics::default_diagnostics_filename()),
-            default_ext: Some("json".into()),
-            filters: vec![
-                crate::host::dialog::FileFilter::new("JSON 诊断文件 (*.json)", "*.json"),
-                crate::host::dialog::FileFilter::new("所有文件 (*.*)", "*.*"),
-            ],
-        });
-
         cx.spawn(async move |this, cx| {
-            let picked = picker.recv().await.ok().and_then(|r| r.ok()).flatten();
-            let Some(mut dest) = picked else {
-                let _ = this.update(cx, |s, cx| {
-                    s.busy = false;
-                    cx.notify();
-                });
-                return;
-            };
-            if dest.extension().is_none() {
-                dest.set_extension("json");
-            }
-            let dest_for_work = dest.clone();
-            let core_work = std::sync::Arc::clone(&core);
-            let res = core
-                .runtime
-                .spawn_blocking(move || {
-                    diagnostics.export_bundle(
-                        &dest_for_work,
-                        &core_work,
-                        &env_info,
-                        &live_windows,
-                        wakeups,
-                        processed,
-                    )
-                })
-                .await
-                .map_err(|e| format!("导出诊断任务异常: {e}"))
-                .and_then(|r| r);
-
+            let result = export.await;
             let _ = this.update(cx, |s, cx| {
                 s.busy = false;
-                s.status = Some(match res {
-                    Ok(()) => Ok(format!("诊断文件已导出：{}", dest.display())),
-                    Err(e) => Err(e),
-                });
+                s.status = match result {
+                    Ok(Some(_)) => Some(Ok(
+                        "已导出。分享前请检查内容，并附上问题发生时间和操作步骤。".into(),
+                    )),
+                    Ok(None) => None,
+                    Err(e) => Some(Err(format!("导出失败：{e}"))),
+                };
                 cx.notify();
             });
         })
         .detach();
     }
 
-    fn updater_card(&self, cx: &Context<Self>) -> Div {
+    fn updater_card(&self, p: &crate::theme::NeoPalette, cx: &Context<Self>) -> Div {
         use crate::app_hub::UpdaterUiState;
 
-        let p = NeoThemeState::global(cx).palette.clone();
         let hub = self.hub.read(cx);
         let updates_enabled = hub.core.policy.updates_enabled;
         let auto_check = hub.settings.updater.auto_check;
@@ -216,88 +58,155 @@ impl SettingsDialog {
         let is_available = matches!(state, UpdaterUiState::Available { .. });
         let header_title = match &state {
             UpdaterUiState::Available { version } => format!("发现新版本 v{version}"),
-            _ => format!("当前版本 v{current_ver}（GPUI 独立通道）"),
+            _ => format!("当前版本 {current_ver}"),
         };
 
         let action_btn = match &state {
             UpdaterUiState::Idle { .. } => Some(
-                Button::new("upd-check")
-                    .small()
-                    .disabled(!updates_enabled)
-                    .label("检查更新")
-                    .on_click(cx.listener(|s, _, _, cx| {
+                btn_secondary(
+                    "upd-check",
+                    "检查更新",
+                    Some("icons/refresh-cw.svg"),
+                    Some(p.primary),
+                    !updates_enabled,
+                    24.,
+                    10.,
+                    12.,
+                    false,
+                    p,
+                    cx.listener(|s, _, _, cx| {
                         s.hub.update(cx, |h, cx| h.check_for_updates_manual(cx));
-                    })),
+                    }),
+                )
+                .into_any_element(),
             ),
             UpdaterUiState::Checking => Some(
-                Button::new("upd-checking")
-                    .small()
-                    .disabled(true)
-                    .label("检查中…"),
+                btn_secondary(
+                    "upd-checking",
+                    "检查中…",
+                    Some("icons/refresh-cw.svg"),
+                    Some(p.muted_foreground),
+                    true,
+                    24.,
+                    10.,
+                    12.,
+                    false,
+                    p,
+                    |_, _, _| {},
+                )
+                .into_any_element(),
             ),
             UpdaterUiState::Available { .. } => Some(
-                Button::new("upd-install")
-                    .small()
-                    .primary()
-                    .label("立即更新")
-                    .on_click(cx.listener(|s, _, _, cx| {
+                btn_primary(
+                    "upd-install",
+                    "立即更新",
+                    Some("icons/download.svg"),
+                    false,
+                    24.,
+                    10.,
+                    12.,
+                    p,
+                    cx.listener(|s, _, _, cx| {
                         s.hub.update(cx, |h, cx| h.download_and_install_update(cx));
-                    })),
+                    }),
+                )
+                .into_any_element(),
             ),
             UpdaterUiState::Error(_) => Some(
-                Button::new("upd-retry")
-                    .small()
-                    .disabled(!updates_enabled)
-                    .label("重试")
-                    .on_click(cx.listener(|s, _, _, cx| {
+                btn_secondary(
+                    "upd-retry",
+                    "重试",
+                    Some("icons/refresh-cw.svg"),
+                    Some(p.primary),
+                    !updates_enabled,
+                    24.,
+                    10.,
+                    12.,
+                    false,
+                    p,
+                    cx.listener(|s, _, _, cx| {
                         s.hub.update(cx, |h, cx| h.check_for_updates_manual(cx));
-                    })),
+                    }),
+                )
+                .into_any_element(),
             ),
             UpdaterUiState::Downloading { .. } | UpdaterUiState::Installing => None,
         };
 
-        let mut box_card = stack()
-            .flex_shrink_0()
-            .bg(p.background_elevated)
-            .rounded(px(p.radius))
-            .p_3()
+        let mut card_box = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .max_w(px(360.))
+            .mx_auto()
+            .mt(px(16.))
+            .p(px(16.))
+            .rounded(px(8.))
+            .bg(p.border_subtle)
             .border_2()
             .border_color(if is_available {
                 p.primary
             } else {
-                p.border_subtle
+                p.border.alpha(0.0)
             })
             .child(
-                row()
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
                     .justify_between()
+                    .gap(px(12.))
                     .child(
                         div()
-                            .text_size(px(14.))
-                            .text_color(if is_available { p.primary } else { p.foreground })
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(if is_available {
+                                p.primary
+                            } else {
+                                p.foreground
+                            })
                             .child(header_title),
                     )
                     .when_some(action_btn, |el, btn| el.child(btn)),
             );
 
+        let status_dot = |dot_color: gpui_kit::gpui::Hsla, text: String| {
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(6.))
+                .mt(px(6.))
+                .text_size(px(11.))
+                .text_color(p.muted_foreground)
+                .child(
+                    div()
+                        .w(px(8.))
+                        .h(px(8.))
+                        .rounded(px(4.))
+                        .flex_shrink_0()
+                        .bg(dot_color),
+                )
+                .child(text)
+        };
+
         match &state {
             UpdaterUiState::Checking => {
-                box_card = box_card.child(hint("正在检查 GPUI 独立更新通道…", cx));
+                card_box = card_box.child(status_dot(
+                    p.muted_foreground.alpha(0.65),
+                    "正在检查更新…".into(),
+                ));
             }
             UpdaterUiState::Idle { latest: true } => {
-                box_card = box_card.child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(p.rx)
-                        .child("● 已是最新版本"),
-                );
+                card_box = card_box.child(status_dot(p.rx, "已是最新版本".into()));
             }
             UpdaterUiState::Error(msg) => {
-                box_card = box_card.child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(p.error)
-                        .child(format!("● {msg}")),
-                );
+                let text = if msg.trim().is_empty() {
+                    "更新失败,请重试".into()
+                } else {
+                    msg.clone()
+                };
+                card_box = card_box.child(status_dot(p.error, text));
             }
             UpdaterUiState::Downloading { downloaded, total } => {
                 let pct = if *total > 0 {
@@ -307,489 +216,1402 @@ impl SettingsDialog {
                 } else {
                     0
                 };
-                box_card = box_card
-                    .child(hint(
-                        if *total > 0 {
-                            format!("正在下载并验签… {pct}% ({downloaded}/{total} 字节)")
-                        } else {
-                            format!("正在下载并验签… 已接收 {downloaded} 字节")
-                        },
-                        cx,
-                    ))
-                    .child(
-                        div()
-                            .h(px(6.))
-                            .w_full()
-                            .rounded(px(3.))
-                            .bg(p.border)
-                            .overflow_hidden()
-                            .child(
-                                div()
-                                    .h_full()
-                                    .w(relative(if *total > 0 {
-                                        (pct as f32 / 100.0).clamp(0.0, 1.0)
-                                    } else {
-                                        0.33
-                                    }))
-                                    .rounded(px(3.))
-                                    .bg(p.primary),
-                            ),
-                    );
+                card_box = card_box.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .mt(px(12.))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .text_size(px(11.))
+                                .text_color(p.muted_foreground)
+                                .child("下载中…")
+                                .child(if *total > 0 {
+                                    format!("{pct}%")
+                                } else {
+                                    "下载中…".into()
+                                }),
+                        )
+                        .child(
+                            div()
+                                .h(px(6.))
+                                .w_full()
+                                .rounded(px(3.))
+                                .bg(p.border)
+                                .overflow_hidden()
+                                .child(
+                                    div()
+                                        .h_full()
+                                        .w(relative(if *total > 0 {
+                                            (pct as f32 / 100.0).clamp(0.0, 1.0)
+                                        } else {
+                                            0.33
+                                        }))
+                                        .rounded(px(3.))
+                                        .bg(p.primary),
+                                ),
+                        ),
+                );
             }
             UpdaterUiState::Installing => {
-                box_card = box_card.child(
+                card_box = card_box.child(
                     div()
-                        .text_size(px(12.))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(6.))
+                        .mt(px(12.))
+                        .text_size(px(11.))
                         .text_color(p.primary)
-                        .child("验签通过，正在替换程序并准备重启…"),
+                        .child(neo_icon("icons/rocket.svg", 12.0, p.primary))
+                        .child("安装中,即将重启…"),
                 );
             }
             UpdaterUiState::Available { version } => {
                 let ver_for_ignore = version.clone();
                 let already_ignored = ignored_version == *version;
                 let notes_open = self.updater_notes_open;
-                box_card = box_card
+                let muted = p.muted_foreground;
+                card_box = card_box
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(12.))
+                            .mt(px(8.))
+                            .child(
+                                div()
+                                    .id("upd-recheck")
+                                    .text_size(px(11.))
+                                    .text_color(muted)
+                                    .underline()
+                                    .cursor(CursorStyle::PointingHand)
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|s, _, _, cx| {
+                                            s.hub.update(cx, |h, cx| {
+                                                h.check_for_updates_manual(cx)
+                                            });
+                                        }),
+                                    )
+                                    .child("重新检查"),
+                            )
+                            .child(
+                                div()
+                                    .id("upd-ignore")
+                                    .text_size(px(11.))
+                                    .text_color(muted)
+                                    .underline()
+                                    .when(saving_pref || already_ignored, |el| el.opacity(0.5))
+                                    .when(!(saving_pref || already_ignored), |el| {
+                                        el.cursor(CursorStyle::PointingHand).on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(move |s, _, _, cx| {
+                                                s.hub.update(cx, |h, cx| {
+                                                    h.ignore_update_version(&ver_for_ignore, cx)
+                                                });
+                                            }),
+                                        )
+                                    })
+                                    .child(if already_ignored {
+                                        "已忽略此版本的自动提醒"
+                                    } else {
+                                        "忽略此版本"
+                                    }),
+                            ),
+                    )
                     .when(!notes.trim().is_empty(), |el| {
                         el.child(
-                            stack()
-                                .gap_1()
+                            div()
+                                .flex()
+                                .flex_col()
+                                .mt(px(10.))
                                 .child(
-                                    row().child(
-                                        Button::new("upd-notes-toggle")
-                                            .xsmall()
-                                            .label(if notes_open {
-                                                "▾ 收起更新说明"
-                                            } else {
-                                                "▸ 查看更新说明"
-                                            })
-                                            .on_click(cx.listener(|s, _, _, cx| {
+                                    div()
+                                        .id("upd-notes-toggle")
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(4.))
+                                        .text_size(px(12.))
+                                        .text_color(muted)
+                                        .cursor(CursorStyle::PointingHand)
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(|s, _, _, cx| {
                                                 s.updater_notes_open = !s.updater_notes_open;
                                                 cx.notify();
-                                            })),
-                                    ),
+                                            }),
+                                        )
+                                        .child(neo_icon(
+                                            if notes_open {
+                                                "icons/chevron-down.svg"
+                                            } else {
+                                                "icons/chevron-right.svg"
+                                            },
+                                            12.0,
+                                            muted,
+                                        ))
+                                        .child("更新说明"),
                                 )
                                 .when(notes_open, |s| {
                                     s.child(
                                         div()
                                             .id("upd-notes-scroll")
                                             .max_h(px(144.))
+                                            .mt(px(8.))
                                             .overflow_y_scroll()
-                                            .p_2()
-                                            .rounded(px(p.radius_sm))
-                                            .bg(p.background_data)
                                             .text_size(px(12.))
                                             .text_color(p.foreground)
                                             .child(notes.clone()),
                                     )
                                 }),
                         )
-                    })
-                    .child(
-                        row()
-                            .child(
-                                Button::new("upd-recheck")
-                                    .xsmall()
-                                    .label("重新检查")
-                                    .on_click(cx.listener(|s, _, _, cx| {
-                                        s.hub.update(cx, |h, cx| h.check_for_updates_manual(cx));
-                                    })),
-                            )
-                            .child(
-                                Button::new("upd-ignore")
-                                    .xsmall()
-                                    .disabled(saving_pref || already_ignored)
-                                    .label(if already_ignored {
-                                        "已忽略此版本的自动提醒"
-                                    } else {
-                                        "忽略此版本"
-                                    })
-                                    .on_click(cx.listener(move |s, _, _, cx| {
-                                        s.hub.update(cx, |h, cx| {
-                                            h.ignore_update_version(&ver_for_ignore, cx)
-                                        });
-                                    })),
-                            ),
-                    );
+                    });
             }
             UpdaterUiState::Idle { latest: false } => {}
         }
 
-        box_card
+        let auto_help_text = if updates_enabled {
+            "启动后后台检查，有更新时在标题栏提醒；不会自动下载安装。此项修改立即保存。"
+        } else {
+            "开发隔离版已禁用网络更新检查；此项修改立即保存，正式版默认启用独立更新通道。"
+        };
+
+        card_box
             .child(
-                row()
-                    .pt_2()
+                div()
+                    .mt(px(12.))
+                    .pt(px(12.))
                     .border_t_1()
-                    .border_color(p.border_subtle)
-                    .child(
-                        Button::new("upd-auto-toggle")
-                            .small()
-                            .disabled(saving_pref)
-                            .when(auto_check, |b| b.primary())
-                            .label(format!(
-                                "{} 自动检查更新",
-                                if auto_check { "✓" } else { "○" }
-                            ))
-                            .on_click(cx.listener(move |s, _, _, cx| {
-                                s.hub.update(cx, |h, cx| h.set_update_auto_check(!auto_check, cx));
-                            })),
-                    )
-                    .child(hint(
-                        if updates_enabled {
-                            "启动后在后台检查 GPUI 独立通道（绝不混用 Tauri 更新清单），不会自动下载安装。"
-                        } else {
-                            "开发隔离版已禁用网络更新检查；可改写偏好供测试，正式版构建默认启用独立 GPUI 通道。"
-                        },
-                        cx,
-                    )),
+                    .border_color(p.border)
+                    .child(switch_row(
+                        "upd-auto-toggle",
+                        "自动检查更新",
+                        auto_check,
+                        saving_pref,
+                        Some(self.help("upd-auto", true, "自动检查更新", auto_help_text, p, cx)),
+                        p,
+                        cx.listener(move |s, _, _, cx| {
+                            s.hub
+                                .update(cx, |h, cx| h.set_update_auto_check(!auto_check, cx));
+                        }),
+                    ))
+                    .when_some(pref_error, |el, err| {
+                        el.child(
+                            div()
+                                .mt(px(4.))
+                                .text_size(px(11.))
+                                .text_color(p.error)
+                                .child(err),
+                        )
+                    }),
             )
-            .when_some(pref_error, |el, err| {
-                el.child(div().text_size(px(12.)).text_color(p.error).child(err))
-            })
     }
 
     pub(super) fn about(&self, cx: &Context<Self>) -> Div {
-        let hub = self.hub.read(cx);
-        let dirs = config::data_dirs(&hub.core);
-        let env_info = hub.collect_host_environment(cx);
-        let panic_count = hub.diagnostics.panic_record_count();
-        let gpu_summary = env_info
-            .gpu_adapters
-            .first()
-            .map(|g| {
-                if g.software {
-                    format!("{} (WARP 软件渲染)", g.name)
-                } else {
-                    g.name.clone()
-                }
-            })
-            .unwrap_or_else(|| "未知渲染器".into());
-        let diag_dir = hub.diagnostics.diagnostics_dir().to_path_buf();
+        let p = NeoThemeState::global(cx).palette.clone();
+        let diag_dir = self.hub.read(cx).diagnostics.panics_dir().to_path_buf();
+        let muted = p.muted_foreground;
+        let diag_msg = self.status.clone();
 
-        let mode_badge = match dirs.mode {
-            neoserial_core::DirMode::Standard => "系统标准位置",
-            neoserial_core::DirMode::Portable => "便携模式（neoserial.portable）",
-            neoserial_core::DirMode::Custom => "自定义 / 开发隔离目录",
-        };
-
-        let mut page = stack()
-            .gap_3()
+        let diag_card = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .max_w(px(360.))
+            .mx_auto()
+            .mt(px(16.))
+            .p(px(16.))
+            .rounded(px(8.))
+            .bg(p.border_subtle)
+            .border_2()
+            .border_color(p.border.alpha(0.0))
             .child(
-                card("NeoSerial", cx)
-                    .child(
-                        row()
-                            .justify_between()
-                            .child(format!(
-                                "版本 {}   ·   纯 Rust / GPUI   ·   {} 个串口窗口",
-                                env!("CARGO_PKG_VERSION"),
-                                hub.host.live_window_count()
-                            ))
-                            .child(
-                                Button::new("open-github")
-                                    .xsmall()
-                                    .label("GitHub 源码 ↗")
-                                    .on_click(|_, _, cx| {
-                                        cx.open_url("https://github.com/Alzeros/NeoSerial");
-                                    }),
-                            ),
-                    )
-                    .child(hint(
-                        format!(
-                            "{} · DPI: {} · 图形: {}",
-                            env_info.windows_version, env_info.dpi_awareness, gpu_summary
-                        ),
-                        cx,
-                    )),
-            )
-            .child(self.updater_card(cx))
-            .child(
-                card("原生诊断与崩溃日志", cx)
-                    .child(hint(
-                        format!(
-                            "导出脱敏 JSON 诊断包（系统环境、配置摘要、运行态、事件环与 {} 条崩溃记录）。绝不包含串口正文、API Key 与完整用户路径。",
-                            panic_count
-                        ),
-                        cx,
-                    ))
-                    .child(
-                        row()
-                            .child(
-                                Button::new("export-diag")
-                                    .small()
-                                    .primary()
-                                    .disabled(self.busy)
-                                    .label(if self.busy {
-                                        "导出中…"
-                                    } else {
-                                        "导出诊断文件"
-                                    })
-                                    .on_click(cx.listener(|s, _, _, cx| s.export_diagnostics(cx))),
-                            )
-                            .child(
-                                Button::new("open-diag-dir")
-                                    .small()
-                                    .label("打开诊断目录")
-                                    .on_click(cx.listener(move |s, _, _, cx| {
-                                        let _ = std::fs::create_dir_all(&diag_dir);
-                                        #[cfg(windows)]
-                                        let res = std::process::Command::new("explorer")
-                                            .arg(&diag_dir)
-                                            .spawn()
-                                            .map(|_| ())
-                                            .map_err(|e| format!("打开诊断目录失败: {e}"));
-                                        #[cfg(not(windows))]
-                                        let res: Result<(), String> = Ok(());
-                                        s.status = res.err().map(Err);
-                                        cx.notify();
-                                    })),
-                            ),
-                    ),
-            );
-        for (cache, label, path) in [
-            (false, "配置目录", dirs.config),
-            (true, "缓存与日志目录", dirs.local),
-        ] {
-            let copy_path = path.clone();
-            page = page.child(
-                card(label, cx)
-                    .child(hint(format!("存储模式：{mode_badge}"), cx))
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(12.))
                     .child(
                         div()
-                            .font_family("Consolas")
-                            .text_size(px(12.))
-                            .child(path),
-                    )
-                    .child(
-                        row()
-                            .child(Button::new(label).small().label("打开文件夹").on_click(
-                                cx.listener(move |s, _, _, cx| {
-                                    s.status = config::open_data_dir(&s.hub.read(cx).core, cache)
-                                        .err()
-                                        .map(Err);
-                                    cx.notify();
-                                }),
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(4.))
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(p.foreground)
+                                    .child("应用诊断日志"),
+                            )
+                            .child(self.help(
+                                "diag-help",
+                                true,
+                                "应用诊断日志",
+                                "按需导出本机环境、必要设置、连接状态、本次运行的最近异常和崩溃记录。仅崩溃记录自动保存到本机。\n不采集串口收发正文和 MCP 调用内容。异常文本可能包含业务信息，分享前请检查。",
+                                &p,
+                                cx,
                             ))
                             .child(
-                                Button::new(SharedString::from(format!("copy-{label}")))
-                                    .small()
-                                    .label("复制路径")
-                                    .on_click(cx.listener(move |s, _, _, cx| {
-                                        cx.write_to_clipboard(ClipboardItem::new_string(
-                                            copy_path.clone(),
-                                        ));
-                                        s.status = Some(Ok("目录路径已复制".into()));
-                                        cx.notify();
-                                    })),
+                                div()
+                                    .id("open-diag-dir")
+                                    .ml(px(6.))
+                                    .text_size(px(11.5))
+                                    .text_color(muted)
+                                    .cursor(CursorStyle::PointingHand)
+                                    .hover(move |s| s.underline())
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |s, _, _, cx| {
+                                            let _ = std::fs::create_dir_all(&diag_dir);
+                                            #[cfg(windows)]
+                                            let res = std::process::Command::new("explorer")
+                                                .arg(&diag_dir)
+                                                .spawn()
+                                                .map(|_| ())
+                                                .map_err(|e| format!("打开诊断目录失败: {e}"));
+                                            #[cfg(not(windows))]
+                                            let res: Result<(), String> = Ok(());
+                                            s.status = res.err().map(Err);
+                                            cx.notify();
+                                        }),
+                                    )
+                                    .child("崩溃目录"),
                             ),
-                    ),
-            );
-        }
-        page.child(
-            card("退出应用", cx)
-                .child(hint(
-                    "关闭全部窗口、移除系统托盘、断开所有串口并停止 MCP。未应用的设置及主题修改将被放弃。",
-                    cx,
-                ))
-                .child(
-                    row()
-                        .child(
-                            Button::new("exit-app")
-                                .small()
-                                .danger()
-                                .disabled(self.saving)
-                                .label(if self.confirm == Some("exit") {
-                                    "确认退出全部窗口"
-                                } else {
-                                    "退出 NeoSerial"
-                                })
-                                .on_click(cx.listener(|s, _, _, cx| {
-                                    if s.confirm == Some("exit") {
-                                        s.confirm = None;
-                                        if !saving(cx) {
-                                            s.hub.update(cx, |h, cx| h.request_quit(cx));
-                                        }
-                                    } else {
-                                        s.confirm = Some("exit");
-                                        cx.notify();
-                                    }
-                                })),
-                        )
-                        .when(self.confirm == Some("exit"), |el| {
-                            el.child(Button::new("exit-no").small().label("取消退出").on_click(
-                                cx.listener(|s, _, _, cx| {
-                                    s.confirm = None;
-                                    cx.notify();
-                                }),
-                            ))
-                        }),
+                    )
+                    .child(btn_secondary(
+                        "export-diag",
+                        if self.busy {
+                            "正在导出…"
+                        } else {
+                            "导出诊断日志"
+                        },
+                        Some("icons/download.svg"),
+                        None,
+                        self.busy,
+                        24.,
+                        10.,
+                        12.,
+                        false,
+                        &p,
+                        cx.listener(|s, _, _, cx| s.export_diagnostics(cx)),
+                    )),
+            )
+            .when_some(diag_msg, |el, msg| match msg {
+                Ok(text) => el.child(
+                    div()
+                        .mt(px(8.))
+                        .text_size(px(12.))
+                        .text_color(muted)
+                        .child(text),
                 ),
-        )
+                Err(err) => el.child(
+                    div()
+                        .mt(px(8.))
+                        .text_size(px(12.))
+                        .text_color(p.error)
+                        .child(err),
+                ),
+            });
+
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .min_h(px(280.))
+                    .child(div().mb(px(12.)).child(app_icon_element(64.)))
+                    .child(
+                        div()
+                            .mb(px(4.))
+                            .text_size(px(15.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.foreground)
+                            .child("NeoSerial"),
+                    )
+                    .child(
+                        div()
+                            .mb(px(16.))
+                            .text_size(px(13.))
+                            .text_color(muted)
+                            .child("串口通信调试工具"),
+                    )
+                    .child(
+                        div()
+                            .id("open-github")
+                            .mb(px(4.))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(6.))
+                            .text_size(px(12.))
+                            .text_color(muted)
+                            .cursor(CursorStyle::PointingHand)
+                            .hover(|s| s.opacity(0.7))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                cx.open_url("https://github.com/Alzeros/NeoSerial");
+                            })
+                            .child(neo_icon("icons/github.svg", 13.0, muted))
+                            .child("GitHub 源码"),
+                    )
+                    .child(self.updater_card(&p, cx)),
+            )
+            .child(diag_card)
     }
 
     pub(super) fn general(&self, cx: &Context<Self>) -> Div {
-        stack().gap_3()
-            .child(self.list(true,cx))
-            .child(card("串口与发送",cx)
-                .child(row().child(self.toggle("/ui/send_halfwidth_punct","中文标点转半角",cx))
-                    .child(self.toggle("/ui/show_file_log_panel","文件发送与存盘面板",cx)))
-                .child(hint("只转换手动发送和快捷指令中的标点，保留引号内的正文。",cx)))
-            .child(card("窗口行为",cx)
-                .child(row().child(self.toggle("/ui/background_mode","后台运行",cx)))
-                .child(hint("开启后显示系统托盘图标；关闭窗口连接留在后台，关闭最后一个窗口收进托盘常驻，可点击托盘图标恢复或右键退出。",cx)))
+        let p = NeoThemeState::global(cx).palette.clone();
+        let hub = self.hub.read(cx);
+        let dirs = config::data_dirs(&hub.core);
+        let baud_items = self.draft.current["presets"]["baud_rates"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let baud_summary = {
+            let parts: Vec<String> = baud_items.iter().map(|v| v.to_string()).collect();
+            if parts.is_empty() {
+                "无".into()
+            } else {
+                parts.join(" · ")
+            }
+        };
+
+        let send_punct = self.draft.current["ui"]["send_halfwidth_punct"]
+            .as_bool()
+            .unwrap_or(true);
+        let send_summary = if send_punct {
+            "中文标点转半角"
+        } else {
+            "原样发送"
+        };
+        let send_help = if send_punct {
+            "把中文标点(？，：（）等)转成半角再发,引号内的不动。只影响输入框与快捷指令,MCP 和 HEX 模式不受影响。"
+        } else {
+            "原样透传,中文标点按 UTF-8 多字节发出去,模组通常回 ERROR。只影响输入框与快捷指令。"
+        };
+
+        let show_log_tools = self.draft.current["ui"]["show_log_tools"]
+            .as_bool()
+            .unwrap_or(false);
+        let show_file_log = self.draft.current["ui"]["show_file_log_panel"]
+            .as_bool()
+            .unwrap_or(true);
+        let panels_summary = match (show_log_tools, show_file_log) {
+            (true, true) => "全部显示",
+            (true, false) => "仅筛选工具",
+            (false, true) => "仅文件与日志",
+            (false, false) => "全部隐藏",
+        };
+
+        let bg_mode = self.draft.current["ui"]["background_mode"]
+            .as_bool()
+            .unwrap_or(false);
+        let app_summary = if bg_mode {
+            "托盘常驻"
+        } else {
+            "关窗即退出"
+        };
+        let bg_help = if bg_mode {
+            "关窗不断开连接:后台继续收发、存日志、跑序列;关掉所有窗口应用留在托盘,MCP 照常。托盘右键可重开窗口或退出。"
+        } else {
+            "关窗断开本窗口建立的连接(agent 建立的交还 agent);关掉最后一个窗口即退出应用并停 MCP(agent 仍连着会先确认)。"
+        };
+
+        let dirs_summary = match dirs.mode {
+            neoserial_core::DirMode::Portable => "便携模式",
+            neoserial_core::DirMode::Custom => "自定义目录",
+            neoserial_core::DirMode::Standard => "系统标准位置",
+        };
+
+        let baud_body = {
+            let chips = baud_items.into_iter().enumerate().map(|(i, item)| {
+                let fixed = matches!(item.as_u64(), Some(9600 | 115200 | 921600));
+                let text = item.to_string();
+                chip_pill(
+                    ("baud-rm", i),
+                    text,
+                    !fixed,
+                    &p,
+                    cx.listener(move |s, _, _, cx| {
+                        let mut list = s.draft.current["presets"]["baud_rates"]
+                            .as_array()
+                            .cloned()
+                            .unwrap_or_default();
+                        if i < list.len() {
+                            list.remove(i);
+                            s.set("/presets/baud_rates", json!(list), cx);
+                        }
+                    }),
+                )
+            });
+            div()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .gap(px(8.))
+                        .mb(px(12.))
+                        .min_h(px(28.))
+                        .children(chips),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(white_input(&self.fields["baud"], &p).flex_1().min_w_0())
+                        .child(btn_secondary(
+                            "baud-add",
+                            "添加",
+                            None,
+                            None,
+                            false,
+                            30.,
+                            14.,
+                            13.,
+                            false,
+                            &p,
+                            cx.listener(|s, _, w, cx| s.add_item("baud", w, cx)),
+                        )),
+                )
+                .into_any_element()
+        };
+
+        let send_body = switch_row(
+            "sw-send-punct",
+            "中文标点转半角",
+            send_punct,
+            false,
+            Some(self.help("send-punct", true, "中文标点转半角", send_help, &p, cx)),
+            &p,
+            cx.listener(move |s, _, _, cx| {
+                s.set("/ui/send_halfwidth_punct", json!(!send_punct), cx);
+            }),
+        )
+        .into_any_element();
+
+        let panels_body = div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(switch_row(
+                "sw-log-tools",
+                "显示日志筛选工具",
+                show_log_tools,
+                false,
+                Some(self.help(
+                    "log-tools",
+                    false,
+                    "日志筛选工具",
+                    "关闭后隐藏整个筛选工具区和标题栏，释放日志显示空间，同时清除筛选条件并退出记录选择。不影响日志接收、搜索、暂停或跟随。",
+                    &p,
+                    cx,
+                )),
+                &p,
+                cx.listener(move |s, _, _, cx| {
+                    s.set("/ui/show_log_tools", json!(!show_log_tools), cx);
+                }),
+            ))
+            .child(switch_row(
+                "sw-file-log",
+                "显示文件发送 / 日志保存区",
+                show_file_log,
+                false,
+                Some(self.help(
+                    "file-log",
+                    false,
+                    "文件发送 / 日志保存区",
+                    "关闭后隐藏整个文件发送、日志保存区域及折叠标题栏。仅控制界面显示，不会停止已开始的文件发送或日志存盘，也不影响 MCP 对应功能；需要操作时可重新开启。",
+                    &p,
+                    cx,
+                )),
+                &p,
+                cx.listener(move |s, _, _, cx| {
+                    s.set("/ui/show_file_log_panel", json!(!show_file_log), cx);
+                }),
+            ))
+            .into_any_element();
+
+        let exit_armed = self.exit_armed;
+        let app_body = div()
+            .flex()
+            .flex_col()
+            .child(switch_row(
+                "sw-bg-mode",
+                "托盘常驻",
+                bg_mode,
+                false,
+                Some(self.help("bg-mode", true, "托盘常驻", bg_help, &p, cx)),
+                &p,
+                cx.listener(move |s, _, _, cx| {
+                    s.set("/ui/background_mode", json!(!bg_mode), cx);
+                }),
+            ))
+            .child(
+                div()
+                    .mt(px(12.))
+                    .pt(px(12.))
+                    .border_t_1()
+                    .border_color(p.border_subtle)
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(p.foreground)
+                            .child("退出 NeoSerial"),
+                    )
+                    .child(self.help(
+                        "exit-app",
+                        true,
+                        "退出 NeoSerial",
+                        "断开所有连接并停止 MCP(agent 正连着也会断)。需要再点一次确认,3 秒内不点则取消。",
+                        &p,
+                        cx,
+                    ))
+                    .child(div().flex_1())
+                    .child(if exit_armed {
+                        btn_danger_solid(
+                            "exit-btn",
+                            "确认退出?",
+                            self.saving,
+                            24.,
+                            10.,
+                            12.,
+                            &p,
+                            cx.listener(|s, _, _, cx| s.handle_exit_click(cx)),
+                        )
+                        .into_any_element()
+                    } else {
+                        btn_secondary(
+                            "exit-btn",
+                            "退出",
+                            None,
+                            None,
+                            self.saving,
+                            24.,
+                            10.,
+                            12.,
+                            true,
+                            &p,
+                            cx.listener(|s, _, _, cx| s.handle_exit_click(cx)),
+                        )
+                        .into_any_element()
+                    }),
+            )
+            .when(exit_armed, |el| {
+                el.child(
+                    div()
+                        .mt(px(4.))
+                        .text_size(px(12.))
+                        .text_color(p.error)
+                        .child("再点一次立即退出;3 秒内不点则取消。"),
+                )
+            })
+            .into_any_element();
+
+        let dir_row = |id: &'static str, label: &'static str, path: String, cache: bool| {
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(12.))
+                .text_size(px(12.))
+                .child(
+                    div()
+                        .w(px(32.))
+                        .flex_shrink_0()
+                        .text_color(p.muted_foreground)
+                        .child(label),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .font_family("Consolas")
+                        .text_color(p.foreground)
+                        .child(path),
+                )
+                .child(btn_secondary(
+                    id,
+                    "打开",
+                    None,
+                    Some(p.primary),
+                    false,
+                    24.,
+                    10.,
+                    12.,
+                    false,
+                    &p,
+                    cx.listener(move |s, _, _, cx| {
+                        s.status = config::open_data_dir(&s.hub.read(cx).core, cache)
+                            .err()
+                            .map(Err);
+                        cx.notify();
+                    }),
+                ))
+        };
+
+        let dirs_body = div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(dir_row("open-cfg-dir", "配置", dirs.config, false))
+            .child(dir_row("open-cache-dir", "缓存", dirs.local, true))
+            .into_any_element();
+
+        let baud_open = self.is_section_open("baud");
+        let send_open = self.is_section_open("send");
+        let panels_open = self.is_section_open("main-panels");
+        let app_open = self.is_section_open("app");
+        let dirs_open = self.is_section_open("dirs");
+
+        div()
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .child(settings_group(
+                "串口与发送",
+                true,
+                GroupVariant::Rows,
+                None,
+                None,
+                vec![
+                    collapsible_row(
+                        "baud",
+                        "预设波特率",
+                        baud_summary,
+                        baud_open,
+                        Some(self.help(
+                            "baud",
+                            false,
+                            "预设波特率",
+                            "添加后可在连接栏波特率下拉中选择。内置三项不可删除。",
+                            &p,
+                            cx,
+                        )),
+                        &p,
+                        cx.listener(|s, _, _, cx| s.toggle_section("baud", cx)),
+                        baud_open.then_some(baud_body),
+                    )
+                    .into_any_element(),
+                    collapsible_row(
+                        "send",
+                        "发送处理",
+                        send_summary.into(),
+                        send_open,
+                        None,
+                        &p,
+                        cx.listener(|s, _, _, cx| s.toggle_section("send", cx)),
+                        send_open.then_some(send_body),
+                    )
+                    .into_any_element(),
+                ],
+                &p,
+            ))
+            .child(settings_group(
+                "应用",
+                false,
+                GroupVariant::Rows,
+                None,
+                None,
+                vec![
+                    collapsible_row(
+                        "main-panels",
+                        "主界面功能区",
+                        panels_summary.into(),
+                        panels_open,
+                        None,
+                        &p,
+                        cx.listener(|s, _, _, cx| s.toggle_section("main-panels", cx)),
+                        panels_open.then_some(panels_body),
+                    )
+                    .into_any_element(),
+                    collapsible_row(
+                        "app",
+                        "后台与退出",
+                        app_summary.into(),
+                        app_open,
+                        None,
+                        &p,
+                        cx.listener(|s, _, _, cx| s.toggle_section("app", cx)),
+                        app_open.then_some(app_body),
+                    )
+                    .into_any_element(),
+                    collapsible_row(
+                        "dirs",
+                        "数据目录",
+                        dirs_summary.into(),
+                        dirs_open,
+                        Some(self.help(
+                            "dirs",
+                            true,
+                            "数据目录",
+                            "位置在启动前定,应用内改不了。\n要换位置:设环境变量 NEOSERIAL_DATA_DIR 指到目标目录,或在 exe 同目录放一个空文件 neoserial.portable(数据落到 exe 旁的 data 里)。\n两者都只在启动时生效,已有数据不会自动搬。",
+                            &p,
+                            cx,
+                        )),
+                        &p,
+                        cx.listener(|s, _, _, cx| s.toggle_section("dirs", cx)),
+                        dirs_open.then_some(dirs_body),
+                    )
+                    .into_any_element(),
+                ],
+                &p,
+            ))
     }
 
     pub(super) fn logs(&self, cx: &Context<Self>) -> Div {
         let p = NeoThemeState::global(cx).palette.clone();
         let ui = &self.draft.current["ui"];
+        let enc_raw = ui["text_encoding"].as_str().unwrap_or("Ascii");
+        let enc_label = match enc_raw {
+            "Utf8" | "utf8" => "UTF-8",
+            "Gbk" | "gbk" => "GBK",
+            _ => "ASCII",
+        };
+        let pause_follow = ui["pause_follow_on_scroll"].as_bool().unwrap_or(false);
+        let enc_summary = if pause_follow {
+            format!("{enc_label} · 上滚暂停")
+        } else {
+            enc_label.to_string()
+        };
+
+        let ring_lines = ui["ring_buffer_capacity"].as_u64().unwrap_or(5000);
+        let buf_mib = ui["log_buffer_max_bytes"].as_u64().unwrap_or(4 * 1048576) / 1048576;
+        let buf_summary = format!("{} 行 · {} MiB", format_with_commas(ring_lines), buf_mib);
+
+        let kw_items = self.draft.current["error_keywords"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let kw_summary = if kw_items.is_empty() {
+            "未设置".into()
+        } else {
+            format!("{} 个", kw_items.len())
+        };
+
         let preview_size = (ui["log_font_size"].as_u64().unwrap_or(14) as f32).clamp(10., 22.);
         let preview_lh = (ui["log_line_height"].as_f64().unwrap_or(1.6) as f32).clamp(1.0, 3.0);
         let full_dir = ui["log_dir_label"].as_str() == Some("full");
-        let (rx_tag, tx_tag) = if full_dir {
-            ("[接收]", "[发送]")
-        } else {
-            ("[Rx]", "[Tx]")
-        };
         let latin_font = ui["log_font_latin"]
             .as_str()
             .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"))
             .unwrap_or("Consolas")
             .to_string();
-        let sample_line = |tag: &'static str, tag_col, body: &'static str, body_col| {
-            div()
-                .flex()
-                .gap_2()
-                .text_size(px(preview_size))
-                .line_height(px((preview_size * preview_lh).round()))
-                .font_family(latin_font.clone())
-                .child(div().text_color(p.muted_foreground).child("10:08:12.045"))
-                .child(div().text_color(tag_col).child(tag))
-                .child(div().text_color(body_col).child(body))
-        };
 
-        stack()
-            .gap_3()
+        let enc_body = div()
+            .flex()
+            .flex_col()
             .child(
-                card("显示与保留", cx)
-                    .child(
-                        row()
-                            .child(self.toggle("/ui/show_log_tools", "显示诊断工具条", cx))
-                            .child(self.toggle("/ui/pause_follow_on_scroll", "上滚暂停跟随", cx)),
-                    )
-                    .child(
-                        row()
-                            .child("行数上限")
-                            .child(self.input("/ui/ring_buffer_capacity", 98.))
-                            .child("容量上限")
-                            .child(self.input("/ui/log_buffer_max_bytes", 70.))
-                            .child("MiB"),
-                    )
-                    .child(hint(
-                        "保留 1,000–10,000 行、1–16 MiB 原始数据。缩小上限后，应用时会淘汰较早的记录。",
-                        cx,
-                    )),
-            )
-            .child(
-                card("文本和排版", cx)
-                    .child(row().child("文本编码").child(self.options(
-                        "/ui/text_encoding",
-                        &[("Ascii", "ASCII"), ("Utf8", "UTF-8"), ("Gbk", "GBK")],
-                        cx,
-                    )))
-                    .child(row().child("方向标签").child(self.options(
-                        "/ui/log_dir_label",
-                        &[("short", "Rx / Tx"), ("full", "接收 / 发送")],
-                        cx,
-                    )))
-                    .child(
-                        row()
-                            .child("字号")
-                            .child(self.input("/ui/log_font_size", 70.))
-                            .child("px    行高")
-                            .child(self.input("/ui/log_line_height", 70.))
-                            .child("倍"),
-                    )
-                    .child(self.font("西文字体", "/ui/log_font_latin", cx))
-                    .child(self.font("中文字体", "/ui/log_font_cjk", cx))
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(12.))
                     .child(
                         div()
-                            .p_2()
-                            .rounded(px(p.radius_sm))
-                            .border_1()
-                            .border_color(p.border_subtle)
-                            .bg(p.background_data)
                             .flex()
-                            .flex_col()
-                            .child(sample_line(tx_tag, p.tx, "AT+CSQ", p.foreground))
-                            .child(sample_line(rx_tag, p.rx, "+CSQ: 25,99 信号正常", p.foreground))
-                            .child(sample_line(rx_tag, p.rx, "OK", p.foreground))
-                            .child(sample_line(rx_tag, p.rx, "+CME ERROR: SIM not inserted", p.error)),
+                            .flex_row()
+                            .items_center()
+                            .gap(px(4.))
+                            .text_size(px(13.))
+                            .text_color(p.foreground)
+                            .child("文本编码")
+                            .child(self.help(
+                                "text-enc",
+                                false,
+                                "文本编码",
+                                "HEX显示关闭时的文本模式解码方式。",
+                                &p,
+                                cx,
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap(px(8.))
+                            .child(seg_btn(
+                                "enc-ascii",
+                                "ASCII",
+                                enc_raw.eq_ignore_ascii_case("ascii"),
+                                &p,
+                                cx.listener(|s, _, _, cx| {
+                                    s.set("/ui/text_encoding", json!("Ascii"), cx)
+                                }),
+                            ))
+                            .child(seg_btn(
+                                "enc-utf8",
+                                "UTF-8",
+                                enc_raw.eq_ignore_ascii_case("utf8"),
+                                &p,
+                                cx.listener(|s, _, _, cx| {
+                                    s.set("/ui/text_encoding", json!("Utf8"), cx)
+                                }),
+                            ))
+                            .child(seg_btn(
+                                "enc-gbk",
+                                "GBK",
+                                enc_raw.eq_ignore_ascii_case("gbk"),
+                                &p,
+                                cx.listener(|s, _, _, cx| {
+                                    s.set("/ui/text_encoding", json!("Gbk"), cx)
+                                }),
+                            )),
                     ),
             )
-            .child(self.list(false, cx))
+            .child(
+                div().mt(px(12.)).child(switch_row(
+                    "sw-pause-follow",
+                    "上滚时暂停跟随",
+                    pause_follow,
+                    false,
+                    Some(self.help(
+                        "pause-follow",
+                        false,
+                        "上滚时暂停跟随",
+                        "开启后，上滚会停止跟随，需手动恢复。关闭时，新日志仍自动滚到底部。不影响暂停显示。",
+                        &p,
+                        cx,
+                    )),
+                    &p,
+                    cx.listener(move |s, _, _, cx| {
+                        s.set("/ui/pause_follow_on_scroll", json!(!pause_follow), cx);
+                    }),
+                )),
+            )
+            .into_any_element();
+
+        let buf_body = div()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(12.))
+                    .mb(px(16.))
+                    .child(div().w(px(64.)).text_size(px(13.)).child("保留行数"))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Slider::new(&self.sliders["/ui/ring_buffer_capacity"])),
+                    )
+                    .child(
+                        div()
+                            .w(px(64.))
+                            .text_size(px(13.))
+                            .text_color(p.muted_foreground)
+                            .flex()
+                            .justify_end()
+                            .child(format_with_commas(ring_lines)),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(div().w(px(64.)).text_size(px(13.)).child("数据大小"))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Slider::new(&self.sliders["/ui/log_buffer_max_bytes"])),
+                    )
+                    .child(
+                        div()
+                            .w(px(64.))
+                            .text_size(px(13.))
+                            .text_color(p.muted_foreground)
+                            .flex()
+                            .justify_end()
+                            .child(format!("{buf_mib} MiB")),
+                    ),
+            )
+            .child(
+                div()
+                    .mt(px(8.))
+                    .text_size(px(12.))
+                    .text_color(p.muted_foreground)
+                    .child("达到任一上限就从最旧记录淘汰，调小立即生效。"),
+            )
+            .into_any_element();
+
+        let kw_body = {
+            let has_kw = !kw_items.is_empty();
+            let chips = kw_items.into_iter().enumerate().map(|(i, item)| {
+                let text = item
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| item.to_string());
+                chip_pill(
+                    ("kw-rm", i),
+                    text,
+                    true,
+                    &p,
+                    cx.listener(move |s, _, _, cx| {
+                        let mut list = s.draft.current["error_keywords"]
+                            .as_array()
+                            .cloned()
+                            .unwrap_or_default();
+                        if i < list.len() {
+                            list.remove(i);
+                            s.set("/error_keywords", json!(list), cx);
+                        }
+                    }),
+                )
+            });
+            div()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .gap(px(8.))
+                        .mb(px(12.))
+                        .min_h(px(28.))
+                        .when(has_kw, |el| el.children(chips))
+                        .when(!has_kw, |el| {
+                            el.child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(p.muted_foreground)
+                                    .child("暂无关键词(不标红任何行)"),
+                            )
+                        }),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(white_input(&self.fields["keyword"], &p).flex_1().min_w_0())
+                        .child(btn_secondary(
+                            "kw-add",
+                            "添加",
+                            None,
+                            None,
+                            false,
+                            30.,
+                            14.,
+                            13.,
+                            false,
+                            &p,
+                            cx.listener(|s, _, w, cx| s.add_item("keyword", w, cx)),
+                        )),
+                )
+                .into_any_element()
+        };
+
+        let sample_line = |is_tx: bool, ts: &'static str, body: &'static str| {
+            let badge_label = match (full_dir, is_tx) {
+                (true, true) => "发送",
+                (true, false) => "接收",
+                (false, true) => "Tx",
+                (false, false) => "Rx",
+            };
+            div()
+                .flex()
+                .flex_row()
+                .items_baseline()
+                .px(px(4.))
+                .py(px(1.))
+                .font_family(latin_font.clone())
+                .text_size(px(preview_size))
+                .line_height(px((preview_size * preview_lh).round()))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_baseline()
+                        .gap(px(8.))
+                        .flex_shrink_0()
+                        .pr(px(8.))
+                        .mr(px(8.))
+                        .border_r_1()
+                        .border_color(p.border)
+                        .child(dir_badge(is_tx, badge_label, &p))
+                        .child(div().text_color(p.muted_foreground).child(ts)),
+                )
+                .child(div().min_w_0().text_color(p.foreground).child(body))
+        };
+
+        let enc_open = self.is_section_open("log-enc");
+        let buf_open = self.is_section_open("log-buf");
+        let kw_open = self.is_section_open("log-kw");
+
+        let display_body = div()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.))
+                    .px(px(8.))
+                    .mb(px(16.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .w(px(64.))
+                                    .flex_shrink_0()
+                                    .text_size(px(13.))
+                                    .child("英文字体"),
+                            )
+                            .child(
+                                div()
+                                    .w(px(130.))
+                                    .flex_shrink_0()
+                                    .child(self.selects["/ui/log_font_latin"].clone()),
+                            )
+                            .child(div().flex_1())
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_size(px(13.))
+                                    .child("中文字体"),
+                            )
+                            .child(
+                                div()
+                                    .w(px(130.))
+                                    .flex_shrink_0()
+                                    .child(self.selects["/ui/log_font_cjk"].clone()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .w(px(64.))
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .text_size(px(13.))
+                                    .child("字号")
+                                    .child(
+                                        div()
+                                            .text_color(p.muted_foreground)
+                                            .child(format!("{}px", preview_size as u32)),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .w(px(130.))
+                                    .flex_shrink_0()
+                                    .child(Slider::new(&self.sliders["/ui/log_font_size"])),
+                            )
+                            .child(div().flex_1())
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .text_size(px(13.))
+                                    .child("行高")
+                                    .child(
+                                        div()
+                                            .text_color(p.muted_foreground)
+                                            .child(format!("{preview_lh:.1}")),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .w(px(130.))
+                                    .flex_shrink_0()
+                                    .child(Slider::new(&self.sliders["/ui/log_line_height"])),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(8.))
+                    .mb(px(16.))
+                    .child(
+                        div()
+                            .w(px(64.))
+                            .flex_shrink_0()
+                            .text_size(px(13.))
+                            .child("方向标签"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap(px(8.))
+                            .child(seg_btn(
+                                "dir-short",
+                                "Tx / Rx",
+                                !full_dir,
+                                &p,
+                                cx.listener(|s, _, _, cx| {
+                                    s.set("/ui/log_dir_label", json!("short"), cx)
+                                }),
+                            ))
+                            .child(seg_btn(
+                                "dir-full",
+                                "发送 / 接收",
+                                full_dir,
+                                &p,
+                                cx.listener(|s, _, _, cx| {
+                                    s.set("/ui/log_dir_label", json!("full"), cx)
+                                }),
+                            )),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .p(px(12.))
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(p.border)
+                    .bg(p.background_data)
+                    .child(sample_line(true, "10:39:47.362", "AT"))
+                    .child(sample_line(false, "10:39:47.484", "OK"))
+                    .child(sample_line(true, "10:39:47.545", "AT+CSQ"))
+                    .child(sample_line(false, "10:39:47.612", "模块就绪")),
+            )
+            .into_any_element();
+
+        div()
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .child(settings_group(
+                "内容",
+                true,
+                GroupVariant::Rows,
+                None,
+                None,
+                vec![
+                    collapsible_row(
+                        "log-enc",
+                        "编码与跟随",
+                        enc_summary,
+                        enc_open,
+                        None,
+                        &p,
+                        cx.listener(|s, _, _, cx| s.toggle_section("log-enc", cx)),
+                        enc_open.then_some(enc_body),
+                    )
+                    .into_any_element(),
+                    collapsible_row(
+                        "log-buf",
+                        "缓存上限",
+                        buf_summary,
+                        buf_open,
+                        Some(self.help(
+                            "log-buf",
+                            false,
+                            "缓存上限",
+                            "按原始数据字节计量，实际内存占用会更高；单条内容超过大小上限时会显示省略提示；文件存盘不受此限。",
+                            &p,
+                            cx,
+                        )),
+                        &p,
+                        cx.listener(|s, _, _, cx| s.toggle_section("log-buf", cx)),
+                        buf_open.then_some(buf_body),
+                    )
+                    .into_any_element(),
+                    collapsible_row(
+                        "log-kw",
+                        "错误关键词",
+                        kw_summary,
+                        kw_open,
+                        Some(self.help(
+                            "log-kw",
+                            false,
+                            "错误关键词",
+                            "接收行含其中任一词就整行标红(大小写无关,自己发的内容不参与)。改完即时生效,不必重连。",
+                            &p,
+                            cx,
+                        )),
+                        &p,
+                        cx.listener(|s, _, _, cx| s.toggle_section("log-kw", cx)),
+                        kw_open.then_some(kw_body),
+                    )
+                    .into_any_element(),
+                ],
+                &p,
+            ))
+            .child(settings_group(
+                "显示",
+                false,
+                GroupVariant::Padded,
+                Some(self.help(
+                    "log-display",
+                    false,
+                    "显示",
+                    "英文字体用于 ASCII/HEX 对齐（等宽），中文字体渲染中文内容，两者自动拼成回退栈，即时预览。",
+                    &p,
+                    cx,
+                )),
+                None,
+                vec![display_body],
+                &p,
+            ))
     }
 
     pub(super) fn appearance(&self, cx: &Context<Self>) -> Div {
-        let current = &self.draft.current["presets"]["theme"];
-        let vars = serde_json::from_value(self.draft.current["presets"]["custom_theme"].clone())
-            .unwrap_or_default();
-        let custom = normalize_custom_theme(Some(&vars));
-        let mut page = card("主题配色", cx).child(hint(
-            "选择后所有窗口即时预览。取消恢复已保存的外观，主题编辑器的保存独立生效。",
-            cx,
-        ));
-        for (key, label, palette) in ThemePreset::ALL
-            .into_iter()
-            .map(|p| (p.key(), p.label(), CustomThemePalette::preset(p)))
-            .chain([("custom", "自定义", custom)])
-        {
-            let colors = neoserial_core::ui_logic::theme::derive_theme(&palette);
-            page = page.child(
-                row()
-                    .child(
-                        Button::new(key)
-                            .w(px(118.))
-                            .label(label)
-                            .when(current == key, |b| b.primary())
-                            .on_click(cx.listener(move |s, _, _, cx| {
-                                s.set("/presets/theme", json!(key), cx)
-                            })),
-                    )
-                    .child(
-                        row()
-                            .flex_1()
-                            .px_3()
-                            .py_2()
-                            .rounded(px(colors.radius_sm))
-                            .bg(crate::theme::to_hsla(colors.background_data))
-                            .child(
-                                div()
-                                    .text_color(crate::theme::to_hsla(colors.tx))
-                                    .child("Tx  AT+CSQ"),
-                            )
-                            .child(
-                                div()
-                                    .text_color(crate::theme::to_hsla(colors.rx))
-                                    .child("Rx  +CSQ: 25,99"),
-                            )
-                            .child(
-                                div()
-                                    .text_color(crate::theme::to_hsla(colors.error))
-                                    .child("ERROR"),
-                            )
-                            .child(
-                                div()
-                                    .text_color(crate::theme::to_hsla(colors.primary))
-                                    .child("主色"),
-                            ),
-                    ),
-            );
-        }
-        page.child(
-            row().child(
-                Button::new("open-editor")
-                    .primary()
-                    .label("编辑自定义主题")
-                    .on_click(cx.listener(|_, _, _, cx| open_editor(cx))),
-            ),
+        let p = NeoThemeState::global(cx).palette.clone();
+        let current = self.draft.current["presets"]["theme"]
+            .as_str()
+            .unwrap_or("preset-1");
+        let theme_card = |preset: ThemePreset| {
+            let key = preset.key();
+            let pal = CustomThemePalette::preset(preset);
+            let selected = current == key;
+            let bg_c = neoserial_core::ui_logic::theme::ThemeRgba::from_hex(&pal.background)
+                .map(crate::theme::to_hsla)
+                .unwrap_or(p.background);
+            let ac_c = neoserial_core::ui_logic::theme::ThemeRgba::from_hex(&pal.primary)
+                .map(crate::theme::to_hsla)
+                .unwrap_or(p.primary);
+            let hover_border = if selected {
+                p.primary
+            } else {
+                p.border_strong
+            };
+            div()
+                .id(SharedString::from(format!("theme-card-{key}")))
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(10.))
+                .rounded(px(8.))
+                .border_2()
+                .border_color(if selected { p.primary } else { p.border })
+                .px(px(10.))
+                .py(px(8.))
+                .cursor(CursorStyle::PointingHand)
+                .hover(move |s| s.border_color(hover_border))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |s, _, _, cx| s.set("/presets/theme", json!(key), cx)),
+                )
+                .child(
+                    div()
+                        .relative()
+                        .w(px(32.))
+                        .h(px(32.))
+                        .flex_shrink_0()
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(p.border)
+                        .bg(bg_c)
+                        .child(
+                            div()
+                                .absolute()
+                                .bottom(px(2.))
+                                .right(px(2.))
+                                .w(px(8.))
+                                .h(px(8.))
+                                .rounded(px(4.))
+                                .bg(ac_c),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(13.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(p.foreground)
+                                .child(preset.label()),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(11.))
+                                .text_color(p.muted_foreground)
+                                .child(pal.primary),
+                        ),
+                )
+                .into_any_element()
+        };
+
+        let grid = div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .when(self.hub.read(cx).settings.presets.theme == "custom", |el| {
+                el.child(hint("已保留旧版自定义配色。应用新预设后，无法在此切回旧配色。", cx))
+            })
+            .children(ThemePreset::ALL.chunks(2).map(|pair| {
+                div()
+                    .flex()
+                    .gap(px(12.))
+                    .children(pair.iter().copied().map(theme_card))
+            }))
+            .into_any_element();
+
+        settings_group(
+            "主题",
+            true,
+            GroupVariant::Bare,
+            Some(self.help(
+                "theme",
+                false,
+                "主题",
+                "选择应用的整体配色方案，点击即时预览。",
+                &p,
+                cx,
+            )),
+            None,
+            vec![grid],
+            &p,
         )
     }
 }

@@ -1,4 +1,4 @@
-//! 设置、指令组、数据目录与自定义主题文件读写服务。
+//! 设置、指令组与数据目录服务。
 
 use std::sync::Arc;
 
@@ -184,23 +184,4 @@ fn save_commands_impl(core: &AppCore, groups: Vec<CommandGroup>) -> Result<(), S
         .save_to(&core.paths.settings_file())
         .map_err(|e| e.to_string())?;
     Ok(())
-}
-
-pub async fn export_theme_file(path: String, data: serde_json::Value) -> Result<(), String> {
-    tokio::task::spawn_blocking(move || {
-        let text = serde_json::to_string_pretty(&data).map_err(|e| e.to_string())?;
-        std::fs::write(&path, text).map_err(|e| format!("写入主题文件失败: {}", e))
-    })
-    .await
-    .map_err(|e| format!("导出主题任务执行异常: {}", e))?
-}
-
-pub async fn import_theme_file(path: String) -> Result<serde_json::Value, String> {
-    let text = tokio::task::spawn_blocking(move || {
-        std::fs::read_to_string(&path).map_err(|e| format!("读取主题文件失败: {}", e))
-    })
-    .await
-    .map_err(|e| format!("导入主题任务执行异常: {}", e))??;
-    serde_json::from_str(text.trim_start_matches('\u{feff}'))
-        .map_err(|e| format!("主题文件不是有效 JSON: {}", e))
 }

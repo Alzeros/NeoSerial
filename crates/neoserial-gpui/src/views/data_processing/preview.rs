@@ -1,4 +1,8 @@
+use super::controls::{dp_soft_action_btn, dp_tool_btn, dp_white_area, dp_white_input, ENCODINGS};
 use super::*;
+use crate::components::{neo_icon, neo_ui::tab_chip};
+use crate::theme::NeoPalette;
+use gpui_kit::gpui::{deferred, CursorStyle, FontWeight, MouseButton};
 use neoserial_core::dataproc::{
     frame::SegmentKind,
     sms_pdu::{Assembly, Batch, Message},
@@ -103,15 +107,15 @@ fn show_sms(batch: &Batch, index: usize) -> String {
     lines.join("\n")
 }
 
-impl Snapshot {
-    fn count(&self) -> usize {
-        match &self.result {
-            Ok(ResultData::Parsed(b)) => b.groups.len() + b.messages.len(),
-            Ok(ResultData::Generated(g)) => g.parts.len(),
-            _ => 1,
-        }
+fn tool_chip_label(kind: Tool) -> &'static str {
+    match kind {
+        Tool::Frame => "帧构造器",
+        Tool::Codec => "编解码",
+        Tool::Sms => "短信",
     }
+}
 
+impl Snapshot {
     fn display(&self, text: bool, expanded: bool) -> String {
         match &self.result {
             Err(_) => String::new(),
@@ -155,7 +159,7 @@ impl DataPanel {
             .update(cx, |out, cx| out.set_value(text, window, cx));
     }
 
-    fn copy(&mut self, all: bool, cx: &mut Context<Self>) {
+    fn copy(&mut self, all: bool, key: &'static str, cx: &mut Context<Self>) {
         let Some(result) = self.current_result(cx) else {
             return;
         };
@@ -189,607 +193,1253 @@ impl DataPanel {
             }
         };
         cx.write_to_clipboard(ClipboardItem::new_string(text));
-        self.notice = Some(Ok("已复制".into()));
-        cx.notify();
+        self.mark_copied(key, cx);
     }
 
-    fn preview(&self, h: f32, cx: &Context<Self>) -> Div {
-        let p = NeoThemeState::global(cx).palette.clone();
-        let slot = self.slot(cx);
+    fn frame_preview_band(&self, p: &NeoPalette, cx: &Context<Self>) -> Div {
+        let slot = Slot::Frame;
         let active_err = self.active_error(cx).cloned();
-        let Some(snapshot) = self.results.get(&slot) else {
-            return div().when_some(active_err, |el, err| {
-                el.p_2()
-                    .rounded(px(p.radius_sm))
+        let snap = self.results.get(&slot);
+        let cfg = self.cfg(cx);
+        let stale = snap.is_some_and(|s| !slot.matches(cfg, &s.config));
+        let built = snap.and_then(|s| match &s.result {
+            Ok(ResultData::Frame(f)) => Some(f),
+            _ => None,
+        });
+        let can_copy = built.is_some() && !stale && active_err.is_none();
+        let is_copied = can_copy && self.copied_key.as_deref() == Some("frame-copy");
+
+        let mut truncated = false;
+        let mut total_bytes = 0usize;
+        let mut data_len = 0usize;
+        let mut band = div()
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .when(self.expanded, |el| el.flex_1())
+            .when(!self.expanded, |el| el.flex_shrink_0())
+            .border_t_1()
+            .border_color(p.border)
+            .bg(p.background)
+            .px(px(8.))
+            .pt(px(4.))
+            .pb(px(6.));
+
+        if let Some(err) = active_err.as_ref() {
+            band = band.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(6.))
+                    .mb(px(4.))
+                    .px(px(8.))
+                    .py(px(4.))
+                    .rounded(px(4.))
                     .border_1()
-                    .border_color(p.error.alpha(0.5))
+                    .border_color(p.error.alpha(0.4))
                     .bg(p.danger_overlay)
                     .text_size(px(12.))
                     .text_color(p.error)
-                    .child(err.message)
-            });
+                    .child(neo_icon("icons/triangle-alert.svg", 13.0, p.error))
+                    .child(div().flex_1().min_w_0().truncate().child(err.message.clone())),
+            );
+        }
+
+        if let Some(f) = built {
+            total_bytes = f.total_len;
+            for seg in &f.breakdown {
+                if seg.kind == SegmentKind::Data {
+                    data_len = seg.len;
+                }
+            }
+            let preview_body = if self.data_text {
+                let limit = if self.expanded { usize::MAX } else { 128 };
+                let (txt, data_total) = f.data_text(limit);
+                let cut = data_total > limit;
+                truncated = cut;
+                div()
+                    .font_family("Consolas")
+                    .text_size(px(13.))
+                    .text_color(p.foreground)
+                    .child(txt)
+                    .when(cut, |el| {
+                        el.child(
+                            div()
+                                .text_color(p.primary)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child("…"),
+                        )
+                    })
+            } else {
+                let limit = if self.expanded {
+                    total_bytes
+                } else {
+                    total_bytes.min(64)
+                };
+                truncated = total_bytes > limit;
+                let mut row = div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .gap(px(4.))
+                    .font_family("Consolas")
+                    .text_size(px(13.));
+                for seg in &f.breakdown {
+                    let a = seg.offset.min(limit);
+                    let b = (seg.offset + seg.len).min(limit);
+                    if b <= a {
+                        continue;
+                    }
+                    let color = match seg.kind {
+                        SegmentKind::Header => p.primary,
+                        SegmentKind::Length => p.warning,
+                        SegmentKind::Data => p.foreground,
+                        SegmentKind::Checksum => p.rx,
+                    };
+                    let start = (a * 3).min(f.hex.len());
+                    let end = (b * 3).saturating_sub(1).min(f.hex.len());
+                    if start < end {
+                        row = row.child(div().text_color(color).child(f.hex[start..end].to_string()));
+                    }
+                }
+                row.when(truncated, |el| {
+                    el.child(
+                        div()
+                            .text_color(p.primary)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("…"),
+                    )
+                })
+            };
+
+            band = band.child(
+                div()
+                    .id("frame-preview-scroll")
+                    .when(self.expanded, |el| el.flex_1().min_h_0())
+                    .when(!self.expanded, |el| el.h(px(64.)))
+                    .overflow_y_scroll()
+                    .when(stale || active_err.is_some(), |el| el.opacity(0.4))
+                    .child(preview_body),
+            );
+        } else if active_err.is_none() {
+            band = band.child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(p.muted_foreground)
+                    .child("调好设置后点「生成」,这里显示构好的帧"),
+            );
+        }
+
+        let summary_text = if stale {
+            Some((p.warning, "已过期 · 配置已改,请重新生成".to_string()))
+        } else if built.is_some() {
+            let shown_limit = if self.data_text { 128 } else { 64 };
+            let shown_total = if self.data_text { data_len } else { total_bytes };
+            let txt = if truncated {
+                format!("仅预览 {shown_limit} / {shown_total} 字节")
+            } else if self.data_text {
+                format!("数据域 {data_len} 字节（整帧 {total_bytes} 字节）")
+            } else {
+                format!("整帧 {total_bytes} 字节")
+            };
+            Some((p.muted_foreground, txt))
+        } else {
+            None
         };
-        let stale = !slot.matches(self.cfg(cx), &snapshot.config);
-        let Ok(result) = &snapshot.result else {
-            return div().when(!stale, |el| {
-                el.text_color(p.error)
-                    .child(snapshot.result.as_ref().unwrap_err().clone())
-            });
+
+        let mode_btn = |id: &'static str, label: &'static str, text_mode: bool| {
+            let active = self.data_text == text_mode;
+            div()
+                .id(id)
+                .flex()
+                .items_center()
+                .justify_center()
+                .h(px(24.))
+                .px(px(10.))
+                .rounded(px(p.radius_sm))
+                .bg(if active {
+                    p.primary.alpha(0.14)
+                } else {
+                    p.foreground.alpha(0.06)
+                })
+                .text_size(px(12.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(if active {
+                    p.primary
+                } else {
+                    p.muted_foreground
+                })
+                .cursor(CursorStyle::PointingHand)
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |s, _, w, cx| {
+                        s.data_text = text_mode;
+                        s.update_preview(w, cx);
+                        cx.notify();
+                    }),
+                )
+                .child(label)
         };
-        let dimmed = active_err.is_some() || stale;
-        let n = snapshot.count();
-        let i = snapshot.index;
-        let mut bar = div().flex().items_center().flex_wrap().gap_1();
-        let mut view = div()
+
+        band.child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.))
+                .mt(px(4.))
+                .flex_shrink_0()
+                .child(dp_tool_btn(
+                    "dp-copy",
+                    if is_copied { "已复制" } else { "复制" },
+                    Some(if is_copied {
+                        "icons/check.svg"
+                    } else {
+                        "icons/copy.svg"
+                    }),
+                    24.,
+                    9.,
+                    is_copied,
+                    false,
+                    !can_copy,
+                    p,
+                    cx.listener(|s, _, _, cx| s.copy(false, "frame-copy", cx)),
+                ))
+                .when(self.expanded || truncated, |el| {
+                    el.child(
+                        div()
+                            .id("expand-preview")
+                            .text_size(px(12.))
+                            .text_color(p.primary)
+                            .cursor(CursorStyle::PointingHand)
+                            .hover(|s| s.underline())
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|s, _, w, cx| {
+                                    s.expanded = !s.expanded;
+                                    s.update_preview(w, cx);
+                                    cx.notify();
+                                }),
+                            )
+                            .child(if self.expanded {
+                                "收起预览"
+                            } else {
+                                "展开全部"
+                            }),
+                    )
+                })
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(12.))
+                        .when_some(summary_text, |el, (col, txt)| el.text_color(col).child(txt)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(4.))
+                        .flex_shrink_0()
+                        .child(mode_btn("frame-mode-hex", "Hex", false))
+                        .child(mode_btn("frame-mode-text", "数据文本", true)),
+                ),
+        )
+    }
+
+    fn frame_bottom_bar(&self, p: &NeoPalette, cx: &Context<Self>) -> Div {
+        let busy = self.work.is_some();
+        let can_use = matches!(self.current_result(cx), Some(ResultData::Frame(_)));
+        let save_open = self.save_open;
+        let tpl_input = self.template_name.read(cx).value().trim().to_string();
+        let name_exists = !tpl_input.is_empty()
+            && self.tool(cx)["templates"].as_array().is_some_and(|list| {
+                list.iter()
+                    .any(|t| t["name"].as_str().map(str::trim) == Some(tpl_input.as_str()))
+            });
+
+        let revision = self.hub.read(cx).scripts.revision;
+        let templates = self.tool(cx)["templates"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+
+        let mut strip = div()
+            .id("frame-tpl-strip")
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .flex_row()
+            .items_center()
+            .justify_end()
+            .gap(px(8.))
+            .overflow_x_scroll()
+            .py(px(4.));
+
+        if templates.is_empty() {
+            strip = strip.child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(p.muted_foreground)
+                    .child("暂无模板"),
+            );
+        } else {
+            for (i, t) in templates.into_iter().enumerate() {
+                let name = t["name"].as_str().unwrap_or("未命名").to_owned();
+                let confirming = self.deleting == Some((i, revision));
+                if confirming {
+                    strip = strip.child(
+                        div()
+                            .id(("tpl-confirm-del", i))
+                            .flex_shrink_0()
+                            .px(px(8.))
+                            .py(px(4.))
+                            .rounded(px(4.))
+                            .bg(p.error)
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(gpui_kit::gpui::white())
+                            .cursor(CursorStyle::PointingHand)
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |s, _, _, cx| {
+                                    cx.stop_propagation();
+                                    if s.deleting == Some((i, revision))
+                                        && revision == s.hub.read(cx).scripts.revision
+                                    {
+                                        s.hub.update(cx, |h, cx| {
+                                            h.change_tool(
+                                                Tool::Frame,
+                                                false,
+                                                |tool| {
+                                                    if let Some(items) = tool["templates"]
+                                                        .as_array_mut()
+                                                        .filter(|v| i < v.len())
+                                                    {
+                                                        items.remove(i);
+                                                    }
+                                                },
+                                                cx,
+                                            )
+                                        });
+                                    }
+                                    s.deleting = None;
+                                    cx.notify();
+                                }),
+                            )
+                            .on_mouse_down_out(cx.listener(|s, _, _, cx| {
+                                s.deleting = None;
+                                cx.notify();
+                            }))
+                            .child("确认删除"),
+                    );
+                } else {
+                    strip = strip.child(
+                        div()
+                            .group(SharedString::from(format!("tpl-{i}")))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .flex_shrink_0()
+                            .gap(px(2.))
+                            .rounded(px(p.radius_sm))
+                            .bg(p.foreground.alpha(0.06))
+                            .pl(px(10.))
+                            .pr(px(4.))
+                            .h(px(28.))
+                            .child(
+                                div()
+                                    .id(("load-tpl", i))
+                                    .max_w(px(116.))
+                                    .truncate()
+                                    .text_size(px(12.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(p.muted_foreground)
+                                    .cursor(CursorStyle::PointingHand)
+                                    .hover(|s| s.text_color(p.foreground))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |s, _, w, cx| {
+                                            cx.stop_propagation();
+                                            s.load_template(i, w, cx);
+                                        }),
+                                    )
+                                    .child(name),
+                            )
+                            .child(
+                                div()
+                                    .id(("del-tpl", i))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .w(px(16.))
+                                    .h(px(16.))
+                                    .rounded(px(8.))
+                                    .opacity(0.)
+                                    .group_hover(
+                                        SharedString::from(format!("tpl-{i}")),
+                                        |s| s.opacity(1.),
+                                    )
+                                    .cursor(CursorStyle::PointingHand)
+                                    .hover(|s| s.bg(p.error).text_color(gpui_kit::gpui::white()))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |s, _, _, cx| {
+                                            cx.stop_propagation();
+                                            s.deleting = Some((i, revision));
+                                            cx.notify();
+                                        }),
+                                    )
+                                    .child(neo_icon("icons/x.svg", 10.0, p.muted_foreground)),
+                            ),
+                    );
+                }
+            }
+        }
+
+        let save_popover = div()
+            .relative()
+            .flex_shrink_0()
+            .child(dp_tool_btn(
+                "open-save-tpl",
+                "存为模板",
+                Some("icons/bookmark-plus.svg"),
+                32.,
+                10.,
+                save_open,
+                false,
+                false,
+                p,
+                cx.listener(|s, _, _, cx| {
+                    s.save_open = !s.save_open;
+                    if s.save_open {
+                        s.notice = None;
+                    }
+                    cx.notify();
+                }),
+            ))
+            .when(save_open, |el| {
+                el.child(deferred(
+                    div()
+                        .id("save-tpl-popover")
+                        .absolute()
+                        .bottom(px(38.))
+                        .right_0()
+                        .w(px(224.))
+                        .p(px(10.))
+                        .rounded(px(p.radius_sm))
+                        .border_1()
+                        .border_color(p.border)
+                        .bg(p.background_elevated)
+                        .shadow_lg()
+                        .occlude()
+                        .on_mouse_down_out(cx.listener(|s, _, _, cx| {
+                            s.save_open = false;
+                            cx.notify();
+                        }))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(8.))
+                                .child(dp_white_input(&self.template_name, false, false, p).w_full())
+                                .when(name_exists, |col| {
+                                    col.child(
+                                        div()
+                                            .text_size(px(11.))
+                                            .text_color(p.warning)
+                                            .child("同名模板将被覆盖"),
+                                    )
+                                })
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .justify_end()
+                                        .gap(px(6.))
+                                        .child(dp_tool_btn(
+                                            "save-tpl-cancel",
+                                            "取消",
+                                            None,
+                                            26.,
+                                            10.,
+                                            false,
+                                            false,
+                                            false,
+                                            p,
+                                            cx.listener(|s, _, _, cx| {
+                                                s.save_open = false;
+                                                cx.notify();
+                                            }),
+                                        ))
+                                        .child(dp_soft_action_btn(
+                                            "save-tpl-confirm",
+                                            if name_exists { "覆盖" } else { "保存" },
+                                            None,
+                                            26.,
+                                            10.,
+                                            tpl_input.is_empty(),
+                                            p,
+                                            cx.listener(|s, _, _, cx| {
+                                                s.save_template(cx);
+                                                if s.notice.as_ref().is_some_and(Result::is_ok) {
+                                                    s.save_open = false;
+                                                    cx.notify();
+                                                }
+                                            }),
+                                        )),
+                                ),
+                        ),
+                ))
+            });
+
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.))
+            .h(px(57.))
+            .flex_shrink_0()
+            .border_t_1()
+            .border_color(p.border)
+            .bg(p.background_deep)
+            .px(px(8.))
+            .child(dp_soft_action_btn(
+                "dp-run",
+                if busy { "生成中…" } else { "生成" },
+                Some(84.),
+                36.,
+                0.,
+                busy,
+                p,
+                cx.listener(|s, _, w, cx| s.run(w, cx)),
+            ))
+            .child(dp_tool_btn(
+                "dp-fill",
+                "填入发送框",
+                Some("icons/arrow-down-to-line.svg"),
+                32.,
+                10.,
+                false,
+                false,
+                !can_use,
+                p,
+                cx.listener(|s, _, w, cx| s.fill(w, cx)),
+            ))
+            .child(save_popover)
+            .child(strip)
+    }
+
+    pub(super) fn codec_result_section(&self, p: &NeoPalette, cx: &Context<Self>) -> Div {
+        let cfg = self.cfg(cx);
+        let op = cfg["operation"].as_str().unwrap_or("text_to_hex");
+        let fmt = cfg["format"].as_str().unwrap_or("text");
+        let enc = cfg["encoding"].as_str().unwrap_or("utf8");
+        let enc_label = ENCODINGS
+            .iter()
+            .find(|(v, _)| *v == enc)
+            .map(|(_, l)| *l)
+            .unwrap_or("UTF-8");
+        let default_out_fmt = match op {
+            "base64_encode" => "Base64".to_string(),
+            "hex_to_escaped" => "转义文本".to_string(),
+            "text_to_hex" | "escaped_to_hex" => "Hex".to_string(),
+            "base64_decode" if fmt == "hex" => "Hex".to_string(),
+            _ => format!("文本（{enc_label}）"),
+        };
+        let slot = Slot::Codec;
+        let snap = self.results.get(&slot);
+        let stale = snap.is_some_and(|s| !slot.matches(cfg, &s.config));
+        let codec_res = snap.and_then(|s| match &s.result {
+            Ok(ResultData::Codec(c)) => Some(c),
+            _ => None,
+        });
+        let out_empty = self.output.read(cx).value().is_empty();
+        let action_hint = match op {
+            "base64_encode" => "编码",
+            "base64_decode" => "解码",
+            _ => "转换",
+        };
+        let result_format = match codec_res {
+            Some(r) => match r.format {
+                "text" => {
+                    let l = r
+                        .encoding
+                        .map(neoserial_core::dataproc::codec_tool::encoding_label)
+                        .unwrap_or("UTF-8");
+                    format!("文本（{l}）")
+                }
+                "hex" => "Hex".to_string(),
+                "escaped" => "转义文本".to_string(),
+                _ => "Base64".to_string(),
+            },
+            None => default_out_fmt,
+        };
+
+        div()
+            .flex()
+            .flex_1()
+            .min_h(px(120.))
+            .flex_col()
+            .gap(px(6.))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(p.foreground)
+                            .child(format!("结果 · {result_format}")),
+                    )
+                    .when_some(codec_res, |el, r| {
+                        el.child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(p.muted_foreground)
+                                .child(format!("{} 字节", r.byte_length)),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h(px(70.))
+                    .when(stale, |el| el.opacity(0.5))
+                    .child(dp_white_area(&self.output, None, false, true, p).font_family("Consolas"))
+                    .when(out_empty, |el| {
+                        el.child(
+                            div()
+                                .absolute()
+                                .top(px(9.))
+                                .left(px(11.))
+                                .text_size(px(13.))
+                                .text_color(p.muted_foreground.alpha(0.7))
+                                .child(if codec_res.is_some() {
+                                    "结果为空（0 字节）".to_string()
+                                } else {
+                                    format!("点击“{action_hint}”后显示结果")
+                                }),
+                        )
+                    }),
+            )
+    }
+
+    fn codec_bottom_bar(&self, p: &NeoPalette, cx: &Context<Self>) -> Div {
+        let usable = match self.current_result(cx) {
+            Some(ResultData::Codec(c)) => Some(c),
+            _ => None,
+        };
+        let can_copy = usable.is_some();
+        let can_fill = usable.is_some_and(|c| !c.value.is_empty());
+        let is_copied = can_copy && self.copied_key.as_deref() == Some("codec-copy");
+        let hex_note = usable.and_then(|r| {
+            if (r.format == "text" || r.format == "escaped") && r.send_payload().hex {
+                if r.format == "escaped" {
+                    Some("复制保留转义写法；填入发送框时使用对应的原始 Hex 字节。".to_string())
+                } else {
+                    let lbl = r
+                        .encoding
+                        .map(neoserial_core::dataproc::codec_tool::encoding_label)
+                        .unwrap_or("UTF-8");
+                    Some(format!("填入发送框时使用原始 {lbl} Hex 字节，保留编码与控制字符。"))
+                }
+            } else {
+                None
+            }
+        });
+        let feedback = self
+            .notice
+            .as_ref()
+            .and_then(|r| r.as_ref().ok())
+            .cloned();
+
+        div()
             .flex()
             .flex_col()
-            .gap_1p5()
-            .min_w_0()
-            .text_size(px(12.));
-        if let Some(err) = active_err.as_ref() {
-            view = view.child(
+            .justify_center()
+            .min_h(px(57.))
+            .flex_shrink_0()
+            .border_t_1()
+            .border_color(p.border)
+            .bg(p.background_deep)
+            .px(px(16.))
+            .py(px(8.))
+            .child(
                 div()
-                    .p_2()
-                    .rounded(px(p.radius_sm))
-                    .border_1()
-                    .border_color(p.error.alpha(0.55))
-                    .bg(p.danger_overlay)
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(dp_tool_btn(
+                        "dp-copy",
+                        if is_copied { "已复制" } else { "复制结果" },
+                        Some(if is_copied {
+                            "icons/check.svg"
+                        } else {
+                            "icons/copy.svg"
+                        }),
+                        28.,
+                        10.,
+                        is_copied,
+                        false,
+                        !can_copy,
+                        p,
+                        cx.listener(|s, _, _, cx| s.copy(false, "codec-copy", cx)),
+                    ))
+                    .child(dp_tool_btn(
+                        "dp-fill",
+                        "填入发送框",
+                        Some("icons/arrow-down-to-line.svg"),
+                        28.,
+                        10.,
+                        false,
+                        false,
+                        !can_fill,
+                        p,
+                        cx.listener(|s, _, w, cx| s.fill(w, cx)),
+                    ))
+                    .when_some(feedback, |el, msg| {
+                        el.child(div().text_size(px(12.)).text_color(p.primary).child(msg))
+                    }),
+            )
+            .when_some(hex_note, |el, note| {
+                el.child(
+                    div()
+                        .mt(px(4.))
+                        .text_size(px(11.))
+                        .text_color(p.muted_foreground)
+                        .child(note),
+                )
+            })
+    }
+
+    fn sms_results_section(&self, p: &NeoPalette, cx: &Context<Self>) -> Div {
+        let cfg = self.cfg(cx);
+        let slot = self.slot(cx);
+        let is_parse = slot == Slot::Parse;
+        let snap = self.results.get(&slot);
+        let stale = snap.is_some_and(|s| !slot.matches(cfg, &s.config));
+        let can_copy = snap.is_some()
+            && !stale
+            && self.active_error(cx).is_none()
+            && match snap.and_then(|s| s.result.as_ref().ok()) {
+                Some(ResultData::Parsed(b)) => !b.messages.is_empty(),
+                Some(ResultData::Generated(_)) => true,
+                _ => false,
+            };
+
+        let mut area = div().flex().flex_col().gap(px(10.)).min_w_0();
+
+        if is_parse {
+            let Some(Ok(ResultData::Parsed(batch))) = snap.map(|s| &s.result) else {
+                return area.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(p.muted_foreground)
+                        .child("点击“解析”后显示短信正文和协议详情。"),
+                );
+            };
+            for err in &batch.errors {
+                area = area.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(p.error)
+                        .child(err.clone()),
+                );
+            }
+            let mut list = div()
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .when(stale, |el| el.opacity(0.5));
+            for (gi, g) in batch.groups.iter().enumerate() {
+                let copy_val = g
+                    .text
+                    .clone()
+                    .or_else(|| g.data_hex.clone())
+                    .unwrap_or_default();
+                let copy_key = format!("sms-g-{gi}");
+                let is_copied = self.copied_key.as_deref() == Some(copy_key.as_str());
+                list = list.child(
+                    div()
+                        .p(px(10.))
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(p.border)
+                        .bg(p.background_data)
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(8.))
+                                .child(
+                                    div()
+                                        .text_size(px(12.))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(p.foreground)
+                                        .child(format!(
+                                            "长短信 · {} · {}/{} 段",
+                                            if g.complete { "已合并" } else { "未合并" },
+                                            g.received,
+                                            g.total
+                                        )),
+                                )
+                                .child(dp_tool_btn(
+                                    ("sms-g-cp", gi),
+                                    if is_copied {
+                                        "已复制"
+                                    } else {
+                                        "复制完整正文"
+                                    },
+                                    Some(if is_copied {
+                                        "icons/check.svg"
+                                    } else {
+                                        "icons/copy.svg"
+                                    }),
+                                    24.,
+                                    8.,
+                                    is_copied,
+                                    false,
+                                    !can_copy || !g.complete,
+                                    p,
+                                    cx.listener(move |s, _, _, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            copy_val.clone(),
+                                        ));
+                                        s.mark_copied(copy_key.clone(), cx);
+                                    }),
+                                )),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(p.muted_foreground)
+                                .child(format!("{} · 参考号 {}", g.peer, g.reference)),
+                        )
+                        .child(if g.complete {
+                            div()
+                                .p(px(8.))
+                                .rounded(px(6.))
+                                .border_1()
+                                .border_color(p.border)
+                                .bg(p.background_input)
+                                .font_family("Consolas")
+                                .text_size(px(12.))
+                                .text_color(p.foreground)
+                                .child(g.text.clone().or_else(|| g.data_hex.clone()).unwrap_or_default())
+                        } else {
+                            div().text_size(px(12.)).text_color(p.warning).child(format!(
+                                "缺少第 {} 段；冲突段 {}",
+                                numbers(&g.missing),
+                                numbers(&g.conflicts)
+                            ))
+                        }),
+                );
+            }
+            for (mi, m) in batch.messages.iter().enumerate() {
+                let dkey = format!("m-{mi}");
+                let det_open = self.sms_details_open.contains(&dkey);
+                let body = m.text.as_ref().unwrap_or(&m.data_hex).clone();
+                let copy_key = format!("sms-m-{mi}");
+                let is_copied = self.copied_key.as_deref() == Some(copy_key.as_str());
+                let seq_tag = m
+                    .concat
+                    .as_ref()
+                    .map(|c| format!(" · {}/{} 段", c.sequence, c.total))
+                    .unwrap_or_default();
+                let kind_cn = if m.kind == "SMS-DELIVER" {
+                    "接收短信"
+                } else {
+                    "发送短信"
+                };
+                list = list.child(
+                    div()
+                        .p(px(10.))
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(p.border)
+                        .bg(p.background_data)
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(8.))
+                                .child(
+                                    div()
+                                        .text_size(px(12.))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(p.foreground)
+                                        .child(format!("第 {} 条 · {kind_cn}{seq_tag}", mi + 1)),
+                                )
+                                .child(dp_tool_btn(
+                                    ("sms-m-cp", mi),
+                                    if is_copied {
+                                        "已复制"
+                                    } else if m.text.is_none() {
+                                        "复制Hex"
+                                    } else {
+                                        "复制正文"
+                                    },
+                                    Some(if is_copied {
+                                        "icons/check.svg"
+                                    } else {
+                                        "icons/copy.svg"
+                                    }),
+                                    24.,
+                                    8.,
+                                    is_copied,
+                                    false,
+                                    !can_copy,
+                                    p,
+                                    cx.listener(move |s, _, _, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            body.clone(),
+                                        ));
+                                        s.mark_copied(copy_key.clone(), cx);
+                                    }),
+                                )),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(p.muted_foreground)
+                                .child(format!("{} · {}", m.peer, m.encoding.label())),
+                        )
+                        .child(
+                            div()
+                                .p(px(8.))
+                                .rounded(px(6.))
+                                .border_1()
+                                .border_color(p.border)
+                                .bg(p.background_input)
+                                .font_family("Consolas")
+                                .text_size(px(12.))
+                                .text_color(p.foreground)
+                                .child(m.text.as_ref().unwrap_or(&m.data_hex).clone()),
+                        )
+                        .child(
+                            div()
+                                .id(("sms-m-det", mi))
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(4.))
+                                .self_start()
+                                .text_size(px(12.))
+                                .text_color(p.muted_foreground)
+                                .cursor(CursorStyle::PointingHand)
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |s, _, _, cx| {
+                                        if !s.sms_details_open.remove(&dkey) {
+                                            s.sms_details_open.insert(dkey.clone());
+                                        }
+                                        cx.notify();
+                                    }),
+                                )
+                                .child(neo_icon(
+                                    if det_open {
+                                        "icons/chevron-down.svg"
+                                    } else {
+                                        "icons/chevron-right.svg"
+                                    },
+                                    12.0,
+                                    p.muted_foreground,
+                                ))
+                                .child("协议详情"),
+                        )
+                        .when(det_open, |el| {
+                            el.child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(4.))
+                                    .text_size(px(12.))
+                                    .text_color(p.muted_foreground)
+                                    .child(format!(
+                                        "类型: {}  ·  短信中心: {}",
+                                        m.kind,
+                                        if m.smsc.is_empty() {
+                                            "未指定"
+                                        } else {
+                                            &m.smsc
+                                        }
+                                    ))
+                                    .child(format!(
+                                        "首字节 / PID / DCS: 0x{:02X} / 0x{:02X} / 0x{:02X}",
+                                        m.first_octet, m.pid, m.dcs
+                                    ))
+                                    .child(format!(
+                                        "UDL: {}  ·  TPDU 长度: {} 字节",
+                                        m.udl, m.tpdu_length
+                                    ))
+                                    .child(
+                                        div()
+                                            .mt(px(4.))
+                                            .p(px(6.))
+                                            .rounded(px(4.))
+                                            .border_1()
+                                            .border_color(p.border)
+                                            .bg(p.background_input)
+                                            .font_family("Consolas")
+                                            .text_size(px(11.5))
+                                            .text_color(p.foreground)
+                                            .child(m.pdu.clone()),
+                                    ),
+                            )
+                        }),
+                );
+            }
+            return area.child(list);
+        }
+
+        // Generate mode
+        if let Some(err) = self.active_error(cx) {
+            area = area.child(
+                div()
+                    .text_size(px(12.))
                     .text_color(p.error)
                     .child(err.message.clone()),
             );
         }
-        let mut show_expand = false;
-        let mut custom_cards: Option<gpui_kit::gpui::AnyElement> = None;
-
-        match result {
-            ResultData::Frame(f) => {
-                let mut legend = div().flex().items_center().gap_2().flex_wrap();
-                let mut colored_hex = div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_1()
-                    .p_1p5()
-                    .rounded(px(p.radius_sm))
-                    .bg(p.background_data)
-                    .border_1()
-                    .border_color(p.border_subtle)
-                    .font_family("Consolas")
-                    .text_size(px(11.5));
-                let mut data_len = 0;
-                for segment in &f.breakdown {
-                    let (title, color) = match segment.kind {
-                        SegmentKind::Header => ("帧头", p.primary),
-                        SegmentKind::Length => ("长度", p.warning),
-                        SegmentKind::Data => {
-                            data_len = segment.len;
-                            ("数据", p.foreground)
-                        }
-                        SegmentKind::Checksum => ("校验", p.rx),
-                    };
-                    legend = legend.child(
-                        div()
-                            .text_color(color)
-                            .child(format!("{title} {} B", segment.len)),
-                    );
-                    if !self.data_text && segment.len > 0 {
-                        let start = (segment.offset * 3).min(f.hex.len());
-                        let end = (segment.offset + segment.len)
-                            .saturating_mul(3)
-                            .saturating_sub(1)
-                            .min(f.hex.len());
-                        if start < end {
-                            let seg_hex = &f.hex[start..end];
-                            let snippet = if !self.expanded && seg_hex.len() > 96 {
-                                format!("{}…", &seg_hex[..96])
-                            } else {
-                                seg_hex.to_string()
-                            };
-                            colored_hex = colored_hex.child(div().text_color(color).child(snippet));
-                        }
-                    }
-                }
-                view = view.child(legend);
-                if !self.data_text {
-                    view = view.child(colored_hex);
-                }
-                let (len, limit) = if self.data_text {
-                    (data_len, 128)
-                } else {
-                    (f.total_len, 64)
-                };
-                show_expand = len > limit;
-                let caption = if !self.expanded && len > limit {
-                    format!("仅预览 {limit} / {len} B …")
-                } else {
-                    format!("整帧 {} B", f.total_len)
-                };
-                bar = bar.child(div().flex_1().child(caption)).children(
-                    [(false, "整帧 HEX"), (true, "数据文本")]
-                        .into_iter()
-                        .map(|(mode, label)| {
-                            Button::new(label)
-                                .xsmall()
-                                .when(self.data_text == mode, |b| b.primary())
-                                .label(label)
-                                .on_click(cx.listener(move |s, _, w, cx| {
-                                    s.data_text = mode;
-                                    s.notice = None;
-                                    s.update_preview(w, cx);
-                                    cx.notify();
-                                }))
-                        }),
-                );
-            }
-            ResultData::Codec(c) => {
-                show_expand = c.value.len() > 240;
-                let format = match c.format {
-                    "text" => c
-                        .encoding
-                        .map(neoserial_core::dataproc::codec_tool::encoding_label)
-                        .unwrap_or("文本"),
-                    "base64" => "Base64",
-                    "escaped" => "转义文本",
-                    _ => "HEX",
-                };
-                let fill_hex_note = c.send_payload().hex && c.format != "hex";
-                bar = bar.child(
+        let Some(Ok(ResultData::Generated(g))) = snap.map(|s| &s.result) else {
+            return if self.active_error(cx).is_some() {
+                area
+            } else {
+                area.child(
                     div()
-                        .flex_1()
-                        .child(format!("{format} · {} 字节", c.byte_length)),
-                );
-                if fill_hex_note {
-                    view = view.child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(p.muted_foreground)
-                            .child("含非 ASCII/二进制字节，点击“填入发送框”将自动切换为 HEX 发送。"),
-                    );
-                }
-            }
-            ResultData::Parsed(batch) => {
-                bar = bar.child(div().flex_1().child(format!(
-                    "{} 条短信 · {} 组长短信",
-                    batch.messages.len(),
-                    batch.groups.len()
-                )));
-                if !batch.errors.is_empty() {
-                    view = view.child(
-                        div()
-                            .id("sms-errors")
-                            .max_h(px(110.))
-                            .overflow_y_scroll()
-                            .p_1p5()
-                            .rounded(px(p.radius_sm))
-                            .border_1()
-                            .border_color(p.error.alpha(0.5))
-                            .bg(p.danger_overlay)
-                            .text_color(p.error)
-                            .children(batch.errors.iter().map(|e| div().child(e.clone()))),
-                    );
-                }
-                if n > 0 {
-                    let mut cards = div()
-                        .id("sms-parsed-cards")
-                        .max_h(px(if self.expanded { h + 140. } else { 240. }))
-                        .overflow_y_scroll()
-                        .flex()
-                        .flex_col()
-                        .gap_2();
-                    for (gi, g) in batch.groups.iter().enumerate() {
-                        let key = format!("g-{gi}");
-                        let detail_open = self.sms_details_open.contains(&key);
-                        let copy_text = g
-                            .text
-                            .clone()
-                            .or_else(|| g.data_hex.clone())
-                            .unwrap_or_default();
-                        let status_tag = if g.complete {
-                            format!("长短信已重组 ({} 段)", g.total)
-                        } else {
-                            format!("长短信不完整 · 缺段 {:?}", g.missing)
-                        };
-                        cards = cards.child(
-                            div()
-                                .p_2()
-                                .rounded(px(p.radius_sm))
-                                .border_1()
-                                .border_color(if g.complete { p.border } else { p.warning })
-                                .bg(p.background_data)
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap_1()
-                                        .child(
-                                            div()
-                                                .text_color(if g.complete { p.rx } else { p.warning })
-                                                .child(format!("{} · {status_tag}", g.peer)),
-                                        )
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .gap_1()
-                                                .child(
-                                                    Button::new(("sms-g-det", gi))
-                                                        .xsmall()
-                                                        .label(if detail_open {
-                                                            "收起详情"
-                                                        } else {
-                                                            "协议详情"
-                                                        })
-                                                        .on_click(cx.listener({
-                                                            let k = key.clone();
-                                                            move |s, _, _, cx| {
-                                                                if !s.sms_details_open.remove(&k) {
-                                                                    s.sms_details_open
-                                                                        .insert(k.clone());
-                                                                }
-                                                                cx.notify();
-                                                            }
-                                                        })),
-                                                )
-                                                .when(g.complete && !copy_text.is_empty(), |r| {
-                                                    r.child(
-                                                        Button::new(("sms-g-copy", gi))
-                                                            .xsmall()
-                                                            .label("复制")
-                                                            .on_click(cx.listener(move |s, _, _, cx| {
-                                                                cx.write_to_clipboard(
-                                                                    ClipboardItem::new_string(
-                                                                        copy_text.clone(),
-                                                                    ),
-                                                                );
-                                                                s.notice = Some(Ok("已复制".into()));
-                                                                cx.notify();
-                                                            })),
-                                                    )
-                                                }),
-                                        ),
-                                )
-                                .when_some(g.text.clone().or_else(|| g.data_hex.clone()), |el, t| {
-                                    el.child(div().text_color(p.foreground).child(t))
-                                })
-                                .when(detail_open, |el| {
-                                    el.child(
-                                        div()
-                                            .pt_1()
-                                            .border_t_1()
-                                            .border_color(p.border_subtle)
-                                            .text_size(px(11.))
-                                            .text_color(p.muted_foreground)
-                                            .child(format!(
-                                                "参考号 {} · 编码 {} · 冲突 {:?}",
-                                                g.reference,
-                                                g.encoding.label(),
-                                                g.conflicts
-                                            )),
-                                    )
-                                }),
-                        );
-                    }
-                    for (mi, m) in batch.messages.iter().enumerate() {
-                        let key = format!("m-{mi}");
-                        let detail_open = self.sms_details_open.contains(&key);
-                        let body = m.text.as_ref().unwrap_or(&m.data_hex).clone();
-                        cards = cards.child(
-                            div()
-                                .p_2()
-                                .rounded(px(p.radius_sm))
-                                .border_1()
-                                .border_color(p.border)
-                                .bg(p.background_data)
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap_1()
-                                        .child(
-                                            div()
-                                                .text_color(p.primary)
-                                                .child(format!(
-                                                    "第 {} 条 · {} · {}",
-                                                    mi + 1,
-                                                    m.peer,
-                                                    m.timestamp.as_deref().unwrap_or("无时间")
-                                                )),
-                                        )
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .gap_1()
-                                                .child(
-                                                    Button::new(("sms-m-det", mi))
-                                                        .xsmall()
-                                                        .label(if detail_open {
-                                                            "收起详情"
-                                                        } else {
-                                                            "协议详情"
-                                                        })
-                                                        .on_click(cx.listener({
-                                                            let k = key.clone();
-                                                            move |s, _, _, cx| {
-                                                                if !s.sms_details_open.remove(&k) {
-                                                                    s.sms_details_open
-                                                                        .insert(k.clone());
-                                                                }
-                                                                cx.notify();
-                                                            }
-                                                        })),
-                                                )
-                                                .child(
-                                                    Button::new(("sms-m-copy", mi))
-                                                        .xsmall()
-                                                        .label("复制")
-                                                        .on_click(cx.listener({
-                                                            let copy_b = body.clone();
-                                                            move |s, _, _, cx| {
-                                                                cx.write_to_clipboard(
-                                                                    ClipboardItem::new_string(
-                                                                        copy_b.clone(),
-                                                                    ),
-                                                                );
-                                                                s.notice = Some(Ok("已复制".into()));
-                                                                cx.notify();
-                                                            }
-                                                        })),
-                                                ),
-                                        ),
-                                )
-                                .child(div().text_color(p.foreground).child(body))
-                                .when(detail_open, |el| {
-                                    el.child(
-                                        div()
-                                            .pt_1()
-                                            .border_t_1()
-                                            .border_color(p.border_subtle)
-                                            .text_size(px(11.))
-                                            .text_color(p.muted_foreground)
-                                            .child(format!(
-                                                "SMSC {} · 编码 {} · TPDU {} B",
-                                                if m.smsc.is_empty() {
-                                                    "使用模组设置"
-                                                } else {
-                                                    &m.smsc
-                                                },
-                                                m.encoding.label(),
-                                                m.tpdu_length
-                                            )),
-                                    )
-                                }),
-                        );
-                    }
-                    custom_cards = Some(cards.into_any_element());
-                    show_expand = true;
-                }
-            }
-            ResultData::Generated(g) => {
-                bar = bar.child(div().flex_1().child(format!(
-                    "{} · 共 {} 段",
-                    g.encoding.label(),
-                    n
-                )));
-                let mut cards = div()
-                    .id("sms-gen-cards")
-                    .max_h(px(if self.expanded { h + 140. } else { 240. }))
-                    .overflow_y_scroll()
+                        .text_size(px(12.))
+                        .text_color(p.muted_foreground)
+                        .child("填写号码和正文，点击“生成”。"),
+                )
+            };
+        };
+
+        let mut list = div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .when(stale, |el| el.opacity(0.5))
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(p.muted_foreground)
+                    .child(format!("{} · 共 {} 段 · SMS-SUBMIT", g.encoding.label(), g.parts.len())),
+            );
+        for (pi, part) in g.parts.iter().enumerate() {
+            let pdu = part.pdu.clone();
+            let copy_key = format!("sms-p-{pi}");
+            let is_copied = self.copied_key.as_deref() == Some(copy_key.as_str());
+            let dkey = format!("p-{pi}");
+            let text_open = self.sms_details_open.contains(&dkey);
+            list = list.child(
+                div()
+                    .p(px(10.))
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(p.border)
+                    .bg(p.background_data)
                     .flex()
                     .flex_col()
-                    .gap_2();
-                for (pi, part) in g.parts.iter().enumerate() {
-                    let pdu = part.pdu.clone();
-                    let pdu_fill = part.pdu.clone();
-                    cards = cards.child(
+                    .gap(px(6.))
+                    .child(
                         div()
-                            .p_2()
-                            .rounded(px(p.radius_sm))
-                            .border_1()
-                            .border_color(if pi == i { p.primary } else { p.border })
-                            .bg(p.background_data)
                             .flex()
-                            .flex_col()
-                            .gap_1()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.))
                             .child(
                                 div()
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_1()
-                                    .child(
-                                        div()
-                                            .font_family("Consolas")
-                                            .text_color(p.primary)
-                                            .child(format!(
-                                                "第 {}/{} 段 · AT+CMGS={}",
-                                                pi + 1,
-                                                g.parts.len(),
-                                                part.tpdu_length
-                                            )),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .gap_1()
-                                            .child(
-                                                Button::new(("sms-p-copy", pi))
-                                                    .xsmall()
-                                                    .label("复制 PDU")
-                                                    .on_click(cx.listener(move |s, _, _, cx| {
-                                                        cx.write_to_clipboard(
-                                                            ClipboardItem::new_string(pdu.clone()),
-                                                        );
-                                                        s.notice = Some(Ok("已复制".into()));
-                                                        cx.notify();
-                                                    })),
-                                            )
-                                            .child(
-                                                Button::new(("sms-p-fill", pi))
-                                                    .xsmall()
-                                                    .label("填入")
-                                                    .on_click(cx.listener(move |s, _, w, cx| {
-                                                        s.bottom.update(cx, |bp, cx| {
-                                                            bp.fill_payload(
-                                                                pdu_fill.clone(),
-                                                                false,
-                                                                w,
-                                                                cx,
-                                                            )
-                                                        });
-                                                        s.notice =
-                                                            Some(Ok("已按文本填入".into()));
-                                                        cx.notify();
-                                                    })),
-                                            ),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .font_family("Consolas")
-                                    .text_size(px(11.5))
+                                    .text_size(px(12.))
+                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(p.foreground)
-                                    .child(part.pdu.clone()),
-                            ),
-                    );
-                }
-                custom_cards = Some(cards.into_any_element());
-                show_expand = n > 1;
-            }
-        }
-        if show_expand {
-            bar = bar.child(
-                Button::new("expand-preview")
-                    .xsmall()
-                    .label(if self.expanded { "收起" } else { "展开" })
-                    .on_click(cx.listener(|s, _, w, cx| {
-                        s.expanded = !s.expanded;
-                        s.update_preview(w, cx);
-                        cx.notify();
-                    })),
+                                    .child(format!("第 {}/{} 段", part.sequence, part.total)),
+                            )
+                            .child(dp_tool_btn(
+                                ("sms-p-cp", pi),
+                                if is_copied { "已复制" } else { "复制 PDU" },
+                                Some(if is_copied {
+                                    "icons/check.svg"
+                                } else {
+                                    "icons/copy.svg"
+                                }),
+                                24.,
+                                8.,
+                                is_copied,
+                                false,
+                                !can_copy,
+                                p,
+                                cx.listener(move |s, _, _, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(pdu.clone()));
+                                    s.mark_copied(copy_key.clone(), cx);
+                                }),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .font_family("Consolas")
+                            .text_size(px(12.))
+                            .text_color(p.foreground)
+                            .child(format!("AT+CMGS={}", part.tpdu_length)),
+                    )
+                    .child(
+                        div()
+                            .p(px(8.))
+                            .rounded(px(6.))
+                            .border_1()
+                            .border_color(p.border)
+                            .bg(p.background_input)
+                            .font_family("Consolas")
+                            .text_size(px(12.))
+                            .text_color(p.foreground)
+                            .child(part.pdu.clone()),
+                    )
+                    .child(
+                        div()
+                            .id(("sms-p-txt", pi))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(4.))
+                            .self_start()
+                            .text_size(px(12.))
+                            .text_color(p.muted_foreground)
+                            .cursor(CursorStyle::PointingHand)
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |s, _, _, cx| {
+                                    if !s.sms_details_open.remove(&dkey) {
+                                        s.sms_details_open.insert(dkey.clone());
+                                    }
+                                    cx.notify();
+                                }),
+                            )
+                            .child(neo_icon(
+                                if text_open {
+                                    "icons/chevron-down.svg"
+                                } else {
+                                    "icons/chevron-right.svg"
+                                },
+                                12.0,
+                                p.muted_foreground,
+                            ))
+                            .child("本段正文"),
+                    )
+                    .when(text_open, |el| {
+                        el.child(
+                            div()
+                                .p(px(8.))
+                                .rounded(px(6.))
+                                .border_1()
+                                .border_color(p.border)
+                                .bg(p.background_input)
+                                .font_family("Consolas")
+                                .text_size(px(12.))
+                                .text_color(p.foreground)
+                                .child(part.text.clone()),
+                        )
+                    }),
             );
         }
-        let body = if let Some(cards) = custom_cards {
-            div().child(cards)
-        } else if matches!(result, ResultData::Parsed(b) if b.messages.is_empty() && b.groups.is_empty())
-        {
+        list = list.child(
             div()
-        } else {
-            div().child(Textarea::new(&self.output).small().readonly(true).h(px(h)))
-        };
-        view.when(stale && active_err.is_none(), |el| {
-            el.child(
-                div()
-                    .text_color(p.warning)
-                    .child("参数已修改，请重新生成后再复制或填入（以下为上次结果）。"),
-            )
-        })
-        .child(bar)
-        .child(div().when(dimmed, |el| el.opacity(0.55)).child(body))
+                .text_size(px(11.))
+                .text_color(p.muted_foreground)
+                .child("CMGS 长度不含短信中心地址部分。PDU 在模组输入提示符后以文本字符输入。"),
+        );
+        area.child(list)
     }
 
-    fn actions(&self, cx: &Context<Self>) -> Div {
+    fn sms_bottom_bar(&self, p: &NeoPalette, cx: &Context<Self>) -> Div {
         let slot = self.slot(cx);
-        let busy = self.work.is_some();
-        let usable = self.current_result(cx);
-        let index = self.results.get(&slot).map_or(0, |s| s.index);
-        let codec_action = match self.cfg(cx)["operation"].as_str().unwrap_or("") {
-            "text_to_hex" | "base64_encode" | "escaped_to_hex" => "编码",
-            "hex_to_text" | "base64_decode" | "hex_to_escaped" => "解码",
-            _ => "转换",
-        };
-        let (action, copy) = match slot {
-            Slot::Frame => ("生成帧", "复制完整预览"),
-            Slot::Codec => (codec_action, "复制结果"),
-            Slot::Parse => ("解析", "复制正文 / HEX"),
-            Slot::Generate => ("生成 PDU", "复制本段 PDU"),
-        };
-        let can_copy = match usable {
-            Some(ResultData::Parsed(b)) => {
-                !b.messages.is_empty() && b.groups.get(index).is_none_or(|g| g.complete)
-            }
-            Some(_) => true,
-            None => false,
-        };
-        let can_fill = match usable {
-            Some(ResultData::Codec(c)) => !c.value.is_empty(),
-            Some(ResultData::Frame(_) | ResultData::Generated(_)) => true,
-            _ => false,
-        };
-        let all = match usable {
+        let is_parse = slot == Slot::Parse;
+        let can_copy = match self.current_result(cx) {
             Some(ResultData::Parsed(b)) => !b.messages.is_empty(),
             Some(ResultData::Generated(_)) => true,
             _ => false,
         };
+        let copy_key: &'static str = if is_parse { "sms-report" } else { "sms-all" };
+        let is_copied = can_copy && self.copied_key.as_deref() == Some(copy_key);
+        let feedback = self
+            .notice
+            .as_ref()
+            .and_then(|r| r.as_ref().ok())
+            .cloned();
+
         div()
             .flex()
+            .flex_row()
             .items_center()
-            .flex_wrap()
-            .gap_1p5()
-            .child(
-                Button::new("dp-run")
-                    .small()
-                    .primary()
-                    .disabled(busy)
-                    .label(if busy { "处理中…" } else { action })
-                    .on_click(cx.listener(|s, _, w, cx| s.run(w, cx))),
-            )
-            .child(
-                Button::new("dp-copy")
-                    .small()
-                    .disabled(!can_copy)
-                    .label(copy)
-                    .on_click(cx.listener(|s, _, _, cx| s.copy(false, cx))),
-            )
-            .when(matches!(slot, Slot::Generate | Slot::Parse), |el| {
-                el.child(
-                    Button::new("dp-all")
-                        .small()
-                        .disabled(!all)
-                        .label(if slot == Slot::Parse {
-                            "复制解析结果"
-                        } else {
-                            "复制全部 PDU"
-                        })
-                        .on_click(cx.listener(|s, _, _, cx| s.copy(true, cx))),
-                )
-            })
-            .when(slot != Slot::Parse, |el| {
-                el.child(
-                    Button::new("dp-fill")
-                        .small()
-                        .disabled(!can_fill)
-                        .label(if slot == Slot::Generate {
-                            "填入本段"
-                        } else {
-                            "填入发送框"
-                        })
-                        .on_click(cx.listener(|s, _, w, cx| s.fill(w, cx))),
-                )
+            .gap(px(8.))
+            .h(px(57.))
+            .flex_shrink_0()
+            .border_t_1()
+            .border_color(p.border)
+            .bg(p.background_deep)
+            .px(px(16.))
+            .child(dp_tool_btn(
+                "dp-all",
+                if is_copied {
+                    "已复制"
+                } else if is_parse {
+                    "复制解析结果"
+                } else {
+                    "复制全部 PDU"
+                },
+                Some(if is_copied {
+                    "icons/check.svg"
+                } else {
+                    "icons/copy.svg"
+                }),
+                28.,
+                10.,
+                is_copied,
+                false,
+                !can_copy,
+                p,
+                cx.listener(move |s, _, _, cx| s.copy(true, copy_key, cx)),
+            ))
+            .when_some(feedback, |el, msg| {
+                el.child(div().text_size(px(12.)).text_color(p.primary).child(msg))
             })
     }
 }
 
 impl Render for DataPanel {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let hub = self.hub.read(cx);
         let ui = &hub.settings.ui;
+        let visible_tools: Vec<Tool> = Tool::ALL
+            .into_iter()
+            .filter(|t| t.visible(ui))
+            .collect();
         let visible = self.current.visible(ui);
         let p = NeoThemeState::global(cx).palette.clone();
-        let h = if self.expanded {
-            (f32::from(window.viewport_size().height) - 265.).max(130.)
-        } else {
-            128.
-        };
-        let buttons = Tool::ALL.into_iter().filter(|t| t.visible(ui)).map(|kind| {
-            crate::components::neo_ui::tab_chip(
+
+        let chips = visible_tools.iter().copied().map(|kind| {
+            tab_chip(
                 kind.key(),
-                kind.title(),
+                tool_chip_label(kind),
                 &p,
                 !self.manage && self.current == kind,
                 cx.listener(move |s, _, w, cx| {
@@ -798,47 +1448,30 @@ impl Render for DataPanel {
                 }),
             )
         });
-        let mut content = div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .p_3()
-            .w_full()
-            .flex_shrink_0();
-        if self.manage {
-            content = content.child(self.preferences(cx));
-        } else if !visible {
-            content = content.child("工具已全部隐藏，请在“管理”中启用。");
-        } else {
-            if !self.expanded {
-                content = content.child(match self.current {
-                    Tool::Frame => self.frame_form(cx),
-                    Tool::Codec => self.codec_form(cx),
-                    Tool::Sms => self.sms_form(cx),
-                });
-            }
-            content = content.child(self.preview(h, cx));
-        }
-        div()
+
+        let mut shell = div()
             .id("data-processing")
             .flex_1()
             .min_h_0()
             .min_w_0()
             .flex()
             .flex_col()
-            .text_size(px(12.))
+            .text_size(px(13.))
             .text_color(p.foreground)
             .capture_key_down(cx.listener(|s, ev: &KeyDownEvent, w, cx| {
-                if ev.keystroke.key == "escape" && (s.expanded || s.deleting.is_some()) {
+                if ev.keystroke.key == "escape"
+                    && (s.expanded || s.deleting.is_some() || s.save_open)
+                {
                     s.expanded = false;
                     s.deleting = None;
+                    s.save_open = false;
                     s.update_preview(w, cx);
                     cx.notify();
                     cx.stop_propagation();
                 }
             }))
+            // 41px 子工具栏（与快捷指令 Page 栏完全一致，无多余「管理」按钮）
             .child(
-                // 41px 工具页签栏（1:1 对齐 DataProcessingPanel.svelte & QuickCommands）
                 div()
                     .h(px(41.))
                     .flex_shrink_0()
@@ -849,60 +1482,115 @@ impl Render for DataPanel {
                         div()
                             .h(px(36.))
                             .flex()
+                            .flex_row()
                             .items_center()
-                            .gap_1()
-                            .px_2()
-                            .children(buttons)
-                            .child(div().flex_1())
-                            .child(
-                                Button::new("tool-options")
-                                    .xsmall()
-                                    .when(self.manage, |b| b.primary())
-                                    .label(if self.manage { "返回" } else { "管理" })
-                                    .on_click(cx.listener(|s, _, _, cx| {
-                                        s.manage = !s.manage;
-                                        s.notice = None;
-                                        cx.notify();
-                                    })),
-                            ),
+                            .gap(px(4.))
+                            .px(px(8.))
+                            .children(chips),
                     ),
-            )
-            .child(
+            );
+
+        if self.manage {
+            return shell.child(
                 div()
-                    .id((
-                        "data-content",
-                        if self.manage {
-                            4
-                        } else {
-                            self.current as usize
-                        },
-                    ))
+                    .id("data-manage-scroll")
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .child(content),
-            )
-            .when_some(hub.scripts.error.clone(), |el, e| {
-                el.child(div().px_3().text_color(p.error).child(e))
-            })
-            .when_some(self.notice.clone(), |el, r| {
-                el.child(
+                    .p(px(12.))
+                    .child(self.preferences(cx)),
+            );
+        }
+
+        if visible_tools.is_empty() || !visible {
+            return shell.child(
+                div()
+                    .p(px(16.))
+                    .text_size(px(13.))
+                    .text_color(p.muted_foreground)
+                    .child("尚未启用数据处理工具。")
+                    .child(
+                        div()
+                            .id("open-data-settings")
+                            .mt(px(8.))
+                            .text_color(p.primary)
+                            .cursor(CursorStyle::PointingHand)
+                            .hover(|s| s.underline())
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                crate::views::settings::open(
+                                    crate::views::settings::Target::Data,
+                                    cx,
+                                );
+                            })
+                            .child("打开扩展设置"),
+                    ),
+            );
+        }
+
+        shell = match self.current {
+            Tool::Frame => shell
+                .child(self.frame_section_bar(&p, cx))
+                .when(!self.expanded, |el| {
+                    el.child(
+                        div()
+                            .id("frame-form-scroll")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .child(self.frame_form(&p, cx)),
+                    )
+                })
+                .child(self.frame_preview_band(&p, cx))
+                .child(self.frame_bottom_bar(&p, cx)),
+            Tool::Codec => shell
+                .child(
                     div()
-                        .px_3()
-                        .py_1()
-                        .text_color(if r.is_ok() { p.rx } else { p.error })
-                        .child(r.unwrap_or_else(|e| e)),
+                        .id("codec-scroll")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_col()
+                        .px(px(16.))
+                        .py(px(12.))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_1()
+                                .min_h(px(330.))
+                                .flex_col()
+                                .child(self.codec_form(&p, cx)),
+                        ),
                 )
-            })
-            .when(visible && !self.manage, |el| {
-                el.child(
+                .child(self.codec_bottom_bar(&p, cx)),
+            Tool::Sms => shell
+                .child(
                     div()
-                        .px_3()
-                        .py_2()
-                        .border_t_1()
-                        .border_color(p.border)
-                        .child(self.actions(cx)),
+                        .id("sms-scroll")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_col()
+                        .px(px(16.))
+                        .py(px(12.))
+                        .gap(px(12.))
+                        .child(self.sms_form(&p, cx))
+                        .child(self.sms_results_section(&p, cx)),
                 )
-            })
+                .child(self.sms_bottom_bar(&p, cx)),
+        };
+
+        if let Some(err) = hub.scripts.error.clone() {
+            shell = shell.child(
+                div()
+                    .px(px(12.))
+                    .py(px(4.))
+                    .text_size(px(12.))
+                    .text_color(p.error)
+                    .child(err),
+            );
+        }
+        shell
     }
 }

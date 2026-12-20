@@ -12,7 +12,6 @@ pub fn collect_environment_info(
     single_instance_id: &str,
     tray_active: bool,
     displays: Vec<DisplayDiagInfo>,
-    background_tasks: Vec<String>,
 ) -> HostEnvironmentInfo {
     HostEnvironmentInfo {
         channel: channel.to_string(),
@@ -22,7 +21,6 @@ pub fn collect_environment_info(
         gpu_adapters: enumerate_gpu_adapters(),
         single_instance_id: single_instance_id.to_string(),
         tray_active,
-        background_tasks,
     }
 }
 
@@ -280,7 +278,9 @@ pub fn install_unhandled_exception_filter(panics_dir: PathBuf) {
                 "exception_address": format!("0x{addr:016X}"),
             });
             if let Ok(text) = serde_json::to_string_pretty(&payload) {
-                let _ = std::fs::write(&json_path, text);
+                if std::fs::write(&json_path, text).is_ok() {
+                    neoserial_core::diagnostics::prune_crash_records(dir);
+                }
             }
             if std::env::var("NEOSERIAL_GPUI_ENABLE_MINIDUMP").as_deref() == Ok("1") {
                 let dump_path = dir.join(format!("crash-{stamp}-{pid}.dmp"));

@@ -101,7 +101,39 @@ fn real_binary_embeds_icon_version_and_gpui_per_monitor_v2_manifest() {
 }
 
 #[test]
-fn real_binary_single_instance_wakes_primary_and_logs_activation() {
+fn real_binary_single_instance_restores_minimized_window_without_event_log() {
+    use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+        ShowWindowAsync, SW_MINIMIZE,
+    };
+
+    struct Primary(std::process::Child);
+    impl Drop for Primary {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    unsafe extern "system" fn find_main(hwnd: HWND, param: LPARAM) -> windows::core::BOOL {
+        // EnumWindows 同步调用此回调，参数在枚举期间有效。排除隐藏和辅助小窗。
+        let (expected, found) = unsafe { &mut *(param.0 as *mut (u32, Option<HWND>)) };
+        let mut pid = 0;
+        let mut bounds = RECT::default();
+        unsafe {
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid == *expected
+                && IsWindowVisible(hwnd).as_bool()
+                && GetWindowRect(hwnd, &mut bounds).is_ok()
+                && bounds.right - bounds.left > 500
+            {
+                *found = Some(hwnd);
+            }
+        }
+        true.into()
+    }
+
     let tmp = TempDir::new("single-inst-e2e");
     let dev_data = tmp.0.join("dev-data");
     let roaming = tmp.0.join("roaming");
@@ -109,35 +141,49 @@ fn real_binary_single_instance_wakes_primary_and_logs_activation() {
     fs::create_dir_all(&roaming).unwrap();
     fs::create_dir_all(&local).unwrap();
 
-    let mut primary = Command::new(env!("CARGO_BIN_EXE_neoserial-gpui"))
-        .env("APPDATA", &roaming)
-        .env("LOCALAPPDATA", &local)
-        .env("NEOSERIAL_GPUI_DEV_DATA", &dev_data)
-        .env_remove("NEOSERIAL_DATA_DIR")
-        .env_remove("NEOSERIAL_GPUI_DEV_MCP")
-        .creation_flags(0x0800_0000)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("应能启动主实例进程");
+    let mut primary = Primary(
+        Command::new(env!("CARGO_BIN_EXE_neoserial-gpui"))
+            .env("APPDATA", &roaming)
+            .env("LOCALAPPDATA", &local)
+            .env("NEOSERIAL_GPUI_DEV_DATA", &dev_data)
+            .env_remove("NEOSERIAL_DATA_DIR")
+            .env_remove("NEOSERIAL_GPUI_DEV_MCP")
+            .creation_flags(0x0800_0000)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("应能启动主实例进程"),
+    );
 
-    // 等待主实例完成 AppHub 与诊断日志初始化
-    let diag_log = dev_data.join("cache").join("diagnostics").join("native.jsonl");
-    let wait_start = Instant::now();
-    let mut primary_ready = false;
-    while wait_start.elapsed() < Duration::from_secs(15) {
-        if primary.try_wait().unwrap().is_some() {
-            break;
-        }
-        if let Ok(content) = fs::read_to_string(&diag_log) {
-            if content.contains("host.attached") {
-                primary_ready = true;
-                break;
-            }
+    let start = Instant::now();
+    let hwnd = loop {
+        assert!(primary.0.try_wait().unwrap().is_none(), "主实例提前退出");
+        assert!(start.elapsed() < Duration::from_secs(15), "等待主窗口超时");
+        let mut probe: (u32, Option<HWND>) = (primary.0.id(), None);
+        unsafe {
+            EnumWindows(
+                Some(find_main),
+                LPARAM(std::ptr::addr_of_mut!(probe) as isize),
+            )
+            .unwrap()
+        };
+        if let Some(hwnd) = probe.1 {
+            break hwnd;
         }
         std::thread::sleep(Duration::from_millis(80));
-    }
-    assert!(primary_ready, "主实例在 15s 内未完成宿主初始化");
+    };
+    unsafe { ShowWindowAsync(hwnd, SW_MINIMIZE).ok().unwrap() };
+    let wait_iconic = |expected: bool| {
+        let start = Instant::now();
+        while unsafe { IsIconic(hwnd).as_bool() } != expected {
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "主窗口最小化状态未变为 {expected}"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    wait_iconic(true);
 
     // 启动第二个同数据目录进程：必须通过命名管道唤醒主实例并在 5s 内退出 0
     let second_start = Instant::now();
@@ -168,24 +214,10 @@ fn real_binary_single_instance_wakes_primary_and_logs_activation() {
         "未确认成功唤醒主实例，stdout={stdout} stderr={stderr}"
     );
 
-    // 验证主实例确实在 GPUI 主线程收到唤醒并记入诊断事件环
-    let mut saw_activation = false;
-    let poll = Instant::now();
-    while poll.elapsed() < Duration::from_secs(5) {
-        if let Ok(content) = fs::read_to_string(&diag_log) {
-            if content.contains("single_instance.activated") {
-                saw_activation = true;
-                break;
-            }
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-
-    // 清理主实例进程
-    let _ = primary.kill();
-    let _ = primary.wait();
-
-    assert!(saw_activation, "主实例诊断日志中未记录 single_instance.activated");
+    wait_iconic(false);
+    assert!(primary.0.try_wait().unwrap().is_none());
+    assert!(unsafe { IsWindowVisible(hwnd).as_bool() });
+    assert!(!dev_data.join("cache/diagnostics/native.jsonl").exists());
 }
 
 #[test]
@@ -244,15 +276,21 @@ fn diagnostics_export_e2e_sanitizes_secrets_and_excludes_serial_payloads() {
         },
     );
 
-    let diag = DiagnosticsHub::start(&paths.config_dir, &paths.local_dir);
-    diag.record(
-        "warn",
-        "net",
-        "request.failed",
-        json!({
-            "msg": r"Authorization: Bearer tok_secret_777 path=C:\Users\DemoAccount\secret.bin",
-            "api_key": "raw-api-key-should-be-redacted",
-        }),
+    core.call_log
+        .lock()
+        .unwrap()
+        .push(neoserial_core::mcp::call_log::McpCallRecord {
+            ts: "2026-01-01T00:00:00Z".into(),
+            tool: "private_tool".into(),
+            args: "private_args".into(),
+            ok: false,
+            error: "private_error".into(),
+            duration_ms: 7,
+        });
+    let diag = DiagnosticsHub::new(&paths);
+    diag.record_error(
+        "updater.check_failed",
+        r"Authorization: Bearer tok_secret_777 path=C:\Users\DemoAccount\secret.bin",
     );
     diag.write_panic_record(
         "worker",
@@ -261,15 +299,9 @@ fn diagnostics_export_e2e_sanitizes_secrets_and_excludes_serial_payloads() {
         r"0: C:\Users\DemoAccount\main.rs",
     )
     .unwrap();
-    diag.shutdown();
 
-    let env_info = sysinfo::collect_environment_info(
-        "gpui-dev",
-        "neoserial-gpui-dev",
-        false,
-        Vec::new(),
-        vec!["core-event-pump".into()],
-    );
+    let env_info =
+        sysinfo::collect_environment_info("gpui-dev", "neoserial-gpui-dev", false, Vec::new());
 
     // 禁止导出到诊断目录内
     assert!(diag
@@ -277,15 +309,12 @@ fn diagnostics_export_e2e_sanitizes_secrets_and_excludes_serial_payloads() {
             &diag.diagnostics_dir().join("bad.json"),
             &core,
             &env_info,
-            &["main".into()],
-            12,
-            34,
+            1,
         )
         .is_err());
 
     let dest = tmp.0.join("bundle.json");
-    diag.export_bundle(&dest, &core, &env_info, &["main".into()], 12, 34)
-        .unwrap();
+    diag.export_bundle(&dest, &core, &env_info, 1).unwrap();
     let raw = fs::read_to_string(&dest).unwrap();
 
     for forbidden in [
@@ -296,28 +325,37 @@ fn diagnostics_export_e2e_sanitizes_secrets_and_excludes_serial_payloads() {
         "sk-dpapi-super-secret-key-888",
         "PRIVATE_ERR_SECRET",
         "tok_secret_777",
-        "raw-api-key-should-be-redacted",
+        "private_tool",
+        "private_args",
+        "private_error",
         "my_pw_123",
         "DemoAccount",
     ] {
-        assert!(!raw.contains(forbidden), "诊断包泄露了敏感内容 {forbidden}: {raw}");
+        assert!(
+            !raw.contains(forbidden),
+            "诊断包泄露了敏感内容 {forbidden}: {raw}"
+        );
     }
 
     let report: serde_json::Value = serde_json::from_str(&raw).unwrap();
     assert_eq!(report["schema"], DIAGNOSTICS_SCHEMA);
     assert_eq!(report["runtime_state"]["connections"][0]["port"], "COM91");
     assert_eq!(report["runtime_state"]["connections"][0]["baud"], 921600);
+    assert!(report["settings_summary"].get("command_index").is_none());
     assert_eq!(
-        report["settings_summary"]["command_index"]["api_key_configured"],
-        true
+        report["runtime_state"]["mcp"],
+        json!({"running":false,"port":null})
     );
-    assert!(
-        report["environment"]["windows_version"]
-            .as_str()
-            .unwrap_or_default()
-            .starts_with("Windows")
-    );
-    assert!(!report["environment"]["gpu_adapters"].as_array().unwrap().is_empty());
+    assert_eq!(report["panics"][0]["backtrace"], "0: <USER_HOME>\\main.rs");
+    assert_eq!(report["recent_errors"][0]["kind"], "updater.check_failed");
+    assert!(report["environment"]["windows_version"]
+        .as_str()
+        .unwrap_or_default()
+        .starts_with("Windows"));
+    assert!(!report["environment"]["gpu_adapters"]
+        .as_array()
+        .unwrap()
+        .is_empty());
 
     cleanup_and_shutdown(&core);
 }

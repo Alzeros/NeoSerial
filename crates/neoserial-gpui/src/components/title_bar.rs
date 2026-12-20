@@ -23,6 +23,7 @@ use crate::theme::NeoThemeState;
 #[derive(IntoElement)]
 pub struct NeoTitleBar {
     height: Pixels,
+    compact_controls: bool,
     left_drag: Vec<AnyElement>,
     left_actions: Vec<AnyElement>,
     right_actions: Vec<AnyElement>,
@@ -32,10 +33,17 @@ impl NeoTitleBar {
     pub fn new() -> Self {
         Self {
             height: px(32.0),
+            compact_controls: false,
             left_drag: Vec::new(),
             left_actions: Vec::new(),
             right_actions: Vec::new(),
         }
+    }
+
+    /// 使用紧凑 40px 宽窗口控制按钮（对齐设置窗口 `w-10`）。
+    pub fn compact_controls(mut self) -> Self {
+        self.compact_controls = true;
+        self
     }
 
     pub fn h(mut self, height: Pixels) -> Self {
@@ -81,6 +89,7 @@ impl RenderOnce for NeoTitleBar {
         let p = &NeoThemeState::global(cx).palette;
         let bg_left = p.background;
         let bg_right = p.background_elevated;
+        let ctrl_w = if self.compact_controls { 40.0 } else { 48.0 };
         let border = p.border;
         let fg = p.foreground;
         let muted = p.muted_foreground;
@@ -106,7 +115,7 @@ impl RenderOnce for NeoTitleBar {
                 .flex()
                 .items_center()
                 .justify_center()
-                .w(px(48.0))
+                .w(px(ctrl_w))
                 .h_full()
                 .flex_shrink_0()
                 .text_color(muted)
