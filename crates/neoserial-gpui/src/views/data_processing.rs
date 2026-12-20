@@ -2,7 +2,10 @@
 use super::bottom_panel::BottomPanel;
 use crate::{
     app_hub::{AppHub, GlobalAppHub, HubNotification},
-    components::{NeoSelect, NeoSelectEvent, NeoSelectOption},
+    components::{
+        ContextMenuState, EditMenuTarget, NeoSelect, NeoSelectEvent, NeoSelectOption,
+        edit_menu_items, exec_edit_menu_action, render_context_menu,
+    },
     theme::NeoThemeState,
 };
 use gpui_kit::component::{
@@ -12,8 +15,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::gpui::{
     div, prelude::FluentBuilder as _, px, App, AppContext as _, ClipboardItem, Context, Div,
-    Entity, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window,
+    Entity, Focusable as _, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window,
 };
 use neoserial_core::dataproc::{
     codec_tool::SendPayload,
@@ -147,6 +150,7 @@ pub struct DataPanel {
     notice: Option<Result<String, String>>,
     manage: bool,
     saving: bool,
+    context_menu: Option<(ContextMenuState, EditMenuTarget)>,
     _subs: Vec<Subscription>,
 }
 
@@ -182,7 +186,9 @@ impl DataPanel {
         let mut areas = HashMap::new();
         for &(kind, path, placeholder) in LINES {
             let field = cx.new(|cx| {
-                let input = InputState::new(window, cx).placeholder(placeholder);
+                let input = InputState::new(window, cx)
+                    .context_menu(false)
+                    .placeholder(placeholder);
                 if numeric(path) {
                     input.validate(|s, _| {
                         s.is_empty()
@@ -216,6 +222,7 @@ impl DataPanel {
         for &(kind, path, placeholder) in AREAS {
             let area = cx.new(|cx| {
                 TextareaState::new(window, cx)
+                    .context_menu(false)
                     .soft_wrap(true)
                     .placeholder(placeholder)
             });
@@ -232,8 +239,11 @@ impl DataPanel {
             );
             areas.insert(path, area);
         }
-        let template_name =
-            cx.new(|cx| InputState::new(window, cx).placeholder("模板名称"));
+        let template_name = cx.new(|cx| {
+            InputState::new(window, cx)
+                .context_menu(false)
+                .placeholder("模板名称")
+        });
         subs.push(
             cx.subscribe(&template_name, |s, _, event: &InputEvent, cx| match event {
                 InputEvent::PressEnter { .. } => {
@@ -310,7 +320,11 @@ impl DataPanel {
             save_open: false,
             copied_key: None,
             _copy_timer: None,
-            output: cx.new(|cx| TextareaState::new(window, cx).soft_wrap(true)),
+            output: cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .context_menu(false)
+                    .soft_wrap(true)
+            }),
             results: HashMap::new(),
             errors: HashMap::new(),
             charset_open: false,
@@ -322,6 +336,7 @@ impl DataPanel {
             notice: None,
             manage: false,
             saving: false,
+            context_menu: None,
             _subs: subs,
         };
         panel.activate(Tool::Frame, window, cx);
@@ -336,6 +351,54 @@ impl DataPanel {
     }
     fn slot(&self, cx: &App) -> Slot {
         Slot::of(self.current, self.cfg(cx))
+    }
+
+    fn wrap_edit_ctx(
+        &self,
+        target: EditMenuTarget,
+        child: impl IntoElement,
+        cx: &Context<Self>,
+    ) -> Div {
+        div()
+            .min_w_0()
+            .on_mouse_down(
+                gpui_kit::gpui::MouseButton::Right,
+                cx.listener(move |s, ev: &gpui_kit::gpui::MouseDownEvent, w, cx| {
+                    let fh = match &target {
+                        EditMenuTarget::Input(st) => st.read(cx).focus_handle(cx),
+                        EditMenuTarget::Textarea(st) => st.read(cx).focus_handle(cx),
+                    };
+                    w.focus(&fh, cx);
+                    s.context_menu = Some((
+                        ContextMenuState {
+                            anchor: ev.position,
+                            items: edit_menu_items(&target, cx),
+                        },
+                        target.clone(),
+                    ));
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
+            .child(child)
+    }
+
+    pub(super) fn wrap_input_ctx(
+        &self,
+        state: &Entity<InputState>,
+        child: impl IntoElement,
+        cx: &Context<Self>,
+    ) -> Div {
+        self.wrap_edit_ctx(EditMenuTarget::Input(state.clone()), child, cx)
+    }
+
+    pub(super) fn wrap_area_ctx(
+        &self,
+        state: &Entity<TextareaState>,
+        child: impl IntoElement,
+        cx: &Context<Self>,
+    ) -> Div {
+        self.wrap_edit_ctx(EditMenuTarget::Textarea(state.clone()), child, cx)
     }
 
     fn tool_index(t: Tool) -> usize {

@@ -514,7 +514,11 @@ impl SettingsDialog {
                         .flex_col()
                         .gap(px(4.))
                         .child(div().text_size(px(13.)).child("默认短信中心号码"))
-                        .child(white_input(&self.fields["/ui/sms_default_smsc"], p).w_full()),
+                        .child(self.wrap_input_ctx(
+                            &self.fields["/ui/sms_default_smsc"],
+                            white_input(&self.fields["/ui/sms_default_smsc"], p).w_full(),
+                            cx,
+                        )),
                 )
                 .child(
                     div()
@@ -849,9 +853,12 @@ impl SettingsDialog {
                         .mb(px(12.))
                         .child(div().w(px(64.)).flex_shrink_0().text_size(px(13.)).child("地址"))
                         .child(
-                            white_input(&self.fields["/command_index/base_url"], p)
-                                .flex_1()
-                                .min_w_0(),
+                            self.wrap_input_ctx(
+                                &self.fields["/command_index/base_url"],
+                                white_input(&self.fields["/command_index/base_url"], p).w_full(),
+                                cx,
+                            )
+                            .flex_1(),
                         )
                         .child(icon_ghost_btn(
                             "test-kb",
@@ -878,7 +885,14 @@ impl SettingsDialog {
                                 .text_size(px(13.))
                                 .child("API Key"),
                         )
-                        .child(white_input(&self.fields["key"], p).flex_1().min_w_0())
+                        .child(
+                            self.wrap_input_ctx(
+                                &self.fields["key"],
+                                white_input(&self.fields["key"], p).w_full(),
+                                cx,
+                            )
+                            .flex_1(),
+                        )
                         .child(icon_ghost_btn(
                             "toggle-key-vis",
                             if self.show_api_key {
@@ -1529,6 +1543,8 @@ impl SettingsDialog {
         let show_mcp_tab = self.draft.current["ui"]["show_mcp_tab"]
             .as_bool()
             .unwrap_or(true);
+        let mcp_policy_enabled = hub.core.policy.mcp_enabled;
+        let mcp_auto_start = hub.settings.mcp.auto_start;
         let status_res = neoserial_core::get_mcp_status(&hub.core);
         let endpoint = status_res
             .as_ref()
@@ -1555,8 +1571,12 @@ impl SettingsDialog {
                         e.clone()
                     } else if endpoint.is_some() {
                         "服务运行中 · Streamable HTTP · 仅本机".into()
+                    } else if !mcp_policy_enabled {
+                        "当前运行策略已禁用 MCP 服务（如启动时设置了 NEOSERIAL_GPUI_DEV_MCP=0）。".into()
+                    } else if !mcp_auto_start {
+                        "服务未运行。回到扩展列表打开「MCP 服务」并保存后，重启应用，再刷新状态。".into()
                     } else {
-                        "服务未运行。启用 MCP 服务并保存后，重启应用，再刷新状态。".into()
+                        "服务未启动，请检查端口配置是否被占用后重启应用，再刷新状态。".into()
                     }),
             )
             .child(btn_secondary(
@@ -2144,7 +2164,11 @@ impl SettingsDialog {
                                         cx,
                                     )),
                             )
-                            .child(white_input(&self.fields["/mcp/port"], p).w(px(96.))),
+                            .child(self.wrap_input_ctx(
+                                &self.fields["/mcp/port"],
+                                white_input(&self.fields["/mcp/port"], p).w(px(96.)),
+                                cx,
+                            )),
                     ),
             )
             .child(settings_group(

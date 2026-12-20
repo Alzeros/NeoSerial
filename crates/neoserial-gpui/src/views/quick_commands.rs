@@ -1,7 +1,10 @@
 //! 每个窗口独立选择页签、编辑焦点和串口。所有窗口共享同一份快捷指令草稿。
 use crate::{
     app_hub::{AppHub, GlobalAppHub, HubNotification},
-    components::{render_context_menu, ContextMenuItem, ContextMenuState},
+    components::{
+        ContextMenuItem, ContextMenuState, exec_input_edit_action, input_edit_menu_items,
+        render_context_menu,
+    },
     theme::NeoThemeState,
 };
 use gpui_kit::component::{
@@ -38,10 +41,11 @@ enum Prompt {
     Clear,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum QcMenuTarget {
     Row(usize),
     Tab(usize),
+    Input(Entity<InputState>),
 }
 
 #[derive(Clone)]
@@ -101,6 +105,7 @@ pub struct QuickCommands {
 fn number(value: u32, window: &mut Window, cx: &mut App) -> Entity<InputState> {
     cx.new(|cx| {
         InputState::new(window, cx)
+            .context_menu(false)
             .default_value(value.to_string())
             .validate(|s, _| {
                 s.is_empty() || (s.bytes().all(|b| b.is_ascii_digit()) && s.parse::<u32>().is_ok())
@@ -111,8 +116,16 @@ fn number(value: u32, window: &mut Window, cx: &mut App) -> Entity<InputState> {
 impl QuickCommands {
     pub fn new(label: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let hub = cx.global::<GlobalAppHub>().0.clone();
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("页签名称"));
-        let note_input = cx.new(|cx| InputState::new(window, cx).placeholder("为该行写点说明..."));
+        let name = cx.new(|cx| {
+            InputState::new(window, cx)
+                .context_menu(false)
+                .placeholder("页签名称")
+        });
+        let note_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .context_menu(false)
+                .placeholder("为该行写点说明...")
+        });
         let listen = cx.subscribe_in(
             &hub,
             window,
@@ -219,9 +232,14 @@ impl QuickCommands {
             .into_iter()
             .enumerate()
             .map(|(i, r)| {
-                let command = cx.new(|cx| InputState::new(window, cx).default_value(r.command));
+                let command = cx.new(|cx| {
+                    InputState::new(window, cx)
+                        .context_menu(false)
+                        .default_value(r.command)
+                });
                 let note = cx.new(|cx| {
                     InputState::new(window, cx)
+                        .context_menu(false)
                         .default_value(r.note)
                         .placeholder("备注")
                 });

@@ -20,7 +20,10 @@ pub mod title_bar;
 
 pub use collapsible::{CollapsibleSection, SettingsGroup};
 pub use connection_button::{ConnectionButton, ConnectionButtonAction, ConnectionVisualState};
-pub use context_menu::{ContextMenuItem, ContextMenuState, clamp_popup_position, render_context_menu};
+pub use context_menu::{
+    ContextMenuItem, ContextMenuState, EditMenuTarget, clamp_popup_position, edit_menu_items,
+    exec_edit_menu_action, exec_input_edit_action, input_edit_menu_items, render_context_menu,
+};
 pub use copy_button::CopyButton;
 pub use help_popover::HelpPopover;
 pub use motion::{

@@ -2,7 +2,10 @@
 
 use crate::{
     app_hub::{AppHub, GlobalAppHub},
-    components::{neo_icon, tool_btn},
+    components::{
+        ContextMenuState, exec_input_edit_action, input_edit_menu_items, neo_icon,
+        render_context_menu, tool_btn,
+    },
     theme::NeoThemeState,
 };
 use gpui_kit::component::{
@@ -28,6 +31,7 @@ pub struct CommandDetail {
     selected: usize,
     source: usize,
     scroll: UniformListScrollHandle,
+    context_menu: Option<ContextMenuState>,
     _subs: Vec<Subscription>,
 }
 
@@ -38,6 +42,7 @@ impl CommandDetail {
         let hub = cx.global::<GlobalAppHub>().0.clone();
         let query = cx.new(|cx| {
             InputState::new(window, cx)
+                .context_menu(false)
                 .placeholder("搜索指令、功能或关键词（如 AT+CSQ、MQTT、信号）")
         });
         let input = cx.subscribe(&query, |panel, field, ev: &InputEvent, cx| {
@@ -84,6 +89,7 @@ impl CommandDetail {
             selected: 0,
             source: 0,
             scroll: UniformListScrollHandle::new(),
+            context_menu: None,
             _subs: vec![input, keys],
         }
     }
@@ -438,11 +444,12 @@ impl CommandDetail {
 }
 
 impl Render for CommandDetail {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let hub = self.hub.read(cx);
         let p = NeoThemeState::global(cx).palette.clone();
         let n = self.results.len();
         let search_icon = neo_icon("icons/search.svg", 14., p.muted_foreground);
+        let menu_snap = self.context_menu.clone();
 
         div()
             .flex()
@@ -463,6 +470,19 @@ impl Render for CommandDetail {
                         div()
                             .flex_1()
                             .min_w_0()
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(|this, ev: &gpui_kit::gpui::MouseDownEvent, window, cx| {
+                                    let fh = this.query.read(cx).focus_handle(cx);
+                                    window.focus(&fh, cx);
+                                    this.context_menu = Some(ContextMenuState {
+                                        anchor: ev.position,
+                                        items: input_edit_menu_items(&this.query, cx),
+                                    });
+                                    cx.stop_propagation();
+                                    cx.notify();
+                                }),
+                            )
                             .child(Input::new(&self.query).prefix(search_icon).cleanable(true)),
                     ),
             )
@@ -583,6 +603,29 @@ impl Render for CommandDetail {
                         .text_color(p.error)
                         .child(error),
                 )
+            })
+            .when_some(menu_snap, |el, state| {
+                let entity_sel = cx.entity().clone();
+                let entity_dis = cx.entity().clone();
+                el.child(render_context_menu(
+                    &state,
+                    window,
+                    cx,
+                    move |id, w, cx| {
+                        let input = entity_sel.update(cx, |panel, cx| {
+                            panel.context_menu = None;
+                            cx.notify();
+                            panel.query.clone()
+                        });
+                        exec_input_edit_action(&input, &id, w, cx);
+                    },
+                    move |_, cx| {
+                        entity_dis.update(cx, |panel, cx| {
+                            panel.context_menu = None;
+                            cx.notify();
+                        });
+                    },
+                ))
             })
     }
 }

@@ -645,7 +645,11 @@ impl DataPanel {
                                 .flex()
                                 .flex_col()
                                 .gap(px(8.))
-                                .child(dp_white_input(&self.template_name, false, false, p).w_full())
+                                .child(self.wrap_input_ctx(
+                                    &self.template_name,
+                                    dp_white_input(&self.template_name, false, false, p).w_full(),
+                                    cx,
+                                ))
                                 .when(name_exists, |col| {
                                     col.child(
                                         div()
@@ -813,7 +817,15 @@ impl DataPanel {
                     .flex_1()
                     .min_h(px(70.))
                     .when(stale, |el| el.opacity(0.5))
-                    .child(dp_white_area(&self.output, None, false, true, p).font_family("Consolas"))
+                    .child(
+                        self.wrap_area_ctx(
+                            &self.output,
+                            dp_white_area(&self.output, None, false, true, p)
+                                .font_family("Consolas"),
+                            cx,
+                        )
+                        .size_full(),
+                    )
                     .when(out_empty, |el| {
                         el.child(
                             div()
@@ -1426,7 +1438,7 @@ impl DataPanel {
 }
 
 impl Render for DataPanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let hub = self.hub.read(cx);
         let ui = &hub.settings.ui;
         let visible_tools: Vec<Tool> = Tool::ALL
@@ -1435,6 +1447,7 @@ impl Render for DataPanel {
             .collect();
         let visible = self.current.visible(ui);
         let p = NeoThemeState::global(cx).palette.clone();
+        let menu_snap = self.context_menu.clone();
 
         let chips = visible_tools.iter().copied().map(|kind| {
             tab_chip(
@@ -1621,6 +1634,28 @@ impl Render for DataPanel {
                     .text_color(p.error)
                     .child(err),
             );
+        }
+        if let Some((state, target)) = menu_snap {
+            let entity_sel = cx.entity().clone();
+            let entity_dis = cx.entity().clone();
+            shell = shell.child(render_context_menu(
+                &state,
+                window,
+                cx,
+                move |id, w, cx| {
+                    entity_sel.update(cx, |s, cx| {
+                        s.context_menu = None;
+                        cx.notify();
+                    });
+                    exec_edit_menu_action(&target, &id, w, cx);
+                },
+                move |_, cx| {
+                    entity_dis.update(cx, |s, cx| {
+                        s.context_menu = None;
+                        cx.notify();
+                    });
+                },
+            ));
         }
         shell
     }

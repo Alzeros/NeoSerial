@@ -26,6 +26,9 @@ use crate::components::motion::{
 use crate::components::neo_ui::{
     neo_switch_track, primary_solid_btn, send_mode_chip, tool_btn, tool_sep,
 };
+use crate::components::{
+    ContextMenuState, exec_input_edit_action, input_edit_menu_items, render_context_menu,
+};
 use crate::theme::{NeoPalette, NeoThemeState};
 use gpui_kit::gpui::{Focusable as _, ScrollHandle};
 use neoserial_core::ui_logic::suggest::Suggestions;
@@ -62,6 +65,7 @@ pub struct BottomPanel {
     text_encoding: TextEncoding,
     options_open: bool,
     options_dismissed_in_capture: bool,
+    context_menu: Option<ContextMenuState>,
     extra_open: bool,
     extra_closing: bool,
     extra_animate_open: bool,
@@ -94,8 +98,11 @@ impl BottomPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let input_state =
-            cx.new(|cx| InputState::new(window, cx).placeholder("输入要发送的内容..."));
+        let input_state = cx.new(|cx| {
+            InputState::new(window, cx)
+                .context_menu(false)
+                .placeholder("输入要发送的内容...")
+        });
 
         let sub = cx.subscribe_in(
             &input_state,
@@ -143,6 +150,7 @@ impl BottomPanel {
             text_encoding: ui.text_encoding.clone(),
             options_open: false,
             options_dismissed_in_capture: false,
+            context_menu: None,
             extra_open: false,
             extra_closing: false,
             extra_animate_open: false,
@@ -520,6 +528,7 @@ impl Render for BottomPanel {
         let log_send = self.log_send;
         let options_open = self.options_open;
         let extra_open = self.extra_open && self.show_file_log_panel;
+        let menu_snap = self.context_menu.clone();
 
         div()
             .id("serial-bottom-panel")
@@ -796,46 +805,67 @@ impl Render for BottomPanel {
                             .items_center()
                             .gap_3()
                             .child(
-                                Input::new(&self.input_state)
-                                    .h(px(36.0))
+                                div()
                                     .flex_1()
-                                    .bg(bg_input)
-                                    .border_color(border)
-                                    .suffix(
-                                        div()
-                                            .flex()
-                                            .flex_row()
-                                            .items_center()
-                                            .gap_1()
-                                            .child(send_mode_chip(
-                                                "bp-chip-hex",
-                                                "HEX",
-                                                hex_send,
-                                                &p,
-                                                cx.listener(|this, _, _, cx| {
-                                                    this.hex_send = !this.hex_send;
-                                                    this.dismiss_suggestions(cx);
-                                                    cx.notify();
-                                                }),
-                                            ))
-                                            .child(send_mode_chip(
-                                                "bp-chip-crlf",
-                                                "CRLF",
-                                                crlf_on,
-                                                &p,
-                                                cx.listener(|this, _, _, cx| {
-                                                    this.line_ending =
-                                                        if this.line_ending == LineEnding::Crlf {
-                                                            LineEnding::None
-                                                        } else {
-                                                            LineEnding::Crlf
-                                                        };
-                                                    cx.emit(BottomPanelEvent::ToggleLineEnding(
-                                                        this.line_ending.clone(),
-                                                    ));
-                                                    cx.notify();
-                                                }),
-                                            )),
+                                    .min_w_0()
+                                    .on_mouse_down(
+                                        MouseButton::Right,
+                                        cx.listener(|this, ev: &gpui_kit::gpui::MouseDownEvent, window, cx| {
+                                            let fh = this.input_state.read(cx).focus_handle(cx);
+                                            window.focus(&fh, cx);
+                                            this.context_menu = Some(ContextMenuState {
+                                                anchor: ev.position,
+                                                items: input_edit_menu_items(&this.input_state, cx),
+                                            });
+                                            cx.stop_propagation();
+                                            cx.notify();
+                                        }),
+                                    )
+                                    .child(
+                                        Input::new(&self.input_state)
+                                            .h(px(36.0))
+                                            .w_full()
+                                            .bg(bg_input)
+                                            .border_color(border)
+                                            .suffix(
+                                                div()
+                                                    .flex()
+                                                    .flex_row()
+                                                    .items_center()
+                                                    .gap_1()
+                                                    .child(send_mode_chip(
+                                                        "bp-chip-hex",
+                                                        "HEX",
+                                                        hex_send,
+                                                        &p,
+                                                        cx.listener(|this, _, _, cx| {
+                                                            this.hex_send = !this.hex_send;
+                                                            this.dismiss_suggestions(cx);
+                                                            cx.notify();
+                                                        }),
+                                                    ))
+                                                    .child(send_mode_chip(
+                                                        "bp-chip-crlf",
+                                                        "CRLF",
+                                                        crlf_on,
+                                                        &p,
+                                                        cx.listener(|this, _, _, cx| {
+                                                            this.line_ending = if this.line_ending
+                                                                == LineEnding::Crlf
+                                                            {
+                                                                LineEnding::None
+                                                            } else {
+                                                                LineEnding::Crlf
+                                                            };
+                                                            cx.emit(
+                                                                BottomPanelEvent::ToggleLineEnding(
+                                                                    this.line_ending.clone(),
+                                                                ),
+                                                            );
+                                                            cx.notify();
+                                                        }),
+                                                    )),
+                                            ),
                                     ),
                             )
                             .child(primary_solid_btn(
@@ -1164,6 +1194,29 @@ impl Render for BottomPanel {
                                 .child("文件发送 / 日志保存"),
                         )
                 })
+            })
+            .when_some(menu_snap, |el, state| {
+                let entity_sel = cx.entity().clone();
+                let entity_dis = cx.entity().clone();
+                el.child(render_context_menu(
+                    &state,
+                    _window,
+                    cx,
+                    move |id, w, cx| {
+                        let input = entity_sel.update(cx, |panel, cx| {
+                            panel.context_menu = None;
+                            cx.notify();
+                            panel.input_state.clone()
+                        });
+                        exec_input_edit_action(&input, &id, w, cx);
+                    },
+                    move |_, cx| {
+                        entity_dis.update(cx, |panel, cx| {
+                            panel.context_menu = None;
+                            cx.notify();
+                        });
+                    },
+                ))
             })
     }
 }

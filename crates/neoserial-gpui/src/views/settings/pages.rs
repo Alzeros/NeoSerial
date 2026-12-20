@@ -677,7 +677,14 @@ impl SettingsDialog {
                         .flex_row()
                         .items_center()
                         .gap(px(8.))
-                        .child(white_input(&self.fields["baud"], &p).flex_1().min_w_0())
+                        .child(
+                            self.wrap_input_ctx(
+                                &self.fields["baud"],
+                                white_input(&self.fields["baud"], &p).w_full(),
+                                cx,
+                            )
+                            .flex_1(),
+                        )
                         .child(btn_secondary(
                             "baud-add",
                             "添加",
@@ -1213,7 +1220,14 @@ impl SettingsDialog {
                         .flex_row()
                         .items_center()
                         .gap(px(8.))
-                        .child(white_input(&self.fields["keyword"], &p).flex_1().min_w_0())
+                        .child(
+                            self.wrap_input_ctx(
+                                &self.fields["keyword"],
+                                white_input(&self.fields["keyword"], &p).w_full(),
+                                cx,
+                            )
+                            .flex_1(),
+                        )
                         .child(btn_secondary(
                             "kw-add",
                             "添加",

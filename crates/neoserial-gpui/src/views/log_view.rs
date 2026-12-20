@@ -44,7 +44,10 @@ use neoserial_core::ui_logic::log_selection::{SelectedLogRow, format_selected_lo
 use neoserial_core::util::codec::decode_log_text;
 
 use crate::app_hub::GlobalAppHub;
-use crate::components::{ContextMenuItem, ContextMenuState, render_context_menu};
+use crate::components::{
+    ContextMenuItem, ContextMenuState, exec_input_edit_action, input_edit_menu_items,
+    render_context_menu,
+};
 use crate::spike::log_viewport::{clamp_utf8_boundary, word_bounds_at};
 use crate::theme::NeoThemeState;
 
@@ -630,6 +633,7 @@ pub struct SerialLogView {
     selecting: bool,
     hit_registry: Rc<RefCell<Vec<RenderedRowHit>>>,
     context_menu: Option<ContextMenuState>,
+    context_menu_input: Option<Entity<InputState>>,
     /// 打开右键菜单时瞬间快照的 AI 引用对象或不可用原因。
     ai_ref_snapshot: Option<Result<AiLogRef, String>>,
     // ---- M04 搜索栏 ----
@@ -665,13 +669,24 @@ impl EventEmitter<LogViewEvent> for SerialLogView {}
 impl SerialLogView {
     pub fn new(ui: &UiSettings, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("搜索日志 (Enter/F3 下一个, Esc 关闭)")
+            InputState::new(window, cx)
+                .context_menu(false)
+                .placeholder("搜索日志 (Enter/F3 下一个, Esc 关闭)")
         });
-        let include_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("包含关键词（字面）"));
-        let exclude_input = cx.new(|cx| InputState::new(window, cx).placeholder("排除关键词"));
+        let include_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .context_menu(false)
+                .placeholder("包含关键词（字面）")
+        });
+        let exclude_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .context_menu(false)
+                .placeholder("排除关键词")
+        });
         let marker_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("为选中首条或最新记录添加人工标记 (≤120字)")
+            InputState::new(window, cx)
+                .context_menu(false)
+                .placeholder("为选中首条或最新记录添加人工标记 (≤120字)")
         });
 
         let mut subs = Vec::new();
@@ -741,6 +756,7 @@ impl SerialLogView {
             selecting: false,
             hit_registry: Rc::new(RefCell::new(Vec::new())),
             context_menu: None,
+            context_menu_input: None,
             ai_ref_snapshot: None,
             search_open: false,
             search_input,
@@ -2011,7 +2027,25 @@ impl Render for SerialLogView {
                                 cx.stop_propagation();
                             }
                         }))
-                        .child(Input::new(&self.search_input).h(px(26.0)).w(px(260.0)))
+                        .child({
+                            let st = self.search_input.clone();
+                            div()
+                                .on_mouse_down(
+                                    MouseButton::Right,
+                                    cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                                        let fh = st.read(cx).focus_handle(cx);
+                                        window.focus(&fh, cx);
+                                        this.context_menu_input = Some(st.clone());
+                                        this.context_menu = Some(ContextMenuState {
+                                            anchor: ev.position,
+                                            items: input_edit_menu_items(&st, cx),
+                                        });
+                                        cx.stop_propagation();
+                                        cx.notify();
+                                    }),
+                                )
+                                .child(Input::new(&self.search_input).h(px(26.0)).w(px(260.0)))
+                        })
                         .child(
                             Button::new("search-case")
                                 .xsmall()
@@ -2139,8 +2173,44 @@ impl Render for SerialLogView {
                                             cx.notify();
                                         })),
                                 )
-                                .child(Input::new(&self.include_input).h(px(26.0)).w(px(150.0)))
-                                .child(Input::new(&self.exclude_input).h(px(26.0)).w(px(130.0)))
+                                .child({
+                                    let st = self.include_input.clone();
+                                    div()
+                                        .on_mouse_down(
+                                            MouseButton::Right,
+                                            cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                                                let fh = st.read(cx).focus_handle(cx);
+                                                window.focus(&fh, cx);
+                                                this.context_menu_input = Some(st.clone());
+                                                this.context_menu = Some(ContextMenuState {
+                                                    anchor: ev.position,
+                                                    items: input_edit_menu_items(&st, cx),
+                                                });
+                                                cx.stop_propagation();
+                                                cx.notify();
+                                            }),
+                                        )
+                                        .child(Input::new(&self.include_input).h(px(26.0)).w(px(150.0)))
+                                })
+                                .child({
+                                    let st = self.exclude_input.clone();
+                                    div()
+                                        .on_mouse_down(
+                                            MouseButton::Right,
+                                            cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                                                let fh = st.read(cx).focus_handle(cx);
+                                                window.focus(&fh, cx);
+                                                this.context_menu_input = Some(st.clone());
+                                                this.context_menu = Some(ContextMenuState {
+                                                    anchor: ev.position,
+                                                    items: input_edit_menu_items(&st, cx),
+                                                });
+                                                cx.stop_propagation();
+                                                cx.notify();
+                                            }),
+                                        )
+                                        .child(Input::new(&self.exclude_input).h(px(26.0)).w(px(130.0)))
+                                })
                                 .child(
                                     Button::new("flt-reset")
                                         .xsmall()
@@ -2234,7 +2304,27 @@ impl Render for SerialLogView {
                                             .child(text),
                                     )
                                 })
-                                .child(Input::new(&self.marker_input).h(px(26.0)).flex_1())
+                                .child({
+                                    let st = self.marker_input.clone();
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .on_mouse_down(
+                                            MouseButton::Right,
+                                            cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                                                let fh = st.read(cx).focus_handle(cx);
+                                                window.focus(&fh, cx);
+                                                this.context_menu_input = Some(st.clone());
+                                                this.context_menu = Some(ContextMenuState {
+                                                    anchor: ev.position,
+                                                    items: input_edit_menu_items(&st, cx),
+                                                });
+                                                cx.stop_propagation();
+                                                cx.notify();
+                                            }),
+                                        )
+                                        .child(Input::new(&self.marker_input).h(px(26.0)).w_full())
+                                })
                                 .child(
                                     Button::new("diag-add-mark")
                                         .xsmall()
@@ -2392,6 +2482,7 @@ impl Render for SerialLogView {
                             };
                             let pause_disabled = !this.connected && !this.paused;
 
+                            this.context_menu_input = None;
                             this.context_menu = Some(ContextMenuState {
                                 anchor: ev.position,
                                 items: vec![
@@ -2626,6 +2717,11 @@ impl Render for SerialLogView {
                             move |id, window, cx| {
                                 entity_sel.update(cx, |this, cx| {
                                     this.context_menu = None;
+                                    if let Some(input) = this.context_menu_input.take() {
+                                        exec_input_edit_action(&input, &id, window, cx);
+                                        cx.notify();
+                                        return;
+                                    }
                                     match id.as_str() {
                                         "copy" => {
                                             this.copy_selection(cx);
@@ -2688,6 +2784,7 @@ impl Render for SerialLogView {
                             move |_w, cx| {
                                 entity_dis.update(cx, |this, cx| {
                                     this.context_menu = None;
+                                    this.context_menu_input = None;
                                     cx.notify();
                                 });
                             },

@@ -44,6 +44,8 @@ pub struct DevProfile {
     pub instance_id: &'static str,
     /// 默认禁用 MCP，联调时也只允许使用开发目录中的注册文件。
     pub mcp_enabled: bool,
+    /// 隔离联调默认使用临时回环端口；宿主日常运行时可改为使用配置端口（默认 34594）。
+    pub mcp_ephemeral_port: bool,
     /// 自动更新。开发版恒 false。
     pub updates_enabled: bool,
     /// 自动连接真实串口。P 阶段恒 false。
@@ -145,6 +147,7 @@ impl DevProfile {
             data_dir: root,
             instance_id: DEV_INSTANCE_ID,
             mcp_enabled: false,
+            mcp_ephemeral_port: true,
             updates_enabled: false,
             auto_connect_enabled: false,
             registry_custom_path: false,
@@ -187,16 +190,26 @@ impl DevProfile {
     pub fn core_policy(&self) -> neoserial_core::CorePolicy {
         neoserial_core::CorePolicy {
             mcp_enabled: self.mcp_enabled,
-            mcp_ephemeral_port: true,
+            mcp_ephemeral_port: self.mcp_ephemeral_port,
             updates_enabled: self.updates_enabled,
             auto_connect_enabled: self.auto_connect_enabled,
         }
     }
 
     /// 仅供开发/集成测试显式开启隔离态 MCP：
-    /// 启用 MCP HTTP 服务，但强制只写开发数据根内的 `mcp-registry.dev.json`，绝不触碰正式注册表。
+    /// 启用 MCP HTTP 服务，但强制使用临时回环端口且只写开发数据根内的 `mcp-registry.dev.json`，绝不触碰正式注册表。
     pub fn with_isolated_mcp_test(mut self) -> Self {
         self.mcp_enabled = true;
+        self.mcp_ephemeral_port = true;
+        self.registry_custom_path = true;
+        self
+    }
+
+    /// 供宿主日常运行启用 MCP 服务：
+    /// 使用设置页配置的首选端口（默认 34594，被占用时自动递增），注册表仍隔离写入开发数据根内的 `mcp-registry.dev.json`。
+    pub fn with_dev_mcp(mut self) -> Self {
+        self.mcp_enabled = true;
+        self.mcp_ephemeral_port = false;
         self.registry_custom_path = true;
         self
     }
@@ -374,6 +387,23 @@ mod tests {
             .unwrap();
         assert_eq!(p.data_dir.to_string_lossy(), r"X:\fixture\gpui");
         assert!(!p.mcp_enabled && !p.updates_enabled && !p.auto_connect_enabled);
+        assert!(p.mcp_ephemeral_port && !p.registry_custom_path);
+    }
+
+    #[test]
+    fn with_dev_mcp_uses_configured_port_and_dev_registry() {
+        let p = DevProfile::new_checked(r"X:\fixture\gpui", &[r"X:\fixture\stable".to_string()])
+            .unwrap()
+            .with_dev_mcp();
+        let policy = p.core_policy();
+        let paths = p.storage_paths();
+        assert!(policy.mcp_enabled);
+        assert!(!policy.mcp_ephemeral_port);
+        assert!(!policy.updates_enabled && !policy.auto_connect_enabled);
+        assert_eq!(
+            paths.mcp_registry.as_deref(),
+            Some(Path::new(r"X:\fixture\gpui\mcp-registry.dev.json"))
+        );
     }
 
     #[test]

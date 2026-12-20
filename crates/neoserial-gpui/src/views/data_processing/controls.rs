@@ -620,11 +620,18 @@ impl DataPanel {
                             .text_color(p.muted_foreground)
                             .child("帧头"),
                     )
-                    .child(
-                        dp_white_input(&self.fields["/header_hex"], err_field == Some("header"), false, p)
-                            .w_full()
-                            .font_family("Consolas"),
-                    ),
+                    .child(self.wrap_input_ctx(
+                        &self.fields["/header_hex"],
+                        dp_white_input(
+                            &self.fields["/header_hex"],
+                            err_field == Some("header"),
+                            false,
+                            p,
+                        )
+                        .w_full()
+                        .font_family("Consolas"),
+                        cx,
+                    )),
             );
         }
 
@@ -704,7 +711,8 @@ impl DataPanel {
                     div()
                         .relative()
                         .w_full()
-                        .child(
+                        .child(self.wrap_input_ctx(
+                            &self.fields["/data/length"],
                             dp_white_input(
                                 &self.fields["/data/length"],
                                 err_field == Some("length"),
@@ -713,7 +721,8 @@ impl DataPanel {
                             )
                             .w_full()
                             .pr(px(40.)),
-                        )
+                            cx,
+                        ))
                         .child(
                             div()
                                 .absolute()
@@ -843,7 +852,8 @@ impl DataPanel {
                                     .flex_col()
                                     .gap(px(6.))
                                     .child(field_label("特殊字符集合", p))
-                                    .child(
+                                    .child(self.wrap_input_ctx(
+                                        &self.fields["/data/random_text/special_chars"],
                                         dp_white_input(
                                             &self.fields["/data/random_text/special_chars"],
                                             err_field == Some("charset"),
@@ -852,7 +862,8 @@ impl DataPanel {
                                         )
                                         .w_full()
                                         .font_family("Consolas"),
-                                    ),
+                                        cx,
+                                    )),
                             )
                             .child(
                                 div()
@@ -869,7 +880,8 @@ impl DataPanel {
                                             .flex_col()
                                             .gap(px(6.))
                                             .child(field_label("数字最少", p))
-                                            .child(
+                                            .child(self.wrap_input_ctx(
+                                                &self.fields["/data/random_text/min_digits"],
                                                 dp_white_input(
                                                     &self.fields["/data/random_text/min_digits"],
                                                     false,
@@ -877,7 +889,8 @@ impl DataPanel {
                                                     p,
                                                 )
                                                 .w_full(),
-                                            ),
+                                                cx,
+                                            )),
                                     )
                                     .child(
                                         div()
@@ -887,7 +900,8 @@ impl DataPanel {
                                             .flex_col()
                                             .gap(px(6.))
                                             .child(field_label("特殊最少", p))
-                                            .child(
+                                            .child(self.wrap_input_ctx(
+                                                &self.fields["/data/random_text/min_special"],
                                                 dp_white_input(
                                                     &self.fields["/data/random_text/min_special"],
                                                     false,
@@ -895,7 +909,8 @@ impl DataPanel {
                                                     p,
                                                 )
                                                 .w_full(),
-                                            ),
+                                                cx,
+                                            )),
                                     ),
                             ),
                     )
@@ -919,7 +934,8 @@ impl DataPanel {
                     .flex_col()
                     .gap(px(6.))
                     .child(field_label("数据内容", p))
-                    .child(
+                    .child(self.wrap_area_ctx(
+                        &self.areas["/data/value"],
                         dp_white_area(
                             &self.areas["/data/value"],
                             Some(32.),
@@ -928,7 +944,8 @@ impl DataPanel {
                             p,
                         )
                         .when(data_fmt == "hex", |a| a.font_family("Consolas")),
-                    ),
+                        cx,
+                    )),
             );
         } else if pattern == "increment" {
             data_card = data_card.child(
@@ -938,7 +955,11 @@ impl DataPanel {
                     .flex_col()
                     .gap(px(6.))
                     .child(field_label("起始值（0–255）", p))
-                    .child(dp_white_input(&self.fields["/data/start"], false, false, p).w_full()),
+                    .child(self.wrap_input_ctx(
+                        &self.fields["/data/start"],
+                        dp_white_input(&self.fields["/data/start"], false, false, p).w_full(),
+                        cx,
+                    )),
             );
         } else if pattern == "custom_loop" {
             data_card = data_card.child(
@@ -965,7 +986,8 @@ impl DataPanel {
                             .flex_col()
                             .gap(px(6.))
                             .child(field_label("循环内容", p))
-                            .child(
+                            .child(self.wrap_area_ctx(
+                                &self.areas["/data/custom_value"],
                                 dp_white_area(
                                     &self.areas["/data/custom_value"],
                                     Some(32.),
@@ -974,7 +996,8 @@ impl DataPanel {
                                     p,
                                 )
                                 .when(custom_fmt == "hex", |a| a.font_family("Consolas")),
-                            ),
+                                cx,
+                            )),
                     ),
             );
         }
@@ -1183,7 +1206,15 @@ impl DataPanel {
                         div()
                             .flex_1()
                             .min_h(px(70.))
-                            .child(dp_white_area(&self.areas["/input"], None, false, false, p).font_family("Consolas")),
+                            .child(
+                                self.wrap_area_ctx(
+                                    &self.areas["/input"],
+                                    dp_white_area(&self.areas["/input"], None, false, false, p)
+                                        .font_family("Consolas"),
+                                    cx,
+                                )
+                                .size_full(),
+                            ),
                     ),
             )
             .child(
@@ -1290,10 +1321,12 @@ impl DataPanel {
                                     cx.listener(|s, _, _, cx| s.set("/pdu_input", json!(""), cx)),
                                 )),
                         )
-                        .child(
+                        .child(self.wrap_area_ctx(
+                            &self.areas["/pdu_input"],
                             dp_white_area(&self.areas["/pdu_input"], Some(88.), false, false, p)
                                 .font_family("Consolas"),
-                        )
+                            cx,
+                        ))
                         .child(
                             div()
                                 .text_size(px(11.))
@@ -1348,9 +1381,13 @@ impl DataPanel {
                                     .child("接收号码"),
                             )
                             .child(
-                                dp_white_input(&self.fields["/recipient"], false, false, p)
-                                    .flex_1()
-                                    .min_w_0(),
+                                self.wrap_input_ctx(
+                                    &self.fields["/recipient"],
+                                    dp_white_input(&self.fields["/recipient"], false, false, p)
+                                        .w_full(),
+                                    cx,
+                                )
+                                .flex_1(),
                             ),
                     )
                     .child(
@@ -1380,10 +1417,12 @@ impl DataPanel {
                             .text_color(p.foreground)
                             .child("短信正文"),
                     )
-                    .child(
+                    .child(self.wrap_area_ctx(
+                        &self.areas["/text"],
                         dp_white_area(&self.areas["/text"], Some(72.), false, false, p)
                             .font_family("Consolas"),
-                    )
+                        cx,
+                    ))
                     .child(
                         div()
                             .flex()
@@ -1457,14 +1496,18 @@ impl DataPanel {
                                                         .child("短信中心"),
                                                 )
                                                 .child(
-                                                    dp_white_input(
+                                                    self.wrap_input_ctx(
                                                         &self.fields["/smsc"],
-                                                        false,
-                                                        false,
-                                                        p,
+                                                        dp_white_input(
+                                                            &self.fields["/smsc"],
+                                                            false,
+                                                            false,
+                                                            p,
+                                                        )
+                                                        .w_full(),
+                                                        cx,
                                                     )
-                                                    .flex_1()
-                                                    .min_w_0(),
+                                                    .flex_1(),
                                                 ),
                                         )
                                         .child(
@@ -1480,7 +1523,8 @@ impl DataPanel {
                                                         .text_color(p.foreground)
                                                         .child("长短信参考号"),
                                                 )
-                                                .child(
+                                                .child(self.wrap_input_ctx(
+                                                    &self.fields["/reference"],
                                                     dp_white_input(
                                                         &self.fields["/reference"],
                                                         false,
@@ -1488,7 +1532,8 @@ impl DataPanel {
                                                         p,
                                                     )
                                                     .w(px(80.)),
-                                                )
+                                                    cx,
+                                                ))
                                                 .child(
                                                     div()
                                                         .text_size(px(11.))

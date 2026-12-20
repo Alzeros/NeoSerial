@@ -3,7 +3,7 @@ use crate::components::neo_ui::{
     danger_solid_btn, neo_checkbox, neo_icon, neo_switch_track, primary_soft_btn, tab_chip,
     tool_btn, tool_sep,
 };
-use gpui_kit::gpui::CursorStyle;
+use gpui_kit::gpui::{CursorStyle, Focusable as _};
 
 fn short_note(note: &str) -> String {
     let trimmed = note.trim();
@@ -85,6 +85,7 @@ impl QuickCommands {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |panel, ev: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
                     let row_locked = panel.running.is_some();
                     let can_del = panel.fields.len() > 1 && !row_locked;
                     panel.context_menu = Some((
@@ -170,18 +171,39 @@ impl QuickCommands {
                             .into_any_element()
                     }),
             )
-            // 列 2 (命令)：弹性撑满
-            .child(
-                div().flex_1().min_w_0().px_1().child(
-                    Input::new(&fields.command)
-                        .small()
-                        .h(h)
-                        .w_full()
-                        .bg(p.background_input)
-                        .border_color(p.border)
-                        .disabled(inputs_disabled),
-                ),
-            )
+            // 列 2 (命令)：弹性撑满（使用统一编辑右键菜单，阻止冒泡避免双菜单）
+            .child({
+                let cmd_state = fields.command.clone();
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .px_1()
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |panel, ev: &MouseDownEvent, window, cx| {
+                            let fh = cmd_state.read(cx).focus_handle(cx);
+                            window.focus(&fh, cx);
+                            panel.context_menu = Some((
+                                ContextMenuState {
+                                    anchor: ev.position,
+                                    items: input_edit_menu_items(&cmd_state, cx),
+                                },
+                                QcMenuTarget::Input(cmd_state.clone()),
+                            ));
+                            cx.stop_propagation();
+                            cx.notify();
+                        }),
+                    )
+                    .child(
+                        Input::new(&fields.command)
+                            .small()
+                            .h(h)
+                            .w_full()
+                            .bg(p.background_input)
+                            .border_color(p.border)
+                            .disabled(inputs_disabled),
+                    )
+            })
             // 列 3 (Hex)：34px 复选框
             .child(
                 div()
@@ -218,18 +240,39 @@ impl QuickCommands {
                         }),
                     )),
             )
-            // 列 5 (Delay)：42px 居中数字输入
-            .child(
-                div().w(px(42.0)).flex_shrink_0().px_0p5().child(
-                    Input::new(&fields.delay)
-                        .small()
-                        .h(h)
-                        .w_full()
-                        .bg(p.background_input)
-                        .border_color(p.border)
-                        .disabled(inputs_disabled),
-                ),
-            )
+            // 列 5 (Delay)：42px 居中数字输入（同上，统一编辑右键菜单）
+            .child({
+                let delay_state = fields.delay.clone();
+                div()
+                    .w(px(42.0))
+                    .flex_shrink_0()
+                    .px_0p5()
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |panel, ev: &MouseDownEvent, window, cx| {
+                            let fh = delay_state.read(cx).focus_handle(cx);
+                            window.focus(&fh, cx);
+                            panel.context_menu = Some((
+                                ContextMenuState {
+                                    anchor: ev.position,
+                                    items: input_edit_menu_items(&delay_state, cx),
+                                },
+                                QcMenuTarget::Input(delay_state.clone()),
+                            ));
+                            cx.stop_propagation();
+                            cx.notify();
+                        }),
+                    )
+                    .child(
+                        Input::new(&fields.delay)
+                            .small()
+                            .h(h)
+                            .w_full()
+                            .bg(p.background_input)
+                            .border_color(p.border)
+                            .disabled(inputs_disabled),
+                    )
+            })
             // 列 6 (注释/发送)：96px 单按钮
             .child(
                 div().w(px(96.0)).flex_shrink_0().px_1().child(
@@ -308,6 +351,7 @@ impl QuickCommands {
                             .on_mouse_down(
                                 MouseButton::Right,
                                 cx.listener(move |s, ev: &MouseDownEvent, _, cx| {
+                                    cx.stop_propagation();
                                     let tab_locked = s.running.is_some();
                                     let can_del = s.hub.read(cx).scripts.book.pages.len() > 1
                                         && !tab_locked;
@@ -890,15 +934,42 @@ impl Render for QuickCommands {
                                             .text_color(muted)
                                             .child("次数"),
                                     )
-                                    .child(
-                                        Input::new(&self.count)
-                                            .small()
-                                            .w(px(52.0))
-                                            .h(px(32.0))
-                                            .bg(p.background_input)
-                                            .border_color(p.border)
-                                            .disabled(running),
-                                    )
+                                    .child({
+                                        let st = self.count.clone();
+                                        div()
+                                            .on_mouse_down(
+                                                MouseButton::Right,
+                                                cx.listener(
+                                                    move |panel,
+                                                          ev: &MouseDownEvent,
+                                                          window,
+                                                          cx| {
+                                                        let fh = st.read(cx).focus_handle(cx);
+                                                        window.focus(&fh, cx);
+                                                        panel.context_menu = Some((
+                                                            ContextMenuState {
+                                                                anchor: ev.position,
+                                                                items: input_edit_menu_items(
+                                                                    &st, cx,
+                                                                ),
+                                                            },
+                                                            QcMenuTarget::Input(st.clone()),
+                                                        ));
+                                                        cx.stop_propagation();
+                                                        cx.notify();
+                                                    },
+                                                ),
+                                            )
+                                            .child(
+                                                Input::new(&self.count)
+                                                    .small()
+                                                    .w(px(52.0))
+                                                    .h(px(32.0))
+                                                    .bg(p.background_input)
+                                                    .border_color(p.border)
+                                                    .disabled(running),
+                                            )
+                                    })
                                     .child(
                                         div()
                                             .text_size(px(12.0))
@@ -918,15 +989,42 @@ impl Render for QuickCommands {
                                             .text_color(muted)
                                             .child("间隔"),
                                     )
-                                    .child(
-                                        Input::new(&self.interval)
-                                            .small()
-                                            .w(px(60.0))
-                                            .h(px(32.0))
-                                            .bg(p.background_input)
-                                            .border_color(p.border)
-                                            .disabled(interval_disabled),
-                                    )
+                                    .child({
+                                        let st = self.interval.clone();
+                                        div()
+                                            .on_mouse_down(
+                                                MouseButton::Right,
+                                                cx.listener(
+                                                    move |panel,
+                                                          ev: &MouseDownEvent,
+                                                          window,
+                                                          cx| {
+                                                        let fh = st.read(cx).focus_handle(cx);
+                                                        window.focus(&fh, cx);
+                                                        panel.context_menu = Some((
+                                                            ContextMenuState {
+                                                                anchor: ev.position,
+                                                                items: input_edit_menu_items(
+                                                                    &st, cx,
+                                                                ),
+                                                            },
+                                                            QcMenuTarget::Input(st.clone()),
+                                                        ));
+                                                        cx.stop_propagation();
+                                                        cx.notify();
+                                                    },
+                                                ),
+                                            )
+                                            .child(
+                                                Input::new(&self.interval)
+                                                    .small()
+                                                    .w(px(60.0))
+                                                    .h(px(32.0))
+                                                    .bg(p.background_input)
+                                                    .border_color(p.border)
+                                                    .disabled(interval_disabled),
+                                            )
+                                    })
                                     .child(
                                         div()
                                             .text_size(px(12.0))
@@ -1018,7 +1116,36 @@ impl Render for QuickCommands {
                                             )
                                         })
                                         .when_some(input_el, |c, state| {
-                                            c.child(Input::new(state).small().w_full())
+                                            let st = state.clone();
+                                            c.child(
+                                                div()
+                                                    .w_full()
+                                                    .on_mouse_down(
+                                                        MouseButton::Right,
+                                                        cx.listener(
+                                                            move |panel,
+                                                                  ev: &MouseDownEvent,
+                                                                  window,
+                                                                  cx| {
+                                                                let fh =
+                                                                    st.read(cx).focus_handle(cx);
+                                                                window.focus(&fh, cx);
+                                                                panel.context_menu = Some((
+                                                                    ContextMenuState {
+                                                                        anchor: ev.position,
+                                                                        items: input_edit_menu_items(
+                                                                            &st, cx,
+                                                                        ),
+                                                                    },
+                                                                    QcMenuTarget::Input(st.clone()),
+                                                                ));
+                                                                cx.stop_propagation();
+                                                                cx.notify();
+                                                            },
+                                                        ),
+                                                    )
+                                                    .child(Input::new(state).small().w_full()),
+                                            )
                                         }),
                                 )
                                 .child(
@@ -1060,7 +1187,10 @@ impl Render for QuickCommands {
                     move |id, w, cx| {
                         entity_sel.update(cx, |panel, cx| {
                             panel.context_menu = None;
-                            match (target, id.as_str()) {
+                            match (target.clone(), id.as_str()) {
+                                (QcMenuTarget::Input(input_state), action_id) => {
+                                    exec_input_edit_action(&input_state, action_id, w, cx);
+                                }
                                 (QcMenuTarget::Row(row_idx), "insert_below") => {
                                     panel.insert_row_below(row_idx, cx);
                                 }

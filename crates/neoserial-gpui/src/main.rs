@@ -36,8 +36,14 @@ fn main() {
         );
         std::process::exit(2);
     }
-    if std::env::var("NEOSERIAL_GPUI_DEV_MCP").as_deref() == Ok("1") {
-        dev = dev.with_isolated_mcp_test();
+    match std::env::var("NEOSERIAL_GPUI_DEV_MCP").as_deref() {
+        Ok("0") => {}
+        Ok("1") => {
+            dev = dev.with_isolated_mcp_test();
+        }
+        _ => {
+            dev = dev.with_dev_mcp();
+        }
     }
 
     let updater_override = match (

@@ -1,10 +1,13 @@
 use super::ui::*;
 use super::*;
 use crate::components::motion::{lerp_hsla, state_spring, with_page_enter};
-use crate::components::{NeoSelect, NeoSelectEvent, NeoSelectOption};
+use crate::components::{
+    ContextMenuState, EditMenuTarget, NeoSelect, NeoSelectEvent, NeoSelectOption, edit_menu_items,
+    exec_edit_menu_action, render_context_menu,
+};
 use crate::views::data_processing::controls::{ENCODINGS, SMS_ENCODINGS};
 use gpui_kit::component::slider::{SliderEvent, SliderState};
-use gpui_kit::gpui::{FontWeight, Task};
+use gpui_kit::gpui::{Focusable as _, FontWeight, Task};
 use std::collections::HashSet;
 use std::time::Duration;
 
@@ -185,6 +188,7 @@ pub(super) struct SettingsDialog {
     pub(super) open_help: Option<&'static str>,
     pub(super) expanded_doc_groups: HashSet<String>,
     pub(super) key_edited: bool,
+    context_menu: Option<(ContextMenuState, EditMenuTarget)>,
     invalid: HashMap<&'static str, String>,
     _exit_timer: Option<Task<()>>,
     _history_timer: Option<Task<()>>,
@@ -210,6 +214,7 @@ impl SettingsDialog {
             let value = field_value(&draft.current, path);
             let input = cx.new(|cx| {
                 InputState::new(w, cx)
+                    .context_menu(false)
                     .placeholder(placeholder)
                     .masked(path == "key")
                     .default_value(value)
@@ -537,6 +542,7 @@ impl SettingsDialog {
             busy: false,
             clear_key: false,
             key_edited: false,
+            context_menu: None,
             credentials,
             client: McpClient::Generic,
             scope: McpScope::User,
@@ -613,6 +619,35 @@ impl SettingsDialog {
                 }
             }),
         )
+    }
+
+    pub(super) fn wrap_input_ctx(
+        &self,
+        state: &Entity<InputState>,
+        child: impl IntoElement,
+        cx: &Context<Self>,
+    ) -> Div {
+        let target = EditMenuTarget::Input(state.clone());
+        let st = state.clone();
+        div()
+            .min_w_0()
+            .on_mouse_down(
+                gpui_kit::gpui::MouseButton::Right,
+                cx.listener(move |s, ev: &gpui_kit::gpui::MouseDownEvent, w, cx| {
+                    let fh = st.read(cx).focus_handle(cx);
+                    w.focus(&fh, cx);
+                    s.context_menu = Some((
+                        ContextMenuState {
+                            anchor: ev.position,
+                            items: edit_menu_items(&target, cx),
+                        },
+                        target.clone(),
+                    ));
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
+            .child(child)
     }
 
     pub(super) fn copy_with_feedback(
@@ -896,11 +931,12 @@ impl SettingsDialog {
 }
 
 impl Render for SettingsDialog {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = NeoThemeState::global(cx).palette.clone();
         let group = self.target.group();
         let dirty = self.dirty();
         let saving = self.saving;
+        let menu_snap = self.context_menu.clone();
         let save_err = self
             .invalid
             .values()
@@ -1121,5 +1157,27 @@ impl Render for SettingsDialog {
                         cx.listener(|s, _, w, cx| s.apply(true, w, cx)),
                     )),
             )
+            .when_some(menu_snap, |el, (state, target)| {
+                let entity_sel = cx.entity().clone();
+                let entity_dis = cx.entity().clone();
+                el.child(render_context_menu(
+                    &state,
+                    window,
+                    cx,
+                    move |id, w, cx| {
+                        entity_sel.update(cx, |s, cx| {
+                            s.context_menu = None;
+                            cx.notify();
+                        });
+                        exec_edit_menu_action(&target, &id, w, cx);
+                    },
+                    move |_, cx| {
+                        entity_dis.update(cx, |s, cx| {
+                            s.context_menu = None;
+                            cx.notify();
+                        });
+                    },
+                ))
+            })
     }
 }

@@ -147,7 +147,7 @@ fn real_binary_single_instance_restores_minimized_window_without_event_log() {
             .env("LOCALAPPDATA", &local)
             .env("NEOSERIAL_GPUI_DEV_DATA", &dev_data)
             .env_remove("NEOSERIAL_DATA_DIR")
-            .env_remove("NEOSERIAL_GPUI_DEV_MCP")
+            .env("NEOSERIAL_GPUI_DEV_MCP", "0")
             .creation_flags(0x0800_0000)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -193,7 +193,7 @@ fn real_binary_single_instance_restores_minimized_window_without_event_log() {
         .env("LOCALAPPDATA", &local)
         .env("NEOSERIAL_GPUI_DEV_DATA", &dev_data)
         .env_remove("NEOSERIAL_DATA_DIR")
-        .env_remove("NEOSERIAL_GPUI_DEV_MCP")
+        .env("NEOSERIAL_GPUI_DEV_MCP", "0")
         .creation_flags(0x0800_0000)
         .output()
         .expect("应能启动二次实例");
