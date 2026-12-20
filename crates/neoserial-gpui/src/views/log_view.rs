@@ -15,7 +15,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarHandle as _};
 use gpui_kit::component::{
-    Disableable as _, Sizable as _, VirtualListScrollHandle, v_virtual_list,
+    Sizable as _, VirtualListScrollHandle, v_virtual_list,
 };
 use gpui_kit::gpui::{
     App, AppContext as _, BorderStyle, Bounds, ClipboardItem, Context, Corners, CursorStyle, Edges,
@@ -1010,7 +1010,7 @@ impl SerialLogView {
         let include_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .context_menu(false)
-                .placeholder("包含关键词（字面）")
+                .placeholder("包含关键词（字面匹配）")
         });
         let exclude_input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -1020,7 +1020,7 @@ impl SerialLogView {
         let marker_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .context_menu(false)
-                .placeholder("为选中首条或最新记录添加人工标记 (≤120字)")
+                .placeholder("为选中首条或最新记录添加标记")
         });
 
         let mut subs = Vec::new();
@@ -1063,10 +1063,10 @@ impl SerialLogView {
         subs.push(cx.subscribe_in(
             &marker_input,
             window,
-            |this, _, ev: &InputEvent, window, cx| {
-                if matches!(ev, InputEvent::PressEnter { .. }) {
-                    this.add_marker_from_input(window, cx);
-                }
+            |this, _, ev: &InputEvent, window, cx| match ev {
+                InputEvent::PressEnter { .. } => this.add_marker_from_input(window, cx),
+                InputEvent::Change => cx.notify(),
+                _ => {}
             },
         ));
 
@@ -2371,6 +2371,7 @@ impl Render for SerialLogView {
             })
             // M04 顶部搜索栏 (Ctrl+F)
             .when(search_open, |shell| {
+                let pal = NeoThemeState::global(cx).palette.clone();
                 shell.child(
                     div()
                         .id("log-search-bar")
@@ -2378,7 +2379,7 @@ impl Render for SerialLogView {
                         .flex_row()
                         .items_center()
                         .gap_1p5()
-                        .px_3()
+                        .px_4()
                         .py_1p5()
                         .border_b_1()
                         .border_color(border)
@@ -2409,254 +2410,377 @@ impl Render for SerialLogView {
                                         cx.notify();
                                     }),
                                 )
-                                .child(Input::new(&self.search_input).h(px(26.0)).w(px(260.0)))
+                                .child(
+                                    Input::new(&self.search_input)
+                                        .small()
+                                        .h(px(28.0))
+                                        .w(px(260.0))
+                                        .text_size(px(12.0))
+                                        .bg(bg_input)
+                                        .border_color(border),
+                                )
                         })
-                        .child(
-                            Button::new("search-case")
-                                .xsmall()
-                                .when(self.search_case_sensitive, |b| b.primary())
-                                .label("Aa")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.search_case_sensitive = !this.search_case_sensitive;
-                                    this.reset_search(cx);
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            Button::new("search-word")
-                                .xsmall()
-                                .when(self.search_whole_word, |b| b.primary())
-                                .label("W")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.search_whole_word = !this.search_whole_word;
-                                    this.reset_search(cx);
-                                    cx.notify();
-                                })),
-                        )
+                        .child(crate::components::neo_ui::tool_btn(
+                            "search-case",
+                            "Aa",
+                            None,
+                            &pal,
+                            self.search_case_sensitive,
+                            false,
+                            false,
+                            false,
+                            cx.listener(|this, _, _, cx| {
+                                this.search_case_sensitive = !this.search_case_sensitive;
+                                this.reset_search(cx);
+                                cx.notify();
+                            }),
+                        ))
+                        .child(crate::components::neo_ui::tool_btn(
+                            "search-word",
+                            "W",
+                            None,
+                            &pal,
+                            self.search_whole_word,
+                            false,
+                            false,
+                            false,
+                            cx.listener(|this, _, _, cx| {
+                                this.search_whole_word = !this.search_whole_word;
+                                this.reset_search(cx);
+                                cx.notify();
+                            }),
+                        ))
                         .child(
                             div()
-                                .min_w(px(52.0))
-                                .text_size(px(11.5))
+                                .min_w(px(48.0))
+                                .text_center()
+                                .text_size(px(12.0))
                                 .text_color(muted)
                                 .child(hit_label),
                         )
-                        .child(
-                            Button::new("search-prev")
-                                .xsmall()
-                                .disabled(hit_count == 0)
-                                .label("↑")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.step_search(-1, cx);
-                                })),
-                        )
-                        .child(
-                            Button::new("search-next")
-                                .xsmall()
-                                .disabled(hit_count == 0)
-                                .label("↓")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.step_search(1, cx);
-                                })),
-                        )
-                        .child(
-                            Button::new("search-close")
-                                .xsmall()
-                                .label("×")
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.close_search(window, cx);
-                                })),
-                        ),
+                        .child(crate::components::neo_ui::tool_btn(
+                            "search-prev",
+                            "↑",
+                            None,
+                            &pal,
+                            false,
+                            false,
+                            hit_count == 0,
+                            false,
+                            cx.listener(|this, _, _, cx| {
+                                this.step_search(-1, cx);
+                            }),
+                        ))
+                        .child(crate::components::neo_ui::tool_btn(
+                            "search-next",
+                            "↓",
+                            None,
+                            &pal,
+                            false,
+                            false,
+                            hit_count == 0,
+                            false,
+                            cx.listener(|this, _, _, cx| {
+                                this.step_search(1, cx);
+                            }),
+                        ))
+                        .child(crate::components::neo_ui::tool_btn(
+                            "search-close",
+                            "×",
+                            None,
+                            &pal,
+                            false,
+                            false,
+                            false,
+                            false,
+                            cx.listener(|this, _, window, cx| {
+                                this.close_search(window, cx);
+                            }),
+                        )),
                 )
             })
-            // M04 日志筛选与诊断工具条
+            // M04 日志筛选与诊断工具条（1:1 对齐 LogToolbar.svelte：四行清晰分组 + 28px 浅底胶囊 + 纸白 28px 输入框）
             .when(tools_open, |shell| {
+                let pal = NeoThemeState::global(cx).palette.clone();
                 let dir = self.filter.direction;
                 let err_only = self.filter.errors_only;
                 let sel_mode = self.selection_mode;
                 let checked_cnt = self.checked_rows.len();
                 let ctx_val = self.context_lines;
+                let marker_has_text = !self.marker_input.read(cx).value().trim().is_empty();
+                let wrap_input = |st: Entity<InputState>, input_el: Input, flex_fill: bool| {
+                    let st_click = st.clone();
+                    let d = div()
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                                let fh = st_click.read(cx).focus_handle(cx);
+                                window.focus(&fh, cx);
+                                this.context_menu_input = Some(st_click.clone());
+                                this.context_menu = Some(ContextMenuState {
+                                    anchor: ev.position,
+                                    items: input_edit_menu_items(&st_click, cx),
+                                });
+                                cx.stop_propagation();
+                                cx.notify();
+                            }),
+                        )
+                        .child(input_el);
+                    if flex_fill {
+                        d.flex_1().min_w(px(140.0))
+                    } else {
+                        d
+                    }
+                };
 
                 shell.child(
                     div()
                         .id("log-diagnostics-toolbar")
                         .flex()
                         .flex_col()
-                        .gap_1p5()
-                        .px_3()
+                        .gap(px(6.0))
+                        .px_4()
                         .py_2()
                         .border_b_1()
                         .border_color(border)
                         .bg(bg_elev)
-                        // 行 1：筛选条件
+                        .text_size(px(12.0))
+                        .text_color(muted)
+                        // 行 1：方向筛选 + 仅错误 + 包含/排除关键词 + 重置筛选
                         .child(
                             div()
                                 .flex()
                                 .flex_row()
+                                .flex_wrap()
                                 .items_center()
-                                .gap_1p5()
+                                .gap(px(8.0))
                                 .child(
-                                    Button::new("flt-all")
-                                        .xsmall()
-                                        .when(dir == FilterDirection::All, |b| b.primary())
-                                        .label("全部")
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.filter.direction = FilterDirection::All;
-                                            this.rebuild_visible_and_sizes(cx);
-                                            cx.notify();
-                                        })),
-                                )
-                                .child(
-                                    Button::new("flt-rx")
-                                        .xsmall()
-                                        .when(dir == FilterDirection::Rx, |b| b.primary())
-                                        .label("仅接收")
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.filter.direction = FilterDirection::Rx;
-                                            this.rebuild_visible_and_sizes(cx);
-                                            cx.notify();
-                                        })),
-                                )
-                                .child(
-                                    Button::new("flt-tx")
-                                        .xsmall()
-                                        .when(dir == FilterDirection::Tx, |b| b.primary())
-                                        .label("仅发送")
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.filter.direction = FilterDirection::Tx;
-                                            this.rebuild_visible_and_sizes(cx);
-                                            cx.notify();
-                                        })),
-                                )
-                                .child(
-                                    Button::new("flt-err")
-                                        .xsmall()
-                                        .when(err_only, |b| b.danger())
-                                        .label("仅错误")
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.filter.errors_only = !this.filter.errors_only;
-                                            this.rebuild_visible_and_sizes(cx);
-                                            cx.notify();
-                                        })),
-                                )
-                                .child({
-                                    let st = self.include_input.clone();
                                     div()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(4.0))
+                                        .child(crate::components::neo_ui::tool_btn(
+                                            "flt-all",
+                                            "全部",
+                                            None,
+                                            &pal,
+                                            dir == FilterDirection::All,
+                                            false,
+                                            false,
+                                            false,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.filter.direction = FilterDirection::All;
+                                                this.rebuild_visible_and_sizes(cx);
+                                                cx.notify();
+                                            }),
+                                        ))
+                                        .child(crate::components::neo_ui::tool_btn(
+                                            "flt-rx",
+                                            "仅接收",
+                                            None,
+                                            &pal,
+                                            dir == FilterDirection::Rx,
+                                            false,
+                                            false,
+                                            false,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.filter.direction = FilterDirection::Rx;
+                                                this.rebuild_visible_and_sizes(cx);
+                                                cx.notify();
+                                            }),
+                                        ))
+                                        .child(crate::components::neo_ui::tool_btn(
+                                            "flt-tx",
+                                            "仅发送",
+                                            None,
+                                            &pal,
+                                            dir == FilterDirection::Tx,
+                                            false,
+                                            false,
+                                            false,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.filter.direction = FilterDirection::Tx;
+                                                this.rebuild_visible_and_sizes(cx);
+                                                cx.notify();
+                                            }),
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .id("flt-err")
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(5.0))
+                                        .flex_shrink_0()
+                                        .cursor(CursorStyle::PointingHand)
                                         .on_mouse_down(
-                                            MouseButton::Right,
-                                            cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
-                                                let fh = st.read(cx).focus_handle(cx);
-                                                window.focus(&fh, cx);
-                                                this.context_menu_input = Some(st.clone());
-                                                this.context_menu = Some(ContextMenuState {
-                                                    anchor: ev.position,
-                                                    items: input_edit_menu_items(&st, cx),
-                                                });
-                                                cx.stop_propagation();
+                                            MouseButton::Left,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.filter.errors_only = !this.filter.errors_only;
+                                                this.rebuild_visible_and_sizes(cx);
                                                 cx.notify();
                                             }),
                                         )
-                                        .child(Input::new(&self.include_input).h(px(26.0)).w(px(150.0)))
-                                })
-                                .child({
-                                    let st = self.exclude_input.clone();
-                                    div()
-                                        .on_mouse_down(
-                                            MouseButton::Right,
-                                            cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
-                                                let fh = st.read(cx).focus_handle(cx);
-                                                window.focus(&fh, cx);
-                                                this.context_menu_input = Some(st.clone());
-                                                this.context_menu = Some(ContextMenuState {
-                                                    anchor: ev.position,
-                                                    items: input_edit_menu_items(&st, cx),
-                                                });
-                                                cx.stop_propagation();
+                                        .child(crate::components::neo_ui::neo_checkbox(
+                                            "flt-err-cb",
+                                            err_only,
+                                            false,
+                                            &pal,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.filter.errors_only = !this.filter.errors_only;
+                                                this.rebuild_visible_and_sizes(cx);
                                                 cx.notify();
                                             }),
-                                        )
-                                        .child(Input::new(&self.exclude_input).h(px(26.0)).w(px(130.0)))
-                                })
-                                .child(
-                                    Button::new("flt-reset")
-                                        .xsmall()
-                                        .label("重置筛选")
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.filter = LogFilter::default();
-                                            this.include_input
-                                                .update(cx, |s, cx| s.set_value("", window, cx));
-                                            this.exclude_input
-                                                .update(cx, |s, cx| s.set_value("", window, cx));
-                                            this.rebuild_visible_and_sizes(cx);
-                                            cx.notify();
-                                        })),
+                                        ))
+                                        .child(
+                                            div()
+                                                .text_color(if err_only { err_color } else { muted })
+                                                .child("仅错误"),
+                                        ),
                                 )
-                                .child(
-                                    div()
-                                        .text_size(px(11.0))
-                                        .text_color(muted)
-                                        .child(format!("显示 {visible_len}/{total_retained}")),
-                                ),
+                                .child(wrap_input(
+                                    self.include_input.clone(),
+                                    Input::new(&self.include_input)
+                                        .small()
+                                        .h(px(28.0))
+                                        .w(px(172.0))
+                                        .text_size(px(12.0))
+                                        .bg(bg_input)
+                                        .border_color(border),
+                                    false,
+                                ))
+                                .child(wrap_input(
+                                    self.exclude_input.clone(),
+                                    Input::new(&self.exclude_input)
+                                        .small()
+                                        .h(px(28.0))
+                                        .w(px(124.0))
+                                        .text_size(px(12.0))
+                                        .bg(bg_input)
+                                        .border_color(border),
+                                    false,
+                                ))
+                                .child(crate::components::neo_ui::tool_btn(
+                                    "flt-reset",
+                                    "重置筛选",
+                                    None,
+                                    &pal,
+                                    false,
+                                    false,
+                                    false,
+                                    false,
+                                    cx.listener(|this, _, window, cx| {
+                                        this.filter = LogFilter::default();
+                                        this.include_input
+                                            .update(cx, |s, cx| s.set_value("", window, cx));
+                                        this.exclude_input
+                                            .update(cx, |s, cx| s.set_value("", window, cx));
+                                        this.rebuild_visible_and_sizes(cx);
+                                        cx.notify();
+                                    }),
+                                )),
                         )
-                        // 行 2：错误跳转 + 双行复选时间差 + 人工标记 + 上下文片段导出
+                        // 行 2：错误跳转 + 双行复选与时间差
                         .child(
                             div()
                                 .flex()
                                 .flex_row()
+                                .flex_wrap()
                                 .items_center()
-                                .gap_1p5()
+                                .gap(px(8.0))
+                                .child(crate::components::neo_ui::tool_btn(
+                                    "diag-prev-err",
+                                    "上个错误",
+                                    None,
+                                    &pal,
+                                    false,
+                                    false,
+                                    !has_errors,
+                                    false,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.step_error(-1, cx);
+                                    }),
+                                ))
+                                .child(crate::components::neo_ui::tool_btn(
+                                    "diag-next-err",
+                                    "下个错误",
+                                    None,
+                                    &pal,
+                                    false,
+                                    false,
+                                    !has_errors,
+                                    false,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.step_error(1, cx);
+                                    }),
+                                ))
                                 .child(
-                                    Button::new("diag-prev-err")
-                                        .xsmall()
-                                        .disabled(!has_errors)
-                                        .label("上个错误")
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.step_error(-1, cx);
-                                        })),
-                                )
-                                .child(
-                                    Button::new("diag-next-err")
-                                        .xsmall()
-                                        .disabled(!has_errors)
-                                        .label("下个错误")
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.step_error(1, cx);
-                                        })),
-                                )
-                                .child(
-                                    Button::new("diag-sel-mode")
-                                        .xsmall()
-                                        .when(sel_mode, |b| b.primary())
-                                        .label(if checked_cnt > 0 {
-                                            format!("选记录 ({checked_cnt}/2)")
-                                        } else {
-                                            "选记录 (≤2)".into()
-                                        })
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.selection_mode = !this.selection_mode;
-                                            if !this.selection_mode {
-                                                this.checked_rows.clear();
-                                            }
-                                            this.selection = None;
-                                            this.selecting = false;
-                                            cx.notify();
-                                        })),
+                                    div()
+                                        .id("diag-sel-mode")
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(5.0))
+                                        .flex_shrink_0()
+                                        .cursor(CursorStyle::PointingHand)
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.selection_mode = !this.selection_mode;
+                                                if !this.selection_mode {
+                                                    this.checked_rows.clear();
+                                                }
+                                                this.selection = None;
+                                                this.selecting = false;
+                                                cx.notify();
+                                            }),
+                                        )
+                                        .child(crate::components::neo_ui::neo_checkbox(
+                                            "diag-sel-mode-cb",
+                                            sel_mode,
+                                            false,
+                                            &pal,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.selection_mode = !this.selection_mode;
+                                                if !this.selection_mode {
+                                                    this.checked_rows.clear();
+                                                }
+                                                this.selection = None;
+                                                this.selecting = false;
+                                                cx.notify();
+                                            }),
+                                        ))
+                                        .child(
+                                            div()
+                                                .text_color(if sel_mode { fg } else { muted })
+                                                .child("选择记录（最多两条）"),
+                                        ),
                                 )
                                 .when(checked_cnt > 0, |row| {
-                                    row.child(
-                                        Button::new("diag-sel-clear")
-                                            .xsmall()
-                                            .label("取消选")
-                                            .on_click(cx.listener(|this, _, _, cx| {
+                                    row.child(div().child(format!("已选 {checked_cnt} 条"))).child(
+                                        crate::components::neo_ui::tool_btn(
+                                            "diag-sel-clear",
+                                            "取消选择",
+                                            None,
+                                            &pal,
+                                            false,
+                                            false,
+                                            false,
+                                            false,
+                                            cx.listener(|this, _, _, cx| {
                                                 this.checked_rows.clear();
                                                 this.selection = None;
                                                 cx.notify();
-                                            })),
+                                            }),
+                                        ),
                                     )
                                 })
                                 .when_some(elapsed, |row, diff_opt| {
                                     let text = match diff_opt {
-                                        Some(ms) => format!("时间差: {ms} ms"),
-                                        None => "时间差: 时间戳缺失".to_string(),
+                                        Some(ms) => format!("时间差：{ms} ms"),
+                                        None => "时间差：时间戳缺失".to_string(),
                                     };
                                     row.child(
                                         div()
@@ -2664,73 +2788,109 @@ impl Render for SerialLogView {
                                             .py_0p5()
                                             .rounded(px(4.0))
                                             .bg(bg_deep)
-                                            .text_size(px(11.0))
+                                            .text_size(px(11.5))
                                             .text_color(primary)
                                             .child(text),
                                     )
-                                })
-                                .child({
-                                    let st = self.marker_input.clone();
+                                }),
+                        )
+                        // 行 3：人工标记
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(wrap_input(
+                                    self.marker_input.clone(),
+                                    Input::new(&self.marker_input)
+                                        .small()
+                                        .h(px(28.0))
+                                        .w_full()
+                                        .text_size(px(12.0))
+                                        .bg(bg_input)
+                                        .border_color(border),
+                                    true,
+                                ))
+                                .child(crate::components::neo_ui::tool_btn(
+                                    "diag-add-mark",
+                                    "添加标记",
+                                    None,
+                                    &pal,
+                                    false,
+                                    false,
+                                    total_retained == 0 || !marker_has_text,
+                                    false,
+                                    cx.listener(|this, _, window, cx| {
+                                        this.add_marker_from_input(window, cx);
+                                    }),
+                                )),
+                        )
+                        // 行 4：上下文行数 + 片段导出
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .flex_wrap()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child("前后各")
+                                .child(crate::components::neo_ui::tool_btn(
+                                    "diag-ctx-cycle",
+                                    format!("{ctx_val}"),
+                                    None,
+                                    &pal,
+                                    false,
+                                    false,
+                                    false,
+                                    false,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.context_lines = match this.context_lines {
+                                            0 => 10,
+                                            10 => 50,
+                                            50 => 200,
+                                            200 => 1000,
+                                            _ => 0,
+                                        };
+                                        cx.notify();
+                                    }),
+                                ))
+                                .child("条上下文")
+                                .child(crate::components::neo_ui::tool_btn(
+                                    "diag-copy-snip",
+                                    "复制片段",
+                                    None,
+                                    &pal,
+                                    false,
+                                    false,
+                                    is_empty && checked_cnt == 0,
+                                    false,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.handle_copy_snippet(cx);
+                                    }),
+                                ))
+                                .child(crate::components::neo_ui::tool_btn(
+                                    "diag-save-snip",
+                                    if self.snippet_busy { "处理中…" } else { "导出 TXT" },
+                                    None,
+                                    &pal,
+                                    false,
+                                    false,
+                                    (is_empty && checked_cnt == 0) || self.snippet_busy,
+                                    false,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.handle_export_snippet(cx);
+                                    }),
+                                ))
+                                .child(
                                     div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .on_mouse_down(
-                                            MouseButton::Right,
-                                            cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
-                                                let fh = st.read(cx).focus_handle(cx);
-                                                window.focus(&fh, cx);
-                                                this.context_menu_input = Some(st.clone());
-                                                this.context_menu = Some(ContextMenuState {
-                                                    anchor: ev.position,
-                                                    items: input_edit_menu_items(&st, cx),
-                                                });
-                                                cx.stop_propagation();
-                                                cx.notify();
-                                            }),
-                                        )
-                                        .child(Input::new(&self.marker_input).h(px(26.0)).w_full())
-                                })
-                                .child(
-                                    Button::new("diag-add-mark")
-                                        .xsmall()
-                                        .disabled(total_retained == 0)
-                                        .label("标记")
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.add_marker_from_input(window, cx);
-                                        })),
-                                )
-                                .child(
-                                    Button::new("diag-ctx-cycle")
-                                        .xsmall()
-                                        .label(format!("±{ctx_val}行"))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.context_lines = match this.context_lines {
-                                                0 => 10,
-                                                10 => 50,
-                                                50 => 200,
-                                                200 => 1000,
-                                                _ => 0,
-                                            };
-                                            cx.notify();
-                                        })),
-                                )
-                                .child(
-                                    Button::new("diag-copy-snip")
-                                        .xsmall()
-                                        .disabled(is_empty && checked_cnt == 0)
-                                        .label("复制片段")
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.handle_copy_snippet(cx);
-                                        })),
-                                )
-                                .child(
-                                    Button::new("diag-save-snip")
-                                        .xsmall()
-                                        .disabled((is_empty && checked_cnt == 0) || self.snippet_busy)
-                                        .label(if self.snippet_busy { "导出中…" } else { "导出 TXT" })
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.handle_export_snippet(cx);
-                                        })),
+                                        .text_size(px(11.0))
+                                        .text_color(muted)
+                                        .child(if checked_cnt > 0 {
+                                            "选中范围含原始上下文（含被筛选隐藏的记录）"
+                                        } else {
+                                            "未选择时导出当前筛选结果"
+                                        }),
                                 ),
                         ),
                 )

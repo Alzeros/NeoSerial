@@ -77,7 +77,7 @@ impl ConnectionBar {
         let baud_select = cx.new(|_| {
             NeoSelect::new("cb-baud", baud_options, initial_baud.to_string())
                 .min_width(px(96.0))
-                .footer_action("+ 添加自定义…")
+                .footer_action("+ 添加…")
         });
         let data_bits_select = cx.new(|_| {
             NeoSelect::new(

@@ -1,10 +1,13 @@
 //! 对应原 `CustomSelect.svelte`：带悬停设备友好名提示、视口自动向上翻转与可选页脚动作的下拉框。
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui_kit::gpui::{
-    Context, CursorStyle, ElementId, EventEmitter, FocusHandle, InteractiveElement as _,
-    IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Pixels, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, deferred, div,
-    prelude::FluentBuilder as _, px,
+    Anchor, Bounds, Context, CursorStyle, ElementId, EventEmitter, FocusHandle, FontWeight,
+    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Pixels,
+    Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    anchored, canvas, deferred, div, point, prelude::FluentBuilder as _, px,
 };
 
 use crate::theme::NeoThemeState;
@@ -71,6 +74,8 @@ pub struct NeoSelect {
     min_width: Pixels,
     fill_width: bool,
     max_menu_height: Pixels,
+    scroll_handle: ScrollHandle,
+    menu_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
 impl EventEmitter<NeoSelectEvent> for NeoSelect {}
@@ -96,6 +101,8 @@ impl NeoSelect {
             min_width: px(120.0),
             fill_width: false,
             max_menu_height: px(240.0),
+            scroll_handle: ScrollHandle::new(),
+            menu_bounds: Rc::new(Cell::new(None)),
         }
     }
 
@@ -180,12 +187,14 @@ impl Render for NeoSelect {
         let disabled = self.disabled;
         let open = self.open && !disabled;
         let open_upward = self.open_upward;
-        let hovered_hint = self
+        let hovered_tip = self
             .hovered_idx
-            .and_then(|i| self.options.get(i))
-            .and_then(|o| o.hint.clone());
+            .and_then(|i| self.options.get(i).and_then(|o| o.hint.clone()).map(|h| (i, h)));
+        let vp_w = f32::from(window.viewport_size().width);
         let vp_h = f32::from(window.viewport_size().height);
-        let est_menu_h = ((self.options.len().max(1) as f32) * 28.0 + 36.0)
+        let est_menu_h = ((self.options.len().max(1) as f32) * 30.0
+            + if self.footer_action.is_some() { 39.0 } else { 0.0 }
+            + 8.0)
             .min(f32::from(self.max_menu_height));
         let fh = self
             .focus_handle
@@ -351,13 +360,13 @@ impl Render for NeoSelect {
                 };
 
                 let self_entity = cx.entity().clone();
+                let menu_bounds_slot = self.menu_bounds.clone();
                 el.child(deferred(crate::components::motion::with_popover_enter(
                     div()
                         .id("neo-select-menu")
                         .absolute()
                         .left_0()
-                        .when(fill_width, |m| m.w_full())
-                        .min_w(self.min_width.max(px(if footer.is_some() { 150.0 } else { 80.0 })))
+                        .w_full()
                         .when(!open_upward, |m| m.top(px(36.0)))
                         .when(open_upward, |m| m.bottom(px(36.0)))
                         .flex()
@@ -378,18 +387,31 @@ impl Render for NeoSelect {
                             });
                         }))
                         .child(
+                            canvas(
+                                move |b, _, _| {
+                                    menu_bounds_slot.set(Some(b));
+                                },
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .inset_0(),
+                        )
+                        .child(
                             div()
                                 .id("neo-select-scroll")
                                 .max_h(max_h)
                                 .overflow_y_scroll()
+                                .track_scroll(&self.scroll_handle)
                                 .flex()
                                 .flex_col()
-                                .gap_0p5()
                                 .when(options.is_empty(), |list| {
                                     list.child(
                                         div()
-                                            .px_2()
-                                            .py_1()
+                                            .h(px(30.0))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .px_3()
                                             .text_size(px(12.0))
                                             .text_color(muted)
                                             .child("暂无可选项"),
@@ -399,20 +421,23 @@ impl Render for NeoSelect {
                                     let is_sel = opt.value == selected_val;
                                     let is_hov = hovered_idx == Some(idx);
                                     let val_clone = opt.value.clone();
-                                    let has_hint = opt.hint.is_some();
                                     div()
                                         .id(("neo-select-item", idx))
+                                        .h(px(30.0))
+                                        .flex_shrink_0()
                                         .flex()
                                         .flex_row()
                                         .items_center()
-                                        .justify_between()
-                                        .gap_2()
-                                        .px_2()
-                                        .py_1()
-                                        .rounded(px(4.0))
+                                        .justify_center()
+                                        .px_3()
                                         .cursor(CursorStyle::PointingHand)
-                                        .when(is_sel || is_hov, |row| row.bg(accent))
-                                        .text_size(px(12.5))
+                                        .when(is_hov, |row| row.bg(accent))
+                                        .text_size(px(13.0))
+                                        .font_weight(if is_sel {
+                                            FontWeight::SEMIBOLD
+                                        } else {
+                                            FontWeight::NORMAL
+                                        })
                                         .text_color(if is_sel { primary } else { fg })
                                         .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                                             if *hovered {
@@ -433,53 +458,27 @@ impl Render for NeoSelect {
                                                 cx.notify();
                                             }),
                                         )
-                                        .child(SharedString::from(opt.label))
                                         .child(
                                             div()
-                                                .flex()
-                                                .flex_row()
-                                                .items_center()
-                                                .gap_1()
-                                                .text_size(px(11.0))
-                                                .text_color(muted)
-                                                .when(has_hint, |d| d.child("ℹ"))
-                                                .when(is_sel, |d| {
-                                                    d.text_color(primary).child("✓")
-                                                }),
+                                                .truncate()
+                                                .child(SharedString::from(opt.label)),
                                         )
                                 })),
                         )
-                        // 悬停设备友好名提示条（对应 CustomSelect 的 SetupAPI 端口设备名提示）
-                        .when_some(hovered_hint, |menu, hint| {
-                            menu.child(
-                                div()
-                                    .mt_1()
-                                    .px_2()
-                                    .py_1()
-                                    .border_t_1()
-                                    .border_color(border)
-                                    .bg(bg_deep)
-                                    .rounded_b(px(4.0))
-                                    .text_size(px(11.0))
-                                    .text_color(muted)
-                                    .child(SharedString::from(hint)),
-                            )
-                        })
                         // 可选页脚动作（如波特率 "+ 添加…"）
                         .when_some(footer, |menu, action_label| {
                             let footer_hov = hovered_idx == Some(self.options.len());
-                            menu.child(
+                            menu.child(div().my_1().h(px(1.0)).w_full().bg(border)).child(
                                 div()
                                     .id("neo-select-footer")
-                                    .mt_1()
+                                    .h(px(30.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
                                     .px_2()
-                                    .py_1()
-                                    .rounded(px(4.0))
-                                    .border_t_1()
-                                    .border_color(border)
                                     .when(footer_hov, |r| r.bg(accent))
                                     .cursor(CursorStyle::PointingHand)
-                                    .text_size(px(12.0))
+                                    .text_size(px(13.0))
                                     .text_color(primary)
                                     .on_mouse_down(
                                         MouseButton::Left,
@@ -496,6 +495,50 @@ impl Render for NeoSelect {
                     menu_anim_id,
                     menu_anchor,
                 )))
+                // 悬停设备友好名独立气泡提示（渲染在菜单滚动容器外侧，1:1 对齐 CustomSelect.svelte）
+                .when_some(
+                    hovered_tip.zip(self.menu_bounds.get()),
+                    |el, ((idx, hint), mb)| {
+                        let right_space = vp_w - f32::from(mb.right()) - 8.0;
+                        let left_space = f32::from(mb.left()) - 8.0;
+                        let side_right = right_space >= 248.0 || right_space >= left_space;
+                        let space = if side_right { right_space } else { left_space };
+                        let max_w = space.clamp(80.0, 240.0);
+                        let tip_x = if side_right {
+                            f32::from(mb.right()) + 8.0
+                        } else {
+                            f32::from(mb.left()) - 8.0
+                        };
+                        let scroll_y = f32::from(self.scroll_handle.offset().y);
+                        let tip_y = (f32::from(mb.top()) + 4.0 + (idx as f32) * 30.0 + scroll_y)
+                            .clamp(4.0, (vp_h - 72.0).max(4.0));
+                        el.child(deferred(
+                            anchored()
+                                .anchor(if side_right {
+                                    Anchor::TopLeft
+                                } else {
+                                    Anchor::TopRight
+                                })
+                                .position(point(px(tip_x), px(tip_y)))
+                                .snap_to_window_with_margin(px(8.0))
+                                .child(
+                                    div()
+                                        .max_w(px(max_w))
+                                        .px_2p5()
+                                        .py_1p5()
+                                        .rounded(radius_sm)
+                                        .border_1()
+                                        .border_color(border)
+                                        .bg(bg_popover)
+                                        .shadow_lg()
+                                        .text_size(px(12.0))
+                                        .line_height(px(18.0))
+                                        .text_color(fg)
+                                        .child(SharedString::from(hint)),
+                                ),
+                        ))
+                    },
+                )
             })
     }
 }

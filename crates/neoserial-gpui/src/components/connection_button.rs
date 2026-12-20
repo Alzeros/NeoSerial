@@ -263,7 +263,7 @@ impl Render for ConnectionButton {
                         .absolute()
                         .top(px(40.0))
                         .right_0()
-                        .w(px(108.0))
+                        .w(px(96.0))
                         .py_1()
                         .rounded(radius)
                         .border_1()
@@ -286,9 +286,10 @@ impl Render for ConnectionButton {
                                 .flex()
                                 .flex_row()
                                 .items_center()
-                                .gap(px(6.0))
-                                .h(px(32.0))
-                                .px_2()
+                                .justify_center()
+                                .gap(px(5.0))
+                                .h(px(30.0))
+                                .px_1p5()
                                 .cursor(CursorStyle::PointingHand)
                                 .hover(move |s| s.bg(row_hover))
                                 .on_mouse_down(
@@ -315,7 +316,7 @@ impl Render for ConnectionButton {
                                 ))
                                 .child(
                                     div()
-                                        .text_size(px(13.0))
+                                        .text_size(px(12.5))
                                         .text_color(if auto_reconnect { primary } else { text_fg })
                                         .child("自动重连"),
                                 ),
