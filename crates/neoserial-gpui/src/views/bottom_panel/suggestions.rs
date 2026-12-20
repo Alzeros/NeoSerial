@@ -117,7 +117,12 @@ impl BottomPanel {
         let count = self.suggestions.items.len();
         let hidden = self.suggestions.hidden;
         let selected = self.suggestions.selected;
-        let query_lower = self.input_state.read(cx).value().trim().to_ascii_lowercase();
+        let query_lower = self
+            .input_state
+            .read(cx)
+            .value()
+            .trim()
+            .to_ascii_lowercase();
         let rows = self
             .suggestions
             .items
@@ -130,12 +135,7 @@ impl BottomPanel {
                 let detail = entry.detail.clone();
                 let history = detail.is_none();
                 let base_color = if history { p.foreground } else { p.primary };
-                let cmd_el = render_highlighted_command(
-                    &text,
-                    &query_lower,
-                    base_color,
-                    p.primary,
-                );
+                let cmd_el = render_highlighted_command(&text, &query_lower, base_color, p.primary);
                 let badge = if history { "历史" } else { "手册" };
                 div()
                     .id(("candidate", i))

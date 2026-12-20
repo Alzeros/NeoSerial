@@ -303,7 +303,10 @@ impl BottomPanel {
         let rx = crate::host::dialog::open_file_async(crate::host::dialog::OpenFileRequest {
             title: "选择要发送的文件".into(),
             initial_dir: None,
-            filters: vec![crate::host::dialog::FileFilter::new("所有文件 (*.*)", "*.*")],
+            filters: vec![crate::host::dialog::FileFilter::new(
+                "所有文件 (*.*)",
+                "*.*",
+            )],
         });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(path))) = rx.recv().await {
@@ -858,230 +861,258 @@ impl Render for BottomPanel {
                     "开始记录"
                 };
 
-                root.when(extra_open, |el| {
-                    el.child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .px_4()
-                            .pb_3()
-                            .gap_3()
-                            // 文件发送行（96×36px 按钮内嵌进度条）
-                            .child(
+                root.child(
+                    // 与 Tauri `flex-col-reverse` 保持一致。展开时折叠标题固定在新增区域上方，
+                    // 文件发送和日志保存内容从标题下方依次展开。
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col_reverse()
+                        .when(extra_open, |el| {
+                            el.child(
                                 div()
                                     .flex()
-                                    .flex_row()
-                                    .items_center()
+                                    .flex_col()
+                                    .px_4()
+                                    .pb_3()
                                     .gap_3()
+                                    // 文件发送行（96×36px 按钮内嵌进度条）
                                     .child(
                                         div()
-                                            .id("bp-file-path")
-                                            .flex_1()
-                                            .min_w_0()
-                                            .h(px(36.0))
-                                            .px_3()
-                                            .rounded(radius_sm)
-                                            .border_1()
-                                            .border_color(border)
-                                            .bg(bg_input)
                                             .flex()
+                                            .flex_row()
                                             .items_center()
-                                            .cursor(CursorStyle::PointingHand)
-                                            .on_mouse_down(
-                                                MouseButton::Left,
-                                                cx.listener(|this, _, _, cx| {
-                                                    this.handle_pick_send_file(cx);
-                                                }),
-                                            )
+                                            .gap_3()
                                             .child(
                                                 div()
-                                                    .truncate()
-                                                    .text_size(px(13.0))
-                                                    .text_color(muted)
-                                                    .child(SharedString::from(send_path_label)),
-                                            ),
-                                    )
-                                    .child({
-                                        let btn_disabled =
-                                            !connected || self.file_send_path.is_none();
-                                        let btn_err = self.file_send_error.is_some();
-                                        div()
-                                            .id("bp-send-file")
-                                            .relative()
-                                            .overflow_hidden()
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .w(px(96.0))
-                                            .h(px(36.0))
-                                            .flex_shrink_0()
-                                            .rounded(radius_sm)
-                                            .border_1()
-                                            .border_color(if btn_err {
-                                                err_color
-                                            } else {
-                                                p.border_strong
-                                            })
-                                            .bg(if btn_err {
-                                                p.danger_overlay
-                                            } else {
-                                                bg_elev
-                                            })
-                                            .text_size(px(13.0))
-                                            .text_color(if btn_err { err_color } else { fg })
-                                            .when(btn_disabled && !self.file_send_busy, |b| {
-                                                b.opacity(0.45)
-                                            })
-                                            .when(!btn_disabled && !self.file_send_busy, |b| {
-                                                b.cursor(CursorStyle::PointingHand)
+                                                    .id("bp-file-path")
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .h(px(36.0))
+                                                    .px_3()
+                                                    .rounded(radius_sm)
+                                                    .border_1()
+                                                    .border_color(border)
+                                                    .bg(bg_input)
+                                                    .flex()
+                                                    .items_center()
+                                                    .cursor(CursorStyle::PointingHand)
                                                     .on_mouse_down(
                                                         MouseButton::Left,
                                                         cx.listener(|this, _, _, cx| {
-                                                            this.handle_send_file(cx);
+                                                            this.handle_pick_send_file(cx);
                                                         }),
                                                     )
-                                            })
-                                            .when(send_pct > 0.0, |b| {
-                                                b.child(
-                                                    div()
-                                                        .absolute()
-                                                        .top_0()
-                                                        .bottom_0()
-                                                        .left_0()
-                                                        .w(relative(send_pct / 100.0))
-                                                        .bg(primary.alpha(0.18)),
-                                                )
-                                            })
-                                            .child(if self.file_send_busy {
-                                                format!("发送中 {:.0}%", send_pct)
-                                            } else if btn_err {
-                                                "发送失败".into()
-                                            } else {
-                                                "发送文件".into()
-                                            })
-                                    }),
-                            )
-                            // 日志保存行
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap_3()
+                                                    .child(
+                                                        div()
+                                                            .truncate()
+                                                            .text_size(px(13.0))
+                                                            .text_color(muted)
+                                                            .child(SharedString::from(
+                                                                send_path_label,
+                                                            )),
+                                                    ),
+                                            )
+                                            .child({
+                                                let btn_disabled =
+                                                    !connected || self.file_send_path.is_none();
+                                                let btn_err = self.file_send_error.is_some();
+                                                div()
+                                                    .id("bp-send-file")
+                                                    .relative()
+                                                    .overflow_hidden()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .w(px(96.0))
+                                                    .h(px(36.0))
+                                                    .flex_shrink_0()
+                                                    .rounded(radius_sm)
+                                                    .border_1()
+                                                    .border_color(if btn_err {
+                                                        err_color
+                                                    } else {
+                                                        p.border_strong
+                                                    })
+                                                    .bg(if btn_err {
+                                                        p.danger_overlay
+                                                    } else {
+                                                        bg_elev
+                                                    })
+                                                    .text_size(px(13.0))
+                                                    .text_color(if btn_err {
+                                                        err_color
+                                                    } else {
+                                                        fg
+                                                    })
+                                                    .when(
+                                                        btn_disabled && !self.file_send_busy,
+                                                        |b| b.opacity(0.45),
+                                                    )
+                                                    .when(
+                                                        !btn_disabled && !self.file_send_busy,
+                                                        |b| {
+                                                            b.cursor(CursorStyle::PointingHand)
+                                                                .on_mouse_down(
+                                                                    MouseButton::Left,
+                                                                    cx.listener(
+                                                                        |this, _, _, cx| {
+                                                                            this.handle_send_file(
+                                                                                cx,
+                                                                            );
+                                                                        },
+                                                                    ),
+                                                                )
+                                                        },
+                                                    )
+                                                    .when(send_pct > 0.0, |b| {
+                                                        b.child(
+                                                            div()
+                                                                .absolute()
+                                                                .top_0()
+                                                                .bottom_0()
+                                                                .left_0()
+                                                                .w(relative(send_pct / 100.0))
+                                                                .bg(primary.alpha(0.18)),
+                                                        )
+                                                    })
+                                                    .child(if self.file_send_busy {
+                                                        format!("发送中 {:.0}%", send_pct)
+                                                    } else if btn_err {
+                                                        "发送失败".into()
+                                                    } else {
+                                                        "发送文件".into()
+                                                    })
+                                            }),
+                                    )
+                                    // 日志保存行
                                     .child(
                                         div()
-                                            .id("bp-log-path")
-                                            .flex_1()
-                                            .min_w_0()
-                                            .h(px(36.0))
-                                            .px_3()
-                                            .rounded(radius_sm)
-                                            .border_1()
-                                            .border_color(if self.logging_error.is_some() {
-                                                err_color
-                                            } else {
-                                                border
-                                            })
-                                            .bg(bg_input)
                                             .flex()
+                                            .flex_row()
                                             .items_center()
-                                            .cursor(CursorStyle::PointingHand)
-                                            .on_mouse_down(
-                                                MouseButton::Left,
-                                                cx.listener(|this, _, _, cx| {
-                                                    this.handle_pick_log_path(cx);
-                                                }),
-                                            )
+                                            .gap_3()
                                             .child(
                                                 div()
-                                                    .truncate()
-                                                    .text_size(px(13.0))
-                                                    .text_color(muted)
-                                                    .child(SharedString::from(log_path_label)),
-                                            ),
-                                    )
-                                    .child({
-                                        let log_err =
-                                            self.logging_error.is_some() && !self.logging_active;
-                                        div()
-                                            .id("bp-log-toggle")
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .w(px(96.0))
-                                            .h(px(36.0))
-                                            .flex_shrink_0()
-                                            .rounded(radius_sm)
-                                            .border_1()
-                                            .border_color(if log_err {
-                                                err_color
-                                            } else {
-                                                p.border_strong
-                                            })
-                                            .bg(if log_err {
-                                                p.danger_overlay
-                                            } else {
-                                                bg_elev
-                                            })
-                                            .text_size(px(13.0))
-                                            .text_color(if log_err { err_color } else { fg })
-                                            .cursor(CursorStyle::PointingHand)
-                                            .on_mouse_down(
-                                                MouseButton::Left,
-                                                cx.listener(|this, _, _, cx| {
-                                                    this.handle_toggle_logging(cx);
-                                                }),
+                                                    .id("bp-log-path")
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .h(px(36.0))
+                                                    .px_3()
+                                                    .rounded(radius_sm)
+                                                    .border_1()
+                                                    .border_color(if self.logging_error.is_some() {
+                                                        err_color
+                                                    } else {
+                                                        border
+                                                    })
+                                                    .bg(bg_input)
+                                                    .flex()
+                                                    .items_center()
+                                                    .cursor(CursorStyle::PointingHand)
+                                                    .on_mouse_down(
+                                                        MouseButton::Left,
+                                                        cx.listener(|this, _, _, cx| {
+                                                            this.handle_pick_log_path(cx);
+                                                        }),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .truncate()
+                                                            .text_size(px(13.0))
+                                                            .text_color(muted)
+                                                            .child(SharedString::from(
+                                                                log_path_label,
+                                                            )),
+                                                    ),
                                             )
-                                            .child(log_btn_label)
-                                    }),
-                            ),
-                    )
-                })
-                .child(
-                    // 全宽折叠标题条（左侧 3px 主色条，点击向上展开）
-                    div()
-                        .id("bp-extra-toggle")
-                        .relative()
-                        .w_full()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_1p5()
-                        .px_4()
-                        .py_1p5()
-                        .border_t_1()
-                        .border_color(border_subtle)
-                        .bg(bg_elev)
-                        .text_size(px(12.0))
-                        .text_color(muted)
-                        .cursor(CursorStyle::PointingHand)
-                        .hover(move |s| s.bg(p.overlay_hover).text_color(fg))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                this.extra_open = !this.extra_open;
-                                cx.notify();
-                            }),
-                        )
+                                            .child({
+                                                let log_err = self.logging_error.is_some()
+                                                    && !self.logging_active;
+                                                div()
+                                                    .id("bp-log-toggle")
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .w(px(96.0))
+                                                    .h(px(36.0))
+                                                    .flex_shrink_0()
+                                                    .rounded(radius_sm)
+                                                    .border_1()
+                                                    .border_color(if log_err {
+                                                        err_color
+                                                    } else {
+                                                        p.border_strong
+                                                    })
+                                                    .bg(if log_err {
+                                                        p.danger_overlay
+                                                    } else {
+                                                        bg_elev
+                                                    })
+                                                    .text_size(px(13.0))
+                                                    .text_color(if log_err {
+                                                        err_color
+                                                    } else {
+                                                        fg
+                                                    })
+                                                    .cursor(CursorStyle::PointingHand)
+                                                    .on_mouse_down(
+                                                        MouseButton::Left,
+                                                        cx.listener(|this, _, _, cx| {
+                                                            this.handle_toggle_logging(cx);
+                                                        }),
+                                                    )
+                                                    .child(log_btn_label)
+                                            }),
+                                    ),
+                            )
+                        })
                         .child(
+                            // 全宽折叠标题条（左侧 3px 主色条，点击向上展开）
                             div()
-                                .absolute()
-                                .left_0()
-                                .top_0()
-                                .bottom_0()
-                                .w(px(3.0))
-                                .bg(primary.alpha(if extra_open { 0.85 } else { 0.22 })),
-                        )
-                        .child(neo_icon(
-                            if extra_open {
-                                "icons/chevron-up.svg"
-                            } else {
-                                "icons/chevron-down.svg"
-                            },
-                            11.0,
-                            muted,
-                        ))
-                        .child("文件发送 / 日志保存"),
+                                .id("bp-extra-toggle")
+                                .relative()
+                                .w_full()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_1p5()
+                                .px_4()
+                                .py_1p5()
+                                .border_t_1()
+                                .border_color(border_subtle)
+                                .bg(bg_elev)
+                                .text_size(px(12.0))
+                                .text_color(muted)
+                                .cursor(CursorStyle::PointingHand)
+                                .hover(move |s| s.bg(p.overlay_hover).text_color(fg))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.extra_open = !this.extra_open;
+                                        cx.notify();
+                                    }),
+                                )
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .left_0()
+                                        .top_0()
+                                        .bottom_0()
+                                        .w(px(3.0))
+                                        .bg(primary.alpha(if extra_open { 0.85 } else { 0.22 })),
+                                )
+                                .child(neo_icon(
+                                    if extra_open {
+                                        "icons/chevron-up.svg"
+                                    } else {
+                                        "icons/chevron-down.svg"
+                                    },
+                                    11.0,
+                                    muted,
+                                ))
+                                .child("文件发送 / 日志保存"),
+                        ),
                 )
             })
     }
