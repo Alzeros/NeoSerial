@@ -12,7 +12,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::config::command_index::{
-    CommandIndexCache, ManualCommand, ManualDocument, merge_fetched,
+    merge_fetched, CommandIndexCache, ManualCommand, ManualDocument,
 };
 use crate::config::settings::CommandIndexSettings;
 use crate::events::GlobalEvent;
@@ -163,7 +163,9 @@ async fn fetch_all_commands(
     if !complete {
         log::warn!(
             "手册 {} 指令超过 {} 页 × {} 条上限,已截断",
-            document_id, MAX_PAGES, PAGE_SIZE
+            document_id,
+            MAX_PAGES,
+            PAGE_SIZE
         );
     }
     Ok(items)
@@ -175,6 +177,7 @@ async fn fetch_all_commands(
 /// (极小概率的并发安装竞争,输家下次 get_default 能拿到赢家装的)。
 fn ensure_crypto_provider() {
     if rustls::crypto::CryptoProvider::get_default().is_none() {
+        #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
 }
@@ -311,7 +314,12 @@ async fn refresh_doc_impl(
     let target = docs
         .iter()
         .find(|d| d.id == document_id)
-        .ok_or_else(|| format!("手册已不在知识库里(id {}),点\"刷新指令库\"更新列表", document_id))?
+        .ok_or_else(|| {
+            format!(
+                "手册已不在知识库里(id {}),点\"刷新指令库\"更新列表",
+                document_id
+            )
+        })?
         .clone();
 
     let mut fetched: HashMap<i64, Vec<ManualCommand>> = HashMap::new();
@@ -330,7 +338,14 @@ async fn refresh_doc_impl(
         cmd_count: fetched.get(&document_id).map(|v| v.len()).unwrap_or(0),
         cmd_status: target.cmd_status.clone(),
     };
-    let cache = merge_fetched(docs, fetched, &keep_old_ids, &old, &base, old.fetched_at.clone());
+    let cache = merge_fetched(
+        docs,
+        fetched,
+        &keep_old_ids,
+        &old,
+        &base,
+        old.fetched_at.clone(),
+    );
     Ok((cache, result))
 }
 
@@ -348,7 +363,11 @@ pub async fn command_index_refresh(
     let (base_url, api_key) = resolve_credentials(&core, &base_url, &api_key);
     let cache_path = core.paths.command_index_file();
     let (cache, stats) = refresh_impl(cache_path, &base_url, &api_key).await?;
-    let doc_count = cache.documents.iter().filter(|d| d.cmd_status == "done").count();
+    let doc_count = cache
+        .documents
+        .iter()
+        .filter(|d| d.cmd_status == "done")
+        .count();
     let cmd_count = cache.commands.len();
     let fetched_at = cache.fetched_at.clone().unwrap_or_default();
     save_and_broadcast(&core, cache).await?;
@@ -415,8 +434,12 @@ pub async fn command_index_test_connection(
         .timeout(Duration::from_secs(10))
         .build()
         .map_err(|e| format!("创建 HTTP 客户端失败: {}", e))?;
-    let docs: Vec<ManualDocument> =
-        get_json(&client, &format!("{}/api/v1/commands/documents", base), &key).await?;
+    let docs: Vec<ManualDocument> = get_json(
+        &client,
+        &format!("{}/api/v1/commands/documents", base),
+        &key,
+    )
+    .await?;
     Ok(format!("连通正常 · {} 本手册", docs.len()))
 }
 
@@ -497,8 +520,8 @@ pub fn enforce_history_limit(core: &AppCore) {
 
 pub async fn send_history_push(core: Arc<AppCore>, text: String) -> Result<Vec<String>, String> {
     let core_bg = Arc::clone(&core);
-    let (changed, items) = tokio::task::spawn_blocking(
-        move || -> Result<(bool, Vec<String>), String> {
+    let (changed, items) =
+        tokio::task::spawn_blocking(move || -> Result<(bool, Vec<String>), String> {
             let limit = history_limit(&core_bg);
             let mut h = core_bg.send_history.lock().map_err(|e| e.to_string())?;
             let changed = h.push(&text, limit);
@@ -507,10 +530,9 @@ pub async fn send_history_push(core: Arc<AppCore>, text: String) -> Result<Vec<S
                     .map_err(|e| format!("写入发送历史失败: {}", e))?;
             }
             Ok((changed, h.items().to_vec()))
-        },
-    )
-    .await
-    .map_err(|e| format!("记录发送历史任务执行异常: {}", e))??;
+        })
+        .await
+        .map_err(|e| format!("记录发送历史任务执行异常: {}", e))??;
     if changed {
         core.emit_global(GlobalEvent::SendHistoryChanged(items.clone()));
     }
@@ -519,8 +541,8 @@ pub async fn send_history_push(core: Arc<AppCore>, text: String) -> Result<Vec<S
 
 pub async fn send_history_remove(core: Arc<AppCore>, text: String) -> Result<Vec<String>, String> {
     let core_bg = Arc::clone(&core);
-    let (changed, items) = tokio::task::spawn_blocking(
-        move || -> Result<(bool, Vec<String>), String> {
+    let (changed, items) =
+        tokio::task::spawn_blocking(move || -> Result<(bool, Vec<String>), String> {
             let mut h = core_bg.send_history.lock().map_err(|e| e.to_string())?;
             let changed = h.remove(&text);
             if changed {
@@ -528,10 +550,9 @@ pub async fn send_history_remove(core: Arc<AppCore>, text: String) -> Result<Vec
                     .map_err(|e| format!("写入发送历史失败: {}", e))?;
             }
             Ok((changed, h.items().to_vec()))
-        },
-    )
-    .await
-    .map_err(|e| format!("删除发送历史任务执行异常: {}", e))??;
+        })
+        .await
+        .map_err(|e| format!("删除发送历史任务执行异常: {}", e))??;
     if changed {
         core.emit_global(GlobalEvent::SendHistoryChanged(items.clone()));
     }
@@ -572,7 +593,10 @@ mod tests {
 
     #[test]
     fn test_normalize_base_url_strips_trailing_slash_and_space() {
-        assert_eq!(normalize_base_url(" http://127.0.0.1:8200/ "), "http://127.0.0.1:8200");
+        assert_eq!(
+            normalize_base_url(" http://127.0.0.1:8200/ "),
+            "http://127.0.0.1:8200"
+        );
         assert_eq!(normalize_base_url("http://h:8200//"), "http://h:8200");
         assert_eq!(normalize_base_url("   "), "");
     }
@@ -582,22 +606,40 @@ mod tests {
     #[test]
     fn test_client_builds_after_crypto_provider_installed() {
         ensure_crypto_provider();
-        reqwest::Client::builder().build().expect("装了 provider 后建 Client 不应失败");
+        reqwest::Client::builder()
+            .build()
+            .expect("装了 provider 后建 Client 不应失败");
     }
 
     /// 四个条件缺一不可,尤其是 suggest_enabled:扩展关掉后启动不该再连知识库。
     #[test]
     fn test_should_auto_refresh_requires_every_condition() {
-        let on = CommandIndexSettings { suggest_enabled: true, auto_refresh: true, ..Default::default() };
+        let on = CommandIndexSettings {
+            suggest_enabled: true,
+            auto_refresh: true,
+            ..Default::default()
+        };
         assert!(should_auto_refresh(&on, "http://kb", "k"));
         assert!(!should_auto_refresh(&on, "  ", "k"), "地址空不刷");
         assert!(!should_auto_refresh(&on, "http://kb", " "), "Key 空不刷");
 
-        let suggest_off = CommandIndexSettings { suggest_enabled: false, ..on.clone() };
-        assert!(!should_auto_refresh(&suggest_off, "http://kb", "k"), "联想关掉不刷");
+        let suggest_off = CommandIndexSettings {
+            suggest_enabled: false,
+            ..on.clone()
+        };
+        assert!(
+            !should_auto_refresh(&suggest_off, "http://kb", "k"),
+            "联想关掉不刷"
+        );
 
-        let auto_off = CommandIndexSettings { auto_refresh: false, ..on.clone() };
-        assert!(!should_auto_refresh(&auto_off, "http://kb", "k"), "自动刷新关掉不刷");
+        let auto_off = CommandIndexSettings {
+            auto_refresh: false,
+            ..on.clone()
+        };
+        assert!(
+            !should_auto_refresh(&auto_off, "http://kb", "k"),
+            "自动刷新关掉不刷"
+        );
     }
 
     /// 接口 { total, items[] } 形态(items 带 created_at、page_no 有值)能解析。

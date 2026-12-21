@@ -14,39 +14,37 @@ use std::sync::Arc;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarHandle as _};
-use gpui_kit::component::{
-    Sizable as _, VirtualListScrollHandle, v_virtual_list,
-};
+use gpui_kit::component::{v_virtual_list, Sizable as _, VirtualListScrollHandle};
 use gpui_kit::gpui::{
-    App, AppContext as _, BorderStyle, Bounds, ClipboardItem, Context, Corners, CursorStyle, Edges,
+    div, fill, point, prelude::FluentBuilder as _, px, quad, size, transparent_black, App,
+    AppContext as _, BorderStyle, Bounds, ClipboardItem, Context, Corners, CursorStyle, Edges,
     Element, ElementId, Entity, EventEmitter, FocusHandle, Focusable, Font, FontFallbacks,
     FontStyle, FontWeight, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId,
     InteractiveElement as _, IntoElement, KeyDownEvent, LayoutId, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, ScrollStrategy,
-    ShapedLine, SharedString, Size, Styled as _, Subscription, TextAlign, TextRun, Window, div,
-    fill, point, prelude::FluentBuilder as _, px, quad, size, transparent_black,
+    ShapedLine, SharedString, Size, Styled as _, Subscription, TextAlign, TextRun, Window,
 };
 use neoserial_core::buffer::log_line::Dir;
 use neoserial_core::config::settings::{DisplayMode, TextEncoding, UiSettings};
 use neoserial_core::ui_logic::ai_log_ref::{
-    AiLogMode, AiLogRef, PartialLogContent, format_ai_log_ref, log_locator,
-    resolve_ai_log_selection, snapshot_ai_log_ref,
+    format_ai_log_ref, log_locator, resolve_ai_log_selection, snapshot_ai_log_ref, AiLogMode,
+    AiLogRef, PartialLogContent,
 };
 use neoserial_core::ui_logic::log_backfill::{
     BackfillRequest, CounterSyncToken, WindowLogBackfill,
 };
 use neoserial_core::ui_logic::log_diagnostics::{
-    FilterDirection, LogFilter, LogSearch, SnippetFormatParams, elapsed_milliseconds,
-    format_diagnostic_snippet, hex_search_marks, matches_log, render_log_hex, snippet_range,
+    elapsed_milliseconds, format_diagnostic_snippet, hex_search_marks, matches_log, render_log_hex,
+    snippet_range, FilterDirection, LogFilter, LogSearch, SnippetFormatParams,
 };
-use neoserial_core::ui_logic::log_retention::{LogLimits, RetainedLogLine, resolve_log_limits};
-use neoserial_core::ui_logic::log_selection::{SelectedLogRow, format_selected_log_text};
+use neoserial_core::ui_logic::log_retention::{resolve_log_limits, LogLimits, RetainedLogLine};
+use neoserial_core::ui_logic::log_selection::{format_selected_log_text, SelectedLogRow};
 use neoserial_core::util::codec::decode_log_text;
 
 use crate::app_hub::GlobalAppHub;
 use crate::components::{
-    ContextMenuItem, ContextMenuState, exec_input_edit_action, input_edit_menu_items,
-    render_context_menu,
+    exec_input_edit_action, input_edit_menu_items, render_context_menu, ContextMenuItem,
+    ContextMenuState,
 };
 use crate::spike::log_viewport::{clamp_utf8_boundary, word_bounds_at};
 use crate::theme::NeoThemeState;
@@ -125,8 +123,8 @@ fn resolve_font_name(raw: &str, fallback: &str) -> String {
 impl LogRenderOptions {
     pub fn from_ui(ui: &UiSettings) -> Self {
         Self {
-            display_mode: ui.display_mode.clone(),
-            text_encoding: ui.text_encoding.clone(),
+            display_mode: ui.display_mode,
+            text_encoding: ui.text_encoding,
             show_timestamp: ui.show_timestamp,
             show_line_index: ui.show_line_index,
             show_dir_tag: ui.log_send,
@@ -279,6 +277,7 @@ fn char_display_cols(ch: char) -> usize {
 }
 
 /// 将单行正文按等宽字符列上限软折行为连续 UTF-8 字节区间（保留精确偏移，不插入伪换行）。
+#[allow(clippy::single_range_in_vec_init)]
 fn wrap_ascii_ranges(body: &str, first_cols: usize, cont_cols: usize) -> Vec<Range<usize>> {
     if body.is_empty() || cont_cols == 0 {
         return vec![0..body.len()];
@@ -408,9 +407,7 @@ fn partial_selection(
                 }
                 selected_text.push_str(&text[left..range.end]);
                 to_end = row < last.row_idx
-                    || (last.sub_row == sub
-                        && sub + 1 == subrows.len()
-                        && range.end >= text.len());
+                    || (last.sub_row == sub && sub + 1 == subrows.len() && range.end >= text.len());
             }
         }
         offset += text[*body..].encode_utf16().count() + usize::from(is_hex);
@@ -626,7 +623,10 @@ impl Element for SerialLogRowElement {
                 strikethrough: None,
             };
             let shaped = window.text_system().shape_line(txt, badge_fs, &[run], None);
-            badge_pill = Some((Bounds::new(point(x, pill_y), size(badge_w, badge_h)), shaped));
+            badge_pill = Some((
+                Bounds::new(point(x, pill_y), size(badge_w, badge_h)),
+                shaped,
+            ));
             x += badge_w;
             if has_ts {
                 x += px(8.0);
@@ -687,9 +687,7 @@ impl Element for SerialLogRowElement {
                             underline: None,
                             strikethrough: None,
                         };
-                        let shaped = window
-                            .text_system()
-                            .shape_line(txt, px(11.5), &[run], None);
+                        let shaped = window.text_system().shape_line(txt, px(11.5), &[run], None);
                         let pill_w = shaped.width + px(10.0);
                         let pill_h = px(18.0_f32.min((line_h_f - 2.0).max(14.0)));
                         let pill_y = first_top + ((self.line_height - pill_h) * 0.5).round();
@@ -741,7 +739,10 @@ impl Element for SerialLogRowElement {
                 .collect();
 
             let sub_bounds = Bounds::new(
-                point(bounds.origin.x, first_top + self.line_height * sub_idx as f32),
+                point(
+                    bounds.origin.x,
+                    first_top + self.line_height * sub_idx as f32,
+                ),
                 size(bounds.size.width, self.line_height),
             );
             self.hit_registry.borrow_mut().push(RenderedRowHit {
@@ -1429,7 +1430,7 @@ impl SerialLogView {
         let w = self.scroll_handle.bounds().size.width.max(px(640.0));
         let cols = self.hex_cols.max(1);
         let ascii_cols = self.ascii_wrap_cols.max(24);
-        let mode = self.options.display_mode.clone();
+        let mode = self.options.display_mode;
         let lines = self.backfill.buffer.lines();
         let sizes: Vec<Size<Pixels>> = self
             .visible_indices
@@ -1442,8 +1443,9 @@ impl SerialLogView {
                             line.raw_bytes().len().div_ceil(cols).max(1)
                         } else {
                             let marker = self.markers.get(&buf_idx).map(String::as_str);
-                            let checked =
-                                self.selection_mode.then(|| self.checked_rows.contains(&buf_idx));
+                            let checked = self
+                                .selection_mode
+                                .then(|| self.checked_rows.contains(&buf_idx));
                             // 快速路径：无标记、无嵌入换行且按最宽 2 列也不会超出当前列宽时直接 1 行
                             if marker.is_none()
                                 && line.omitted_bytes.is_none()
@@ -1877,8 +1879,8 @@ impl SerialLogView {
             let Some(line) = lines.get(buf_idx) else {
                 continue;
             };
-            let is_hex = self.options.display_mode == DisplayMode::Hex
-                && line.omitted_bytes.is_none();
+            let is_hex =
+                self.options.display_mode == DisplayMode::Hex && line.omitted_bytes.is_none();
             let subrows = format_line_subrows(
                 line,
                 &self.options,
@@ -1984,9 +1986,10 @@ impl SerialLogView {
         Font {
             family: resolve_installed_mono_font(&self.options.font_family, cx),
             features: Default::default(),
-            fallbacks: Some(FontFallbacks::from_fonts(vec![
-                self.options.cjk_font_family.clone(),
-            ])),
+            fallbacks: Some(FontFallbacks::from_fonts(vec![self
+                .options
+                .cjk_font_family
+                .clone()])),
             weight: FontWeight::NORMAL,
             style: FontStyle::Normal,
         }
@@ -2085,7 +2088,11 @@ impl Render for SerialLogView {
             let meta_chars = (if self.selection_mode { 4 } else { 0 })
                 + (if self.options.show_line_index { 7 } else { 0 })
                 + (if self.options.show_dir_tag {
-                    if self.options.dir_label_full { 6 } else { 5 }
+                    if self.options.dir_label_full {
+                        6
+                    } else {
+                        5
+                    }
                 } else {
                     0
                 })
@@ -2141,7 +2148,9 @@ impl Render for SerialLogView {
         let active_search_vis = self.search_hits.get(self.search_cursor).copied();
         let active_err_buf = self.error_cursor_buf_idx;
 
-        let evicted_n = self.evicted_since_clear.saturating_sub(self.eviction_baseline);
+        let evicted_n = self
+            .evicted_since_clear
+            .saturating_sub(self.eviction_baseline);
         let show_eviction = evicted_n > 0;
         let show_jump = !self.auto_follow && !is_empty;
         let unseen = self.unseen_count;
@@ -2182,12 +2191,14 @@ impl Render for SerialLogView {
                             Dir::Rx => rx_color,
                             Dir::Tx => tx_color,
                         };
-                        let dir_badge = opts.show_dir_tag.then_some(match (line.dir, opts.dir_label_full) {
-                            (Dir::Rx, false) => "Rx",
-                            (Dir::Tx, false) => "Tx",
-                            (Dir::Rx, true) => "接收",
-                            (Dir::Tx, true) => "发送",
-                        });
+                        let dir_badge =
+                            opts.show_dir_tag
+                                .then_some(match (line.dir, opts.dir_label_full) {
+                                    (Dir::Rx, false) => "Rx",
+                                    (Dir::Tx, false) => "Tx",
+                                    (Dir::Rx, true) => "接收",
+                                    (Dir::Tx, true) => "发送",
+                                });
                         let meta = RowMetaVisual {
                             checked: checked_opt,
                             line_index: (opts.show_line_index && line.line_index > 0)
@@ -2204,8 +2215,7 @@ impl Render for SerialLogView {
                         if this.search_hits.binary_search(&vis_idx).is_ok() {
                             let body = render_canonical_body(line, &opts);
                             let hits = this.search.ranges(&body);
-                            if opts.display_mode == DisplayMode::Hex
-                                && line.omitted_bytes.is_none()
+                            if opts.display_mode == DisplayMode::Hex && line.omitted_bytes.is_none()
                             {
                                 for (sub, r) in
                                     hex_search_marks(&hits, line.raw_bytes().len(), hex_cols)

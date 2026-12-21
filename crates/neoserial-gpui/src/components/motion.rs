@@ -7,10 +7,10 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::component::Icon;
 use gpui_kit::gpui::{
-    Animation, AnimationExt as _, AnyElement, App, Bounds, ContentMask, Display, Element,
-    ElementId, GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, Overflow, Pixels,
-    Point, Rgba, Size, SpringAnimation, SpringConfig, SpringState, Style, Styled, Window, px,
-    radians, relative,
+    px, radians, relative, Animation, AnimationExt as _, AnyElement, App, Bounds, ContentMask,
+    Display, Element, ElementId, GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId,
+    Overflow, Pixels, Point, Rgba, Size, SpringAnimation, SpringConfig, SpringState, Style, Styled,
+    Window,
 };
 
 /// 微交互反馈时长（芯片、边框、提示）。
@@ -187,11 +187,7 @@ pub struct CollapseReveal {
 }
 
 impl CollapseReveal {
-    pub fn new(
-        id: impl Into<ElementId>,
-        open: bool,
-        child: impl IntoElement + 'static,
-    ) -> Self {
+    pub fn new(id: impl Into<ElementId>, open: bool, child: impl IntoElement + 'static) -> Self {
         Self {
             id: id.into(),
             open,
@@ -232,6 +228,7 @@ impl Element for CollapseReveal {
         None
     }
 
+    #[allow(clippy::field_reassign_with_default)]
     fn request_layout(
         &mut self,
         global_id: Option<&GlobalElementId>,
@@ -244,7 +241,7 @@ impl Element for CollapseReveal {
         window.with_element_state(global_id.unwrap(), |state, window| {
             let now = Instant::now();
             let target = if open { 1.0 } else { 0.0 };
-            let mut state = state.unwrap_or_else(|| CollapseState {
+            let mut state = state.unwrap_or(CollapseState {
                 spring: SpringState {
                     position: target,
                     velocity: 0.0,
@@ -343,6 +340,7 @@ impl Element for CollapseReveal {
         })
     }
 
+    #[allow(clippy::field_reassign_with_default)]
     fn prepaint(
         &mut self,
         global_id: Option<&GlobalElementId>,
@@ -358,7 +356,8 @@ impl Element for CollapseReveal {
                 child,
                 child_layout_id,
             } => {
-                let natural_h = f32::from(window.layout_bounds(*child_layout_id).size.height).max(0.0);
+                let natural_h =
+                    f32::from(window.layout_bounds(*child_layout_id).size.height).max(0.0);
                 if let Some(gid) = global_id {
                     window.with_element_state(gid, |state: Option<CollapseState>, _| {
                         let mut st = state.unwrap_or_else(|| CollapseState {
@@ -380,7 +379,8 @@ impl Element for CollapseReveal {
                 child,
                 child_layout_id,
             } => {
-                let natural_h = f32::from(window.layout_bounds(*child_layout_id).size.height).max(0.0);
+                let natural_h =
+                    f32::from(window.layout_bounds(*child_layout_id).size.height).max(0.0);
                 if let Some(gid) = global_id {
                     window.with_element_state(gid, |state: Option<CollapseState>, _| {
                         let mut st = state.unwrap_or_else(|| CollapseState {

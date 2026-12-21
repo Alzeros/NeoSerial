@@ -7,17 +7,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui_kit::gpui::{
-    ClipboardItem, Context, CursorStyle, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    div, prelude::FluentBuilder as _, px, relative,
+    div, prelude::FluentBuilder as _, px, relative, ClipboardItem, Context, CursorStyle,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window,
 };
 use neoserial_core::ui_logic::notifications::{
-    Notification, NotificationKind, add_notification, normalize_error_text, summarize_detail,
+    add_notification, normalize_error_text, summarize_detail, Notification, NotificationKind,
 };
 
-use crate::components::motion::{
-    CollapseReveal, animated_chevron, with_toast_enter,
-};
+use crate::components::motion::{animated_chevron, with_toast_enter, CollapseReveal};
 use crate::theme::NeoThemeState;
 
 const SUCCESS_MS: u64 = 2_000;
@@ -66,7 +64,11 @@ impl NotificationOverlay {
         let id = NEXT_NOTIFICATION_ID.fetch_add(1, Ordering::Relaxed);
         let detail = normalize_error_text(Some(&detail.into()));
         self.items = add_notification(&self.items, id, NotificationKind::Error, title, detail);
-        if let Some(item) = self.items.iter().find(|i| i.kind == NotificationKind::Error) {
+        if let Some(item) = self
+            .items
+            .iter()
+            .find(|i| i.kind == NotificationKind::Error)
+        {
             let target_id = item.id;
             self.restart_timer(target_id, ERROR_MS, cx);
         }
@@ -240,167 +242,167 @@ impl Render for NotificationOverlay {
                                     .shadow_md()
                                     .occlude()
                                     .overflow_hidden()
-                                .on_hover(cx.listener(move |this, is_hovered, _, cx| {
-                                    if *is_hovered {
-                                        this.hovered_ids.insert(id);
-                                    } else {
-                                        this.hovered_ids.remove(&id);
-                                        if !this.expanded_ids.contains(&id) {
-                                            this.restart_timer(id, ERROR_MS, cx);
+                                    .on_hover(cx.listener(move |this, is_hovered, _, cx| {
+                                        if *is_hovered {
+                                            this.hovered_ids.insert(id);
+                                        } else {
+                                            this.hovered_ids.remove(&id);
+                                            if !this.expanded_ids.contains(&id) {
+                                                this.restart_timer(id, ERROR_MS, cx);
+                                            }
                                         }
-                                    }
-                                    cx.notify();
-                                }))
-                                // 顶部倒计时进度条
-                                .child(
-                                    div().h(px(2.5)).w_full().bg(err.alpha(0.18)).child(
-                                        div().h_full().w(relative(remain_ratio)).bg(err),
-                                    ),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_row()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap_2()
-                                        .px_2p5()
-                                        .py_1p5()
-                                        .child(
-                                            div()
-                                                .id(("notif-toggle", id))
-                                                .flex_1()
-                                                .min_w_0()
-                                                .flex()
-                                                .flex_row()
-                                                .items_center()
-                                                .gap_1p5()
-                                                .cursor(CursorStyle::PointingHand)
-                                                .on_mouse_down(
-                                                    MouseButton::Left,
-                                                    cx.listener(move |this, _, _, cx| {
-                                                        if this.expanded_ids.remove(&id) {
-                                                            // 收起详情后重启 10s 自动消失计时，避免永久滞留
-                                                            if !this.hovered_ids.contains(&id) {
-                                                                this.restart_timer(
-                                                                    id, ERROR_MS, cx,
-                                                                );
-                                                            }
-                                                        } else {
-                                                            this.expanded_ids.insert(id);
-                                                        }
-                                                        cx.notify();
-                                                    }),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .text_size(px(12.0))
-                                                        .text_color(err)
-                                                        .child(SharedString::from(item.title)),
-                                                )
-                                                .when(!summary.is_empty(), |el| {
-                                                    el.child(
-                                                        div()
-                                                            .flex_1()
-                                                            .min_w_0()
-                                                            .truncate()
-                                                            .text_size(px(11.5))
-                                                            .text_color(muted)
-                                                            .child(SharedString::from(summary)),
-                                                    )
-                                                })
-                                                .when(item.count > 1, |el| {
-                                                    el.child(
-                                                        div()
-                                                            .px_1()
-                                                            .rounded(px(4.0))
-                                                            .bg(err.alpha(0.14))
-                                                            .text_size(px(10.5))
-                                                            .text_color(err)
-                                                            .child(format!("×{}", item.count)),
-                                                    )
-                                                })
-                                                .child(animated_chevron(
-                                                    ("notif-chev", id),
-                                                    "icons/chevron-right.svg",
-                                                    11.0,
-                                                    muted,
-                                                    if expanded { 90.0 } else { 0.0 },
-                                                )),
-                                        )
-                                        .child(
-                                            div()
-                                                .id(("notif-close", id))
-                                                .px_1()
-                                                .cursor(CursorStyle::PointingHand)
-                                                .text_size(px(13.0))
-                                                .text_color(muted)
-                                                .on_mouse_down(
-                                                    MouseButton::Left,
-                                                    cx.listener(move |this, _, _, cx| {
-                                                        this.dismiss(id, cx);
-                                                    }),
-                                                )
-                                                .child("×"),
+                                        cx.notify();
+                                    }))
+                                    // 顶部倒计时进度条
+                                    .child(
+                                        div().h(px(2.5)).w_full().bg(err.alpha(0.18)).child(
+                                            div().h_full().w(relative(remain_ratio)).bg(err),
                                         ),
-                                )
-                                .child(CollapseReveal::new(
-                                    ("notif-detail-enter", id),
-                                    expanded,
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .gap_1p5()
-                                        .px_2p5()
-                                        .pb_2()
-                                        .pt_1()
-                                        .border_t_1()
-                                        .border_color(border)
-                                        .child(
-                                            div()
-                                                .id(("notif-detail-scroll", id))
-                                                .max_h(px(160.0))
-                                                .overflow_y_scroll()
-                                                .p_1p5()
-                                                .rounded(px(4.0))
-                                                .bg(bg_deep)
-                                                .text_size(px(11.0))
-                                                .text_color(fg)
-                                                .child(SharedString::from(item.detail)),
-                                        )
-                                        .child(
-                                            div().flex().justify_end().child(
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_row()
+                                            .items_center()
+                                            .justify_between()
+                                            .gap_2()
+                                            .px_2p5()
+                                            .py_1p5()
+                                            .child(
                                                 div()
-                                                    .id(("notif-copy", id))
-                                                    .px_2()
-                                                    .py_0p5()
-                                                    .rounded(px(4.0))
-                                                    .border_1()
-                                                    .border_color(border)
+                                                    .id(("notif-toggle", id))
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .flex()
+                                                    .flex_row()
+                                                    .items_center()
+                                                    .gap_1p5()
                                                     .cursor(CursorStyle::PointingHand)
-                                                    .active(|s| s.opacity(0.8))
-                                                    .text_size(px(11.0))
-                                                    .text_color(if is_copied { rx } else { fg })
                                                     .on_mouse_down(
                                                         MouseButton::Left,
                                                         cx.listener(move |this, _, _, cx| {
-                                                            cx.write_to_clipboard(
-                                                                ClipboardItem::new_string(
-                                                                    copy_text.clone(),
-                                                                ),
-                                                            );
-                                                            this.copied_id = Some(id);
+                                                            if this.expanded_ids.remove(&id) {
+                                                                // 收起详情后重启 10s 自动消失计时，避免永久滞留
+                                                                if !this.hovered_ids.contains(&id) {
+                                                                    this.restart_timer(
+                                                                        id, ERROR_MS, cx,
+                                                                    );
+                                                                }
+                                                            } else {
+                                                                this.expanded_ids.insert(id);
+                                                            }
                                                             cx.notify();
                                                         }),
                                                     )
-                                                    .child(if is_copied {
-                                                        "✓ 已复制详情"
-                                                    } else {
-                                                        "复制详情"
-                                                    }),
+                                                    .child(
+                                                        div()
+                                                            .text_size(px(12.0))
+                                                            .text_color(err)
+                                                            .child(SharedString::from(item.title)),
+                                                    )
+                                                    .when(!summary.is_empty(), |el| {
+                                                        el.child(
+                                                            div()
+                                                                .flex_1()
+                                                                .min_w_0()
+                                                                .truncate()
+                                                                .text_size(px(11.5))
+                                                                .text_color(muted)
+                                                                .child(SharedString::from(summary)),
+                                                        )
+                                                    })
+                                                    .when(item.count > 1, |el| {
+                                                        el.child(
+                                                            div()
+                                                                .px_1()
+                                                                .rounded(px(4.0))
+                                                                .bg(err.alpha(0.14))
+                                                                .text_size(px(10.5))
+                                                                .text_color(err)
+                                                                .child(format!("×{}", item.count)),
+                                                        )
+                                                    })
+                                                    .child(animated_chevron(
+                                                        ("notif-chev", id),
+                                                        "icons/chevron-right.svg",
+                                                        11.0,
+                                                        muted,
+                                                        if expanded { 90.0 } else { 0.0 },
+                                                    )),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id(("notif-close", id))
+                                                    .px_1()
+                                                    .cursor(CursorStyle::PointingHand)
+                                                    .text_size(px(13.0))
+                                                    .text_color(muted)
+                                                    .on_mouse_down(
+                                                        MouseButton::Left,
+                                                        cx.listener(move |this, _, _, cx| {
+                                                            this.dismiss(id, cx);
+                                                        }),
+                                                    )
+                                                    .child("×"),
                                             ),
-                                        ),
-                                )),
+                                    )
+                                    .child(CollapseReveal::new(
+                                        ("notif-detail-enter", id),
+                                        expanded,
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap_1p5()
+                                            .px_2p5()
+                                            .pb_2()
+                                            .pt_1()
+                                            .border_t_1()
+                                            .border_color(border)
+                                            .child(
+                                                div()
+                                                    .id(("notif-detail-scroll", id))
+                                                    .max_h(px(160.0))
+                                                    .overflow_y_scroll()
+                                                    .p_1p5()
+                                                    .rounded(px(4.0))
+                                                    .bg(bg_deep)
+                                                    .text_size(px(11.0))
+                                                    .text_color(fg)
+                                                    .child(SharedString::from(item.detail)),
+                                            )
+                                            .child(
+                                                div().flex().justify_end().child(
+                                                    div()
+                                                        .id(("notif-copy", id))
+                                                        .px_2()
+                                                        .py_0p5()
+                                                        .rounded(px(4.0))
+                                                        .border_1()
+                                                        .border_color(border)
+                                                        .cursor(CursorStyle::PointingHand)
+                                                        .active(|s| s.opacity(0.8))
+                                                        .text_size(px(11.0))
+                                                        .text_color(if is_copied { rx } else { fg })
+                                                        .on_mouse_down(
+                                                            MouseButton::Left,
+                                                            cx.listener(move |this, _, _, cx| {
+                                                                cx.write_to_clipboard(
+                                                                    ClipboardItem::new_string(
+                                                                        copy_text.clone(),
+                                                                    ),
+                                                                );
+                                                                this.copied_id = Some(id);
+                                                                cx.notify();
+                                                            }),
+                                                        )
+                                                        .child(if is_copied {
+                                                            "✓ 已复制详情"
+                                                        } else {
+                                                            "复制详情"
+                                                        }),
+                                                ),
+                                            ),
+                                    )),
                                 ("notif-card-enter", id),
                                 16.0,
                                 0.0,

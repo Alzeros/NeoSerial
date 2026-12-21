@@ -3,8 +3,8 @@ use super::bottom_panel::BottomPanel;
 use crate::{
     app_hub::{AppHub, GlobalAppHub, HubNotification},
     components::{
-        ContextMenuState, EditMenuTarget, NeoSelect, NeoSelectEvent, NeoSelectOption,
-        edit_menu_items, exec_edit_menu_action, render_context_menu,
+        edit_menu_items, exec_edit_menu_action, render_context_menu, ContextMenuState,
+        EditMenuTarget, NeoSelect, NeoSelectEvent, NeoSelectOption,
     },
     theme::NeoThemeState,
 };
@@ -92,11 +92,7 @@ const LINES: &[(Tool, &str, &str)] = &[
 const AREAS: &[(Tool, &str, &str)] = &[
     (Tool::Frame, "/data/value", "十六进制，如 61 62"),
     (Tool::Frame, "/data/custom_value", "如 00 FF"),
-    (
-        Tool::Codec,
-        "/input",
-        "输入需要处理的文本，使用 UTF-8 编码",
-    ),
+    (Tool::Codec, "/input", "输入需要处理的文本，使用 UTF-8 编码"),
     (
         Tool::Sms,
         "/pdu_input",
@@ -291,19 +287,79 @@ impl DataPanel {
             ));
             ent
         };
-        selects.insert("len_size", make_sel("dp-len-size", "/length/size", 90., false, &mut subs, cx));
-        selects.insert("len_endian", make_sel("dp-len-endian", "/length/endian", 110., false, &mut subs, cx));
-        selects.insert("len_cov", make_sel("dp-len-cov", "/length/coverage", 130., false, &mut subs, cx));
-        selects.insert("data_source", make_sel("dp-data-source", "/data/source", 120., true, &mut subs, cx));
-        selects.insert("data_format", make_sel("dp-data-format", "/data/format", 100., true, &mut subs, cx));
-        selects.insert("custom_format", make_sel("dp-custom-format", "/data/custom_format", 96., true, &mut subs, cx));
-        selects.insert("ck_algo", make_sel("dp-ck-algo", "/checksum/algo", 170., false, &mut subs, cx));
-        selects.insert("ck_endian", make_sel("dp-ck-endian", "/checksum/endian", 110., false, &mut subs, cx));
-        selects.insert("codec_op", make_sel("dp-codec-op", "/operation", 155., false, &mut subs, cx));
-        selects.insert("codec_fmt", make_sel("dp-codec-fmt", "/format", 90., false, &mut subs, cx));
-        selects.insert("codec_enc", make_sel("dp-codec-enc", "/encoding", 120., false, &mut subs, cx));
-        selects.insert("sms_enc", make_sel("dp-sms-enc", "/encoding", 160., false, &mut subs, cx));
-        selects.insert("sms_vp", make_sel("dp-sms-vp", "/validity_period", 160., false, &mut subs, cx));
+        selects.insert(
+            "len_size",
+            make_sel("dp-len-size", "/length/size", 90., false, &mut subs, cx),
+        );
+        selects.insert(
+            "len_endian",
+            make_sel(
+                "dp-len-endian",
+                "/length/endian",
+                110.,
+                false,
+                &mut subs,
+                cx,
+            ),
+        );
+        selects.insert(
+            "len_cov",
+            make_sel("dp-len-cov", "/length/coverage", 130., false, &mut subs, cx),
+        );
+        selects.insert(
+            "data_source",
+            make_sel("dp-data-source", "/data/source", 120., true, &mut subs, cx),
+        );
+        selects.insert(
+            "data_format",
+            make_sel("dp-data-format", "/data/format", 100., true, &mut subs, cx),
+        );
+        selects.insert(
+            "custom_format",
+            make_sel(
+                "dp-custom-format",
+                "/data/custom_format",
+                96.,
+                true,
+                &mut subs,
+                cx,
+            ),
+        );
+        selects.insert(
+            "ck_algo",
+            make_sel("dp-ck-algo", "/checksum/algo", 170., false, &mut subs, cx),
+        );
+        selects.insert(
+            "ck_endian",
+            make_sel(
+                "dp-ck-endian",
+                "/checksum/endian",
+                110.,
+                false,
+                &mut subs,
+                cx,
+            ),
+        );
+        selects.insert(
+            "codec_op",
+            make_sel("dp-codec-op", "/operation", 155., false, &mut subs, cx),
+        );
+        selects.insert(
+            "codec_fmt",
+            make_sel("dp-codec-fmt", "/format", 90., false, &mut subs, cx),
+        );
+        selects.insert(
+            "codec_enc",
+            make_sel("dp-codec-enc", "/encoding", 120., false, &mut subs, cx),
+        );
+        selects.insert(
+            "sms_enc",
+            make_sel("dp-sms-enc", "/encoding", 160., false, &mut subs, cx),
+        );
+        selects.insert(
+            "sms_vp",
+            make_sel("dp-sms-vp", "/validity_period", 160., false, &mut subs, cx),
+        );
 
         let mut panel = Self {
             hub,

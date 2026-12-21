@@ -1,17 +1,18 @@
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64};
+use std::sync::Arc;
 use std::sync::RwLock;
 
 use crossbeam_channel::Receiver;
 
 use crate::buffer::rx_history::RxHistory;
-use crate::connection::WriteCommand;
 use crate::connection::port_wrapper::PortWriter;
+use crate::connection::WriteCommand;
 use crate::events::WindowEvent;
 use crate::services::send::emit_tx_line;
 use crate::state::AppCore;
 
 /// 启动串口写入线程。从 channel 接收命令并写入端口。
+#[allow(clippy::too_many_arguments)]
 pub fn spawn_writer(
     mut port: PortWriter,
     write_rx: Receiver<WriteCommand>,
@@ -24,7 +25,8 @@ pub fn spawn_writer(
     line_index: Arc<AtomicU64>,
 ) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
-        let mut tx_update = crate::connection::EventThrottle::new(std::time::Duration::from_millis(100));
+        let mut tx_update =
+            crate::connection::EventThrottle::new(std::time::Duration::from_millis(100));
         while running.load(std::sync::atomic::Ordering::SeqCst) {
             match write_rx.recv_timeout(std::time::Duration::from_millis(100)) {
                 Ok(cmd) => {
@@ -42,14 +44,24 @@ pub fn spawn_writer(
                     let data_len = data.len();
                     let (written, write_err) = write_all(&mut port, &data, &running);
                     if let Some(t) = &tracker {
-                        t.record(written, write_err.as_ref().map(|e| e.to_string()).as_deref());
+                        t.record(
+                            written,
+                            write_err.as_ref().map(|e| e.to_string()).as_deref(),
+                        );
                     }
                     if written > 0 {
-                        let _ = tx_bytes.fetch_add(written as u64, std::sync::atomic::Ordering::SeqCst);
+                        let _ =
+                            tx_bytes.fetch_add(written as u64, std::sync::atomic::Ordering::SeqCst);
                         if tx_update.on_activity() {
                             let total = tx_bytes.load(std::sync::atomic::Ordering::SeqCst);
                             let wl = window_label.read().map(|s| s.clone()).unwrap_or_default();
-                            core.emit_to(&wl, WindowEvent::TxUpdate(crate::connection::TxUpdate { total, port: port_name.clone() }));
+                            core.emit_to(
+                                &wl,
+                                WindowEvent::TxUpdate(crate::connection::TxUpdate {
+                                    total,
+                                    port: port_name.clone(),
+                                }),
+                            );
                         }
                     }
                     match write_err {
@@ -60,11 +72,17 @@ pub fn spawn_writer(
                         }
                         Some(e) => {
                             let wl = window_label.read().map(|s| s.clone()).unwrap_or_default();
-                            core.emit_to(&wl, WindowEvent::Error(crate::connection::ErrorEvent {
-                                message: format!("发送失败: {} (已写出 {}/{} 字节)", e, written, data_len),
-                                port: port_name.clone(),
-                                source: crate::connection::SerialErrorSource::Write,
-                            }));
+                            core.emit_to(
+                                &wl,
+                                WindowEvent::Error(crate::connection::ErrorEvent {
+                                    message: format!(
+                                        "发送失败: {} (已写出 {}/{} 字节)",
+                                        e, written, data_len
+                                    ),
+                                    port: port_name.clone(),
+                                    source: crate::connection::SerialErrorSource::Write,
+                                }),
+                            );
                         }
                     }
                 }
@@ -72,7 +90,13 @@ pub fn spawn_writer(
                     if tx_update.take_pending() {
                         let total = tx_bytes.load(std::sync::atomic::Ordering::SeqCst);
                         let wl = window_label.read().map(|s| s.clone()).unwrap_or_default();
-                        core.emit_to(&wl, WindowEvent::TxUpdate(crate::connection::TxUpdate { total, port: port_name.clone() }));
+                        core.emit_to(
+                            &wl,
+                            WindowEvent::TxUpdate(crate::connection::TxUpdate {
+                                total,
+                                port: port_name.clone(),
+                            }),
+                        );
                     }
                 }
             }
@@ -80,7 +104,13 @@ pub fn spawn_writer(
         if tx_update.take_pending() {
             let total = tx_bytes.load(std::sync::atomic::Ordering::SeqCst);
             let wl = window_label.read().map(|s| s.clone()).unwrap_or_default();
-            core.emit_to(&wl, WindowEvent::TxUpdate(crate::connection::TxUpdate { total, port: port_name.clone() }));
+            core.emit_to(
+                &wl,
+                WindowEvent::TxUpdate(crate::connection::TxUpdate {
+                    total,
+                    port: port_name.clone(),
+                }),
+            );
         }
     })
 }
@@ -95,8 +125,18 @@ const WRITE_STALL_LIMIT: std::time::Duration = std::time::Duration::from_secs(3)
 /// 或 serialport 的 write 只接受了一部分——循环补写余下,直到写完或出错。
 /// 超时且零进展的写会重试(见 [`WRITE_STALL_LIMIT`]),连接已在断开(running=false)则不再重试。
 /// 返回 (已写出字节数, 首个错误)。
-fn write_all(port: &mut PortWriter, data: &[u8], running: &AtomicBool) -> (usize, Option<std::io::Error>) {
-    write_all_with(|d| port.write_data(d), data, running, WRITE_STALL_LIMIT, std::time::Instant::now)
+fn write_all(
+    port: &mut PortWriter,
+    data: &[u8],
+    running: &AtomicBool,
+) -> (usize, Option<std::io::Error>) {
+    write_all_with(
+        |d| port.write_data(d),
+        data,
+        running,
+        WRITE_STALL_LIMIT,
+        std::time::Instant::now,
+    )
 }
 
 /// [`write_all`] 的可测试内核:注入端口和单调时钟，测试无需依赖线程调度与真实 sleep。
@@ -114,10 +154,13 @@ fn write_all_with(
         let attempt = now();
         match write(&data[written..]) {
             Ok(0) => {
-                return (written, Some(std::io::Error::new(
-                    std::io::ErrorKind::WriteZero,
-                    "端口未接受任何字节",
-                )));
+                return (
+                    written,
+                    Some(std::io::Error::new(
+                        std::io::ErrorKind::WriteZero,
+                        "端口未接受任何字节",
+                    )),
+                );
             }
             Ok(n) => {
                 written += n;
@@ -126,7 +169,9 @@ fn write_all_with(
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {
                 let since = *stall_start.get_or_insert(attempt);
-                if now().duration_since(since) >= stall_limit || !running.load(std::sync::atomic::Ordering::SeqCst) {
+                if now().duration_since(since) >= stall_limit
+                    || !running.load(std::sync::atomic::Ordering::SeqCst)
+                {
                     return (written, Some(e));
                 }
             }
@@ -154,7 +199,11 @@ mod tests {
         let (written, err) = write_all_with(
             |d| {
                 calls += 1;
-                if calls <= 2 { Err(timed_out()) } else { Ok(d.len()) }
+                if calls <= 2 {
+                    Err(timed_out())
+                } else {
+                    Ok(d.len())
+                }
             },
             &[0u8; 1024],
             &running,
@@ -184,8 +233,14 @@ mod tests {
         );
         assert_eq!(written, 0);
         assert_eq!(err.map(|e| e.kind()), Some(ErrorKind::TimedOut));
-        assert_eq!(calls, 4, "累计停顿达到上限时放弃，包含第一次 write 的等待时间");
-        assert_eq!(clock.get().duration_since(start), Duration::from_millis(100));
+        assert_eq!(
+            calls, 4,
+            "累计停顿达到上限时放弃，包含第一次 write 的等待时间"
+        );
+        assert_eq!(
+            clock.get().duration_since(start),
+            Duration::from_millis(100)
+        );
     }
 
     #[test]
@@ -199,7 +254,11 @@ mod tests {
             |_| {
                 calls += 1;
                 clock.set(clock.get() + Duration::from_millis(15));
-                if calls % 2 == 1 { Ok(1) } else { Err(timed_out()) }
+                if calls % 2 == 1 {
+                    Ok(1)
+                } else {
+                    Err(timed_out())
+                }
             },
             &[0u8; 8],
             &running,
@@ -208,7 +267,10 @@ mod tests {
         );
         assert_eq!((written, err.is_none()), (8, true));
         assert_eq!(calls, 15);
-        assert_eq!(clock.get().duration_since(start), Duration::from_millis(225));
+        assert_eq!(
+            clock.get().duration_since(start),
+            Duration::from_millis(225)
+        );
     }
 
     #[test]
@@ -216,7 +278,10 @@ mod tests {
         let running = AtomicBool::new(false);
         let mut calls = 0;
         let (written, err) = write_all_with(
-            |_| { calls += 1; Err(timed_out()) },
+            |_| {
+                calls += 1;
+                Err(timed_out())
+            },
             &[0u8; 1024],
             &running,
             Duration::from_secs(3),
@@ -231,7 +296,10 @@ mod tests {
         let running = AtomicBool::new(true);
         let mut calls = 0;
         let (written, err) = write_all_with(
-            |d| { calls += 1; Ok(d.len().min(300)) },
+            |d| {
+                calls += 1;
+                Ok(d.len().min(300))
+            },
             &[0u8; 1000],
             &running,
             Duration::from_secs(3),

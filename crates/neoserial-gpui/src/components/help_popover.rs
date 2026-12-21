@@ -1,9 +1,9 @@
 //! 对应原 `SettingsHelp.svelte`：紧凑 `?` 帮助图标与点击钉选气泡（外点关闭）。
 
 use gpui_kit::gpui::{
-    Context, CursorStyle, ElementId, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    deferred, div, prelude::FluentBuilder as _, px,
+    deferred, div, prelude::FluentBuilder as _, px, Context, CursorStyle, ElementId,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window,
 };
 
 use crate::theme::NeoThemeState;

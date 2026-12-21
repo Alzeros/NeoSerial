@@ -150,10 +150,14 @@ mod tests {
             r#"{"code":28,"path":"/logs/a.log"}"#
         );
 
-        let dup_port = serde_json::json!({"message": "COM3: access denied", "port": "COM3"}).to_string();
+        let dup_port =
+            serde_json::json!({"message": "COM3: access denied", "port": "COM3"}).to_string();
         assert_eq!(summarize_detail(&dup_port), "COM3: access denied");
 
-        assert_eq!(summarize_detail("COM3: access denied"), "COM3: access denied");
+        assert_eq!(
+            summarize_detail("COM3: access denied"),
+            "COM3: access denied"
+        );
         assert_eq!(
             summarize_detail("Error: write failed\n    at send"),
             "Error: write failed"
@@ -184,7 +188,13 @@ mod tests {
             vec![4, 1, 2, 5]
         );
         // Latest success replaces previous success
-        items = add_notification(&items, 6, NotificationKind::Success, "AI 引用已复制", "COM1");
+        items = add_notification(
+            &items,
+            6,
+            NotificationKind::Success,
+            "AI 引用已复制",
+            "COM1",
+        );
         assert_eq!(
             items.iter().map(|i| i.id).collect::<Vec<_>>(),
             vec![4, 1, 2, 6]
@@ -193,7 +203,13 @@ mod tests {
         // Bounded under bursts
         let mut burst = Vec::new();
         for id in 1..=200u64 {
-            burst = add_notification(&burst, id, NotificationKind::Error, format!("err {id}"), "disk full");
+            burst = add_notification(
+                &burst,
+                id,
+                NotificationKind::Error,
+                format!("err {id}"),
+                "disk full",
+            );
             assert!(burst.len() <= MAX_NOTIFICATIONS);
         }
         assert_eq!(

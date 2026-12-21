@@ -52,7 +52,7 @@ fn format_with_commas(n: usize) -> String {
     let mut out = String::with_capacity(s.len() + s.len() / 3);
     for (idx, &b) in bytes.iter().enumerate() {
         let rem = bytes.len() - idx;
-        if idx > 0 && rem % 3 == 0 {
+        if idx > 0 && rem.is_multiple_of(3) {
             out.push(',');
         }
         out.push(b as char);

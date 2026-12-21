@@ -9,7 +9,7 @@ use crate::buffer::log_line::Dir;
 use crate::connection::ConnectionState;
 use crate::services::connection::WindowConnState;
 use crate::ui_logic::log_retention::{
-    LogLimits, LogRetentionBuffer, MAX_LOG_LINES_LIMIT, RetainedLogLine,
+    LogLimits, LogRetentionBuffer, RetainedLogLine, MAX_LOG_LINES_LIMIT,
 };
 
 const RETIRED_CONNECTION_LIMIT: usize = 64;
@@ -543,10 +543,9 @@ mod tests {
         let req = event(&mut bf, Some("A"), true, false, lim).unwrap();
         bf.receive(vec![row(Some("A"), 1, Dir::Rx)], false, lim);
         bf.clear_display();
-        assert!(
-            bf.apply_history(&req, vec![row(Some("A"), 1, Dir::Rx)], lim)
-                .is_none()
-        );
+        assert!(bf
+            .apply_history(&req, vec![row(Some("A"), 1, Dir::Rx)], lim)
+            .is_none());
         bf.receive(vec![row(Some("A"), 2, Dir::Rx)], false, lim);
         assert_eq!(seqs(&bf), vec![(Some("A".into()), 2)]);
     }
@@ -629,10 +628,9 @@ mod tests {
         let init = bf.begin_initialize().unwrap();
         let req_b = event(&mut bf, Some("B"), true, false, lim).unwrap();
         assert_eq!(req_b.conn_id.as_deref(), Some("B"));
-        assert!(
-            bf.apply_initialize(init, conn_state(Some("A"), 999), false, lim)
-                .is_none()
-        );
+        assert!(bf
+            .apply_initialize(init, conn_state(Some("A"), 999), false, lim)
+            .is_none());
         assert_eq!(
             bf.current_state.as_ref().and_then(|s| s.conn_id.as_deref()),
             Some("B")
@@ -685,10 +683,9 @@ mod tests {
             false,
             lim,
         );
-        assert!(
-            bf.apply_history(&req_a, vec![row(Some("A"), 90, Dir::Rx)], lim)
-                .is_none()
-        );
+        assert!(bf
+            .apply_history(&req_a, vec![row(Some("A"), 90, Dir::Rx)], lim)
+            .is_none());
         let sync = bf
             .apply_history(
                 &req_b,
@@ -727,10 +724,9 @@ mod tests {
         let old = event(&mut bf, None, true, false, lim).unwrap();
         event(&mut bf, None, false, false, lim);
         let cur = event(&mut bf, None, true, false, lim).unwrap();
-        assert!(
-            bf.apply_history(&old, vec![row(None, 0, Dir::Rx)], lim)
-                .is_none()
-        );
+        assert!(bf
+            .apply_history(&old, vec![row(None, 0, Dir::Rx)], lim)
+            .is_none());
         let sync = bf
             .apply_history(&cur, vec![row(None, 0, Dir::Rx)], lim)
             .unwrap();

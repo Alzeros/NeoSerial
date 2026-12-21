@@ -47,9 +47,7 @@ fn is_com_port(s: &str) -> bool {
     let Some(rest) = s
         .strip_prefix("COM")
         .or_else(|| s.strip_prefix("com"))
-        .or_else(|| {
-            (s.len() > 3 && s[..3].eq_ignore_ascii_case("com")).then(|| &s[3..])
-        })
+        .or_else(|| (s.len() > 3 && s[..3].eq_ignore_ascii_case("com")).then(|| &s[3..]))
     else {
         return false;
     };
@@ -77,8 +75,14 @@ mod tests {
         ];
         let out = normalize_ports(&input);
         assert_eq!(out.len(), 2);
-        assert_eq!((out[0].port.as_str(), out[0].device.as_deref()), ("COM3", Some("USB serial device")));
-        assert_eq!((out[1].port.as_str(), out[1].device.as_deref()), ("COM8", Some("Second device")));
+        assert_eq!(
+            (out[0].port.as_str(), out[0].device.as_deref()),
+            ("COM3", Some("USB serial device"))
+        );
+        assert_eq!(
+            (out[1].port.as_str(), out[1].device.as_deref()),
+            ("COM8", Some("Second device"))
+        );
         assert!(input[0].device.is_none());
     }
 
@@ -91,15 +95,24 @@ mod tests {
             pe("/dev/ttyUSB0", None),
         ]);
         assert_eq!(out.len(), 2);
-        assert_eq!((out[0].port.as_str(), out[0].device.as_deref()), ("COM3", Some("Device")));
-        assert_eq!((out[1].port.as_str(), out[1].device.as_deref()), ("/dev/ttyUSB0", None));
+        assert_eq!(
+            (out[0].port.as_str(), out[0].device.as_deref()),
+            ("COM3", Some("Device"))
+        );
+        assert_eq!(
+            (out[1].port.as_str(), out[1].device.as_deref()),
+            ("/dev/ttyUSB0", None)
+        );
         assert!(normalize_ports(&[]).is_empty());
     }
 
     #[test]
     fn polling_policy_matches_ts_spec() {
         assert!(should_poll_ports(true, &[]));
-        assert!(!should_poll_ports(true, &[pe("COM3", None), pe("COM4", None)]));
+        assert!(!should_poll_ports(
+            true,
+            &[pe("COM3", None), pe("COM4", None)]
+        ));
         assert!(should_poll_ports(false, &[pe("COM3", None)]));
     }
 }

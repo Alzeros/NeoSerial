@@ -13,9 +13,9 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::{ActiveTheme, Sizable as _};
 use gpui_kit::gpui::{
-    AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
-    KeyDownEvent, MouseButton, ParentElement as _, Render, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, px,
+    div, prelude::FluentBuilder as _, px, AppContext as _, Context, Entity, EventEmitter,
+    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Render,
+    Styled as _, Subscription, Window,
 };
 
 /// 模拟 AT 指令 + 中文指令候选词库（供 Spike 2 联想弹窗测试）。
@@ -76,14 +76,14 @@ pub fn build_mock_suggestions(
         }
     }
     for &(cmd, desc) in MOCK_MANUAL {
-        if cmd.to_lowercase().contains(&q_lower) || desc.to_lowercase().contains(&q_lower) {
-            if !out.iter().any(|x| x.command == cmd) {
-                out.push(SuggestItem {
-                    command: cmd.to_string(),
-                    desc: desc.to_string(),
-                    is_history: false,
-                });
-            }
+        if (cmd.to_lowercase().contains(&q_lower) || desc.to_lowercase().contains(&q_lower))
+            && !out.iter().any(|x| x.command == cmd)
+        {
+            out.push(SuggestItem {
+                command: cmd.to_string(),
+                desc: desc.to_string(),
+                is_history: false,
+            });
         }
     }
     out.truncate(8);
@@ -186,55 +186,60 @@ impl EventEmitter<SpikeSendEvent> for ImeSuggestBar {}
 impl ImeSuggestBar {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input_state = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("Spike 2: 测试中文 IME / AT 指令联想 (空输入按 ↑ 调历史, Tab 补全, Enter 发送)")
+            InputState::new(window, cx).placeholder(
+                "Spike 2: 测试中文 IME / AT 指令联想 (空输入按 ↑ 调历史, Tab 补全, Enter 发送)",
+            )
         });
 
-        let sub = cx.subscribe_in(&input_state, window, |this, state, ev: &InputEvent, window, cx| {
-            let composing = state.read(cx).is_composing();
-            let text = state.read(cx).value().to_string();
-            match ev {
-                InputEvent::Change => {
-                    if this.was_composing && !composing {
-                        this.push_trace(format!("IME_COMMIT -> text={text:?}"));
-                    } else if composing {
-                        this.push_trace(format!("IME_COMPOSING -> text={text:?}"));
-                    } else {
-                        this.push_trace(format!("CHANGE -> len={}", text.len()));
-                    }
-                    this.was_composing = composing;
+        let sub = cx.subscribe_in(
+            &input_state,
+            window,
+            |this, state, ev: &InputEvent, window, cx| {
+                let composing = state.read(cx).is_composing();
+                let text = state.read(cx).value().to_string();
+                match ev {
+                    InputEvent::Change => {
+                        if this.was_composing && !composing {
+                            this.push_trace(format!("IME_COMMIT -> text={text:?}"));
+                        } else if composing {
+                            this.push_trace(format!("IME_COMPOSING -> text={text:?}"));
+                        } else {
+                            this.push_trace(format!("CHANGE -> len={}", text.len()));
+                        }
+                        this.was_composing = composing;
 
-                    if this.hex_send || composing {
+                        if this.hex_send || composing {
+                            this.popup_open = false;
+                            this.suggestions.clear();
+                            this.highlighted = None;
+                        } else {
+                            this.suggestions = build_mock_suggestions(&text, &this.history, false);
+                            this.popup_open = !this.suggestions.is_empty();
+                            this.highlighted = None;
+                        }
+                        cx.notify();
+                    }
+                    InputEvent::PressEnter { secondary, shift } => {
+                        this.push_trace(format!(
+                            "PRESS_ENTER(sec={secondary}, shift={shift}, composing={composing})"
+                        ));
+                        if !*shift {
+                            this.trigger_send(window, cx);
+                        }
+                    }
+                    InputEvent::Focus => {
+                        this.push_trace("FOCUS".to_string());
+                        cx.notify();
+                    }
+                    InputEvent::Blur => {
                         this.popup_open = false;
-                        this.suggestions.clear();
                         this.highlighted = None;
-                    } else {
-                        this.suggestions = build_mock_suggestions(&text, &this.history, false);
-                        this.popup_open = !this.suggestions.is_empty();
-                        this.highlighted = None;
-                    }
-                    cx.notify();
-                }
-                InputEvent::PressEnter { secondary, shift } => {
-                    this.push_trace(format!(
-                        "PRESS_ENTER(sec={secondary}, shift={shift}, composing={composing})"
-                    ));
-                    if !*shift {
-                        this.trigger_send(window, cx);
+                        this.push_trace("BLUR".to_string());
+                        cx.notify();
                     }
                 }
-                InputEvent::Focus => {
-                    this.push_trace("FOCUS".to_string());
-                    cx.notify();
-                }
-                InputEvent::Blur => {
-                    this.popup_open = false;
-                    this.highlighted = None;
-                    this.push_trace("BLUR".to_string());
-                    cx.notify();
-                }
-            }
-        });
+            },
+        );
 
         Self {
             input_state,
@@ -249,7 +254,9 @@ impl ImeSuggestBar {
             popup_open: false,
             highlighted: None,
             was_composing: false,
-            trace_log: VecDeque::from(["就绪：请切换微软拼音测试候选框、组合态 Enter 及 ↑/↓/Tab/Esc".to_string()]),
+            trace_log: VecDeque::from([
+                "就绪：请切换微软拼音测试候选框、组合态 Enter 及 ↑/↓/Tab/Esc".to_string(),
+            ]),
             _sub: sub,
         }
     }
@@ -331,52 +338,54 @@ impl Render for ImeSuggestBar {
             .border_color(theme.border)
             .bg(theme.secondary)
             // 在捕获阶段拦截联想导航键，严守 is_composing() == false
-            .capture_key_down(cx.listener(|this: &mut Self, ev: &KeyDownEvent, window, cx| {
-                let state = this.input_state.read(cx);
-                let is_composing = state.is_composing();
-                let input_empty = state.value().trim().is_empty();
-                let key = ev.keystroke.key.as_str();
+            .capture_key_down(
+                cx.listener(|this: &mut Self, ev: &KeyDownEvent, window, cx| {
+                    let state = this.input_state.read(cx);
+                    let is_composing = state.is_composing();
+                    let input_empty = state.value().trim().is_empty();
+                    let key = ev.keystroke.key.as_str();
 
-                let decision = decide_suggest_key(
-                    key,
-                    is_composing,
-                    this.popup_open,
-                    this.suggestions.len(),
-                    this.highlighted,
-                    input_empty,
-                );
-                match decision {
-                    SuggestKeyDecision::PassThrough => {}
-                    SuggestKeyDecision::OpenHistory => {
-                        this.suggestions = build_mock_suggestions("", &this.history, true);
-                        this.popup_open = !this.suggestions.is_empty();
-                        this.highlighted = this.suggestions.len().checked_sub(1);
-                        this.push_trace(format!(
-                            "KEY({key}) -> OPEN_HISTORY ({} 项)",
-                            this.suggestions.len()
-                        ));
-                        cx.stop_propagation();
-                        cx.notify();
+                    let decision = decide_suggest_key(
+                        key,
+                        is_composing,
+                        this.popup_open,
+                        this.suggestions.len(),
+                        this.highlighted,
+                        input_empty,
+                    );
+                    match decision {
+                        SuggestKeyDecision::PassThrough => {}
+                        SuggestKeyDecision::OpenHistory => {
+                            this.suggestions = build_mock_suggestions("", &this.history, true);
+                            this.popup_open = !this.suggestions.is_empty();
+                            this.highlighted = this.suggestions.len().checked_sub(1);
+                            this.push_trace(format!(
+                                "KEY({key}) -> OPEN_HISTORY ({} 项)",
+                                this.suggestions.len()
+                            ));
+                            cx.stop_propagation();
+                            cx.notify();
+                        }
+                        SuggestKeyDecision::MoveHighlight(next) => {
+                            this.highlighted = next;
+                            this.push_trace(format!("KEY({key}) -> HIGHLIGHT({next:?})"));
+                            cx.stop_propagation();
+                            cx.notify();
+                        }
+                        SuggestKeyDecision::Accept(idx) => {
+                            this.accept_suggestion(idx, window, cx);
+                            cx.stop_propagation();
+                        }
+                        SuggestKeyDecision::Dismiss => {
+                            this.popup_open = false;
+                            this.highlighted = None;
+                            this.push_trace("KEY(escape) -> DISMISS_SUGGEST".to_string());
+                            cx.stop_propagation();
+                            cx.notify();
+                        }
                     }
-                    SuggestKeyDecision::MoveHighlight(next) => {
-                        this.highlighted = next;
-                        this.push_trace(format!("KEY({key}) -> HIGHLIGHT({next:?})"));
-                        cx.stop_propagation();
-                        cx.notify();
-                    }
-                    SuggestKeyDecision::Accept(idx) => {
-                        this.accept_suggestion(idx, window, cx);
-                        cx.stop_propagation();
-                    }
-                    SuggestKeyDecision::Dismiss => {
-                        this.popup_open = false;
-                        this.highlighted = None;
-                        this.push_trace("KEY(escape) -> DISMISS_SUGGEST".to_string());
-                        cx.stop_propagation();
-                        cx.notify();
-                    }
-                }
-            }))
+                }),
+            )
             // 联想弹层（悬浮在输入框上方，防点击抢焦）
             .when(popup_open, |el| {
                 el.child(
@@ -436,39 +445,36 @@ impl Render for ImeSuggestBar {
                     .items_center()
                     .gap_2()
                     .child(
-                        Input::new(&self.input_state)
-                            .h(px(32.0))
-                            .flex_1()
-                            .suffix(
-                                div()
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap_1()
-                                    .child(
-                                        Button::new("chip-hex")
-                                            .xsmall()
-                                            .when(hex_send, |b| b.primary())
-                                            .label("HEX")
-                                            .on_click(cx.listener(|this: &mut Self, _, _, cx| {
-                                                this.hex_send = !this.hex_send;
-                                                if this.hex_send {
-                                                    this.popup_open = false;
-                                                }
-                                                cx.notify();
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new("chip-crlf")
-                                            .xsmall()
-                                            .when(crlf, |b| b.primary())
-                                            .label("CRLF")
-                                            .on_click(cx.listener(|this: &mut Self, _, _, cx| {
-                                                this.crlf = !this.crlf;
-                                                cx.notify();
-                                            })),
-                                    ),
-                            ),
+                        Input::new(&self.input_state).h(px(32.0)).flex_1().suffix(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_1()
+                                .child(
+                                    Button::new("chip-hex")
+                                        .xsmall()
+                                        .when(hex_send, |b| b.primary())
+                                        .label("HEX")
+                                        .on_click(cx.listener(|this: &mut Self, _, _, cx| {
+                                            this.hex_send = !this.hex_send;
+                                            if this.hex_send {
+                                                this.popup_open = false;
+                                            }
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    Button::new("chip-crlf")
+                                        .xsmall()
+                                        .when(crlf, |b| b.primary())
+                                        .label("CRLF")
+                                        .on_click(cx.listener(|this: &mut Self, _, _, cx| {
+                                            this.crlf = !this.crlf;
+                                            cx.notify();
+                                        })),
+                                ),
+                        ),
                     )
                     .child(
                         Button::new("spike-send-btn")

@@ -14,7 +14,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use neoserial_core::buffer::log_line::{Dir, LogLine};
 use neoserial_core::buffer::rx_history::RxHistory;
 use neoserial_core::config::settings::FlowControl;
-use neoserial_core::connection::{ConnectionHandle, WriteCommand, detached_label};
+use neoserial_core::connection::{detached_label, ConnectionHandle, WriteCommand};
 use neoserial_core::mcp::diagnostics::check_mcp_connection;
 use neoserial_core::policy::tray::ConnPolicy;
 use neoserial_core::services::connection::{
@@ -23,16 +23,16 @@ use neoserial_core::services::connection::{
 };
 use neoserial_core::services::mcp_log::{clear_mcp_call_log, get_mcp_activity, get_mcp_call_log};
 use neoserial_core::ui_logic::ai_log_ref::{
-    AiLogMode, format_ai_log_ref, resolve_ai_log_selection, snapshot_ai_log_ref,
+    format_ai_log_ref, resolve_ai_log_selection, snapshot_ai_log_ref, AiLogMode,
 };
 use neoserial_core::ui_logic::log_backfill::WindowLogBackfill;
 use neoserial_core::ui_logic::log_retention::{LogLimits, RetainedLogLine};
 use neoserial_core::ui_logic::mcp_activity::{
-    ActivityTone, accept_activity_snapshot, activity_summary,
+    accept_activity_snapshot, activity_summary, ActivityTone,
 };
 use neoserial_core::{
-    AppCore, ChannelEventSink, CoreEvent, GlobalEvent, NoopHostBridge, WindowEvent,
-    cleanup_and_shutdown, get_mcp_status, start_background_services,
+    cleanup_and_shutdown, get_mcp_status, start_background_services, AppCore, ChannelEventSink,
+    CoreEvent, GlobalEvent, NoopHostBridge, WindowEvent,
 };
 use neoserial_gpui::DevProfile;
 
@@ -396,13 +396,11 @@ fn m04_isolated_mcp_ai_log_ref_takeover_and_activity_end_to_end() {
     cleanup_and_shutdown(&core);
     rt.shutdown_timeout(Duration::from_secs(2));
     assert!(!get_mcp_status(&core).unwrap().running);
-    assert!(
-        std::net::TcpStream::connect_timeout(
-            &([127, 0, 0, 1], port).into(),
-            Duration::from_millis(100)
-        )
-        .is_err()
-    );
+    assert!(std::net::TcpStream::connect_timeout(
+        &([127, 0, 0, 1], port).into(),
+        Duration::from_millis(100)
+    )
+    .is_err());
     assert!(
         !validate_ai_log_ref(&core, &target.port, &target.conn_id, 2, 4)
             .unwrap()

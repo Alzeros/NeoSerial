@@ -152,7 +152,13 @@ pub fn activity_summary(
 mod tests {
     use super::*;
 
-    fn call(id: u64, port: Option<&str>, tool: &str, ok: Option<bool>, started: i64) -> McpActivityCall {
+    fn call(
+        id: u64,
+        port: Option<&str>,
+        tool: &str,
+        ok: Option<bool>,
+        started: i64,
+    ) -> McpActivityCall {
         McpActivityCall {
             id,
             tool: tool.into(),
@@ -163,7 +169,11 @@ mod tests {
         }
     }
 
-    fn snap(active: Vec<McpActivityCall>, recent: Vec<McpActivityCall>, rev: u64) -> McpActivitySnapshot {
+    fn snap(
+        active: Vec<McpActivityCall>,
+        recent: Vec<McpActivityCall>,
+        rev: u64,
+    ) -> McpActivitySnapshot {
         McpActivitySnapshot {
             revision: rev,
             active,
@@ -173,9 +183,18 @@ mod tests {
 
     #[test]
     fn activity_port_and_scoping_and_elapsed_match_spec() {
-        assert_eq!(activity_port(true, Some("COM1"), None, "COM2"), Some("COM1"));
-        assert_eq!(activity_port(false, Some("COM1"), None, "COM2"), Some("COM2"));
-        assert_eq!(activity_port(false, Some("COM1"), Some("COM3"), "COM2"), Some("COM3"));
+        assert_eq!(
+            activity_port(true, Some("COM1"), None, "COM2"),
+            Some("COM1")
+        );
+        assert_eq!(
+            activity_port(false, Some("COM1"), None, "COM2"),
+            Some("COM2")
+        );
+        assert_eq!(
+            activity_port(false, Some("COM1"), Some("COM3"), "COM2"),
+            Some("COM3")
+        );
         assert_eq!(activity_port(false, Some("COM1"), None, ""), None);
 
         let s = snap(
@@ -194,7 +213,11 @@ mod tests {
         assert!(!sum.detail.contains("COM2"));
 
         let failed = activity_summary(
-            &snap(vec![], vec![call(1, Some("COM1"), "send", Some(false), 1000)], 2),
+            &snap(
+                vec![],
+                vec![call(1, Some("COM1"), "send", Some(false), 1000)],
+                2,
+            ),
             Some("COM1"),
             2000,
         );
@@ -216,7 +239,13 @@ mod tests {
         assert!(app_scope.text.contains("应用级") && app_scope.text.contains("读取配置"));
 
         let cur = snap(vec![], vec![], 4);
-        assert_eq!(accept_activity_snapshot(Some(cur.clone()), snap(vec![], vec![], 2)).revision, 4);
-        assert_eq!(accept_activity_snapshot(Some(cur), snap(vec![], vec![], 5)).revision, 5);
+        assert_eq!(
+            accept_activity_snapshot(Some(cur.clone()), snap(vec![], vec![], 2)).revision,
+            4
+        );
+        assert_eq!(
+            accept_activity_snapshot(Some(cur), snap(vec![], vec![], 5)).revision,
+            5
+        );
     }
 }

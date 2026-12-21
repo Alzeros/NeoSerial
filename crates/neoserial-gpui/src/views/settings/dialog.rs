@@ -2,8 +2,8 @@ use super::ui::*;
 use super::*;
 use crate::components::motion::{lerp_hsla, state_spring, with_page_enter};
 use crate::components::{
-    ContextMenuState, EditMenuTarget, NeoSelect, NeoSelectEvent, NeoSelectOption, edit_menu_items,
-    exec_edit_menu_action, render_context_menu,
+    edit_menu_items, exec_edit_menu_action, render_context_menu, ContextMenuState, EditMenuTarget,
+    NeoSelect, NeoSelectEvent, NeoSelectOption,
 };
 use crate::views::data_processing::controls::{ENCODINGS, SMS_ENCODINGS};
 use gpui_kit::component::slider::{SliderEvent, SliderState};
@@ -111,7 +111,10 @@ fn font_options(presets: &[(&str, &str)], current_key: &str) -> Vec<NeoSelectOpt
         .iter()
         .map(|&(v, l)| NeoSelectOption::simple(v, l))
         .collect();
-    if !presets.iter().any(|(v, _)| v.eq_ignore_ascii_case(current_key)) {
+    if !presets
+        .iter()
+        .any(|(v, _)| v.eq_ignore_ascii_case(current_key))
+    {
         opts.push(NeoSelectOption::simple(current_key, current_key));
     }
     opts
@@ -429,7 +432,9 @@ impl SettingsDialog {
             NeoSelect::new(
                 "sel-sms-vp",
                 validity_options(init_vp),
-                init_vp.map(|n| n.to_string()).unwrap_or_else(|| "none".into()),
+                init_vp
+                    .map(|n| n.to_string())
+                    .unwrap_or_else(|| "none".into()),
             )
             .min_width(px(160.0))
             .fill_width()
@@ -697,9 +702,7 @@ impl SettingsDialog {
         }
         self.exit_armed = true;
         self._exit_timer = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_secs(3))
-                .await;
+            cx.background_executor().timer(Duration::from_secs(3)).await;
             let _ = this.update(cx, |s, cx| {
                 s.exit_armed = false;
                 cx.notify();
@@ -996,18 +999,15 @@ impl Render for SettingsDialog {
                 }
             }))
             .child(
-                NeoTitleBar::new()
-                    .h(px(32.))
-                    .compact_controls()
-                    .left_drag(
-                        div()
-                            .flex()
-                            .items_center()
-                            .text_size(px(13.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(muted)
-                            .child("设置"),
-                    ),
+                NeoTitleBar::new().h(px(32.)).compact_controls().left_drag(
+                    div()
+                        .flex()
+                        .items_center()
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(muted)
+                        .child("设置"),
+                ),
             )
             .child(
                 div()

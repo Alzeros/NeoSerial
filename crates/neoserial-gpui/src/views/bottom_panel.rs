@@ -9,10 +9,10 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::gpui::{
-    Animation, AnimationExt as _, AppContext as _, Context, CursorStyle, Entity, EventEmitter,
-    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render, SharedString,
-    SpringAnimation, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window,
-    deferred, div, prelude::FluentBuilder as _, px, relative,
+    deferred, div, prelude::FluentBuilder as _, px, relative, Animation, AnimationExt as _,
+    AppContext as _, Context, CursorStyle, Entity, EventEmitter, InteractiveElement as _,
+    IntoElement, MouseButton, ParentElement as _, Render, SharedString, SpringAnimation,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window,
 };
 use neoserial_core::config::settings::{DisplayMode, LineEnding, TextEncoding, UiSettings};
 use neoserial_core::services::logging::LoggingStatus;
@@ -20,14 +20,14 @@ use neoserial_core::services::send::FileSendProgress;
 
 use crate::app_hub::GlobalAppHub;
 use crate::components::motion::{
-    DUR_COLLAPSE, PopoverAnchor, SPRING_SMOOTH, animated_chevron, ease_out_quad, lerp_hsla,
-    state_spring, with_popover_enter,
+    animated_chevron, ease_out_quad, lerp_hsla, state_spring, with_popover_enter, PopoverAnchor,
+    DUR_COLLAPSE, SPRING_SMOOTH,
 };
 use crate::components::neo_ui::{
     neo_switch_track, primary_solid_btn, send_mode_chip, tool_btn, tool_sep,
 };
 use crate::components::{
-    ContextMenuState, exec_input_edit_action, input_edit_menu_items, render_context_menu,
+    exec_input_edit_action, input_edit_menu_items, render_context_menu, ContextMenuState,
 };
 use crate::theme::{NeoPalette, NeoThemeState};
 use gpui_kit::gpui::{Focusable as _, ScrollHandle};
@@ -141,13 +141,13 @@ impl BottomPanel {
             connected: false,
             current_port: None,
             paused: false,
-            display_mode: ui.display_mode.clone(),
+            display_mode: ui.display_mode,
             hex_send: false,
-            line_ending: ui.line_ending.clone(),
+            line_ending: ui.line_ending,
             show_timestamp: ui.show_timestamp,
             show_line_index: ui.show_line_index,
             log_send: ui.log_send,
-            text_encoding: ui.text_encoding.clone(),
+            text_encoding: ui.text_encoding,
             options_open: false,
             options_dismissed_in_capture: false,
             context_menu: None,
@@ -723,7 +723,7 @@ impl Render for BottomPanel {
                                                         };
                                                         cx.emit(
                                                             BottomPanelEvent::ToggleDisplayMode(
-                                                                this.display_mode.clone(),
+                                                                this.display_mode,
                                                             ),
                                                         );
                                                         cx.notify();
@@ -766,7 +766,7 @@ impl Render for BottomPanel {
                                                         };
                                                         cx.emit(
                                                             BottomPanelEvent::ToggleLineEnding(
-                                                                this.line_ending.clone(),
+                                                                this.line_ending,
                                                             ),
                                                         );
                                                         cx.notify();
@@ -810,16 +810,24 @@ impl Render for BottomPanel {
                                     .min_w_0()
                                     .on_mouse_down(
                                         MouseButton::Right,
-                                        cx.listener(|this, ev: &gpui_kit::gpui::MouseDownEvent, window, cx| {
-                                            let fh = this.input_state.read(cx).focus_handle(cx);
-                                            window.focus(&fh, cx);
-                                            this.context_menu = Some(ContextMenuState {
-                                                anchor: ev.position,
-                                                items: input_edit_menu_items(&this.input_state, cx),
-                                            });
-                                            cx.stop_propagation();
-                                            cx.notify();
-                                        }),
+                                        cx.listener(
+                                            |this,
+                                             ev: &gpui_kit::gpui::MouseDownEvent,
+                                             window,
+                                             cx| {
+                                                let fh = this.input_state.read(cx).focus_handle(cx);
+                                                window.focus(&fh, cx);
+                                                this.context_menu = Some(ContextMenuState {
+                                                    anchor: ev.position,
+                                                    items: input_edit_menu_items(
+                                                        &this.input_state,
+                                                        cx,
+                                                    ),
+                                                });
+                                                cx.stop_propagation();
+                                                cx.notify();
+                                            },
+                                        ),
                                     )
                                     .child(
                                         Input::new(&self.input_state)
@@ -859,7 +867,7 @@ impl Render for BottomPanel {
                                                             };
                                                             cx.emit(
                                                                 BottomPanelEvent::ToggleLineEnding(
-                                                                    this.line_ending.clone(),
+                                                                    this.line_ending,
                                                                 ),
                                                             );
                                                             cx.notify();
@@ -1069,8 +1077,8 @@ impl Render for BottomPanel {
                                                 ),
                                         )
                                         .child({
-                                            let log_err =
-                                                self.logging_error.is_some() && !self.logging_active;
+                                            let log_err = self.logging_error.is_some()
+                                                && !self.logging_active;
                                             div()
                                                 .id("bp-log-toggle")
                                                 .flex()
@@ -1179,9 +1187,7 @@ impl Render for BottomPanel {
                                         .with_spring(
                                             "bp-extra-accent-spring",
                                             state_spring(extra_open),
-                                            move |el, t| {
-                                                el.bg(lerp_hsla(accent_off, accent_on, t))
-                                            },
+                                            move |el, t| el.bg(lerp_hsla(accent_off, accent_on, t)),
                                         ),
                                 )
                                 .child(animated_chevron(

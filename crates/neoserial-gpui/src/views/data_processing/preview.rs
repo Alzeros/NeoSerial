@@ -242,7 +242,13 @@ impl DataPanel {
                     .text_size(px(12.))
                     .text_color(p.error)
                     .child(neo_icon("icons/triangle-alert.svg", 13.0, p.error))
-                    .child(div().flex_1().min_w_0().truncate().child(err.message.clone())),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(err.message.clone()),
+                    ),
             );
         }
 
@@ -300,7 +306,8 @@ impl DataPanel {
                     let start = (a * 3).min(f.hex.len());
                     let end = (b * 3).saturating_sub(1).min(f.hex.len());
                     if start < end {
-                        row = row.child(div().text_color(color).child(f.hex[start..end].to_string()));
+                        row =
+                            row.child(div().text_color(color).child(f.hex[start..end].to_string()));
                     }
                 }
                 row.when(truncated, |el| {
@@ -335,7 +342,11 @@ impl DataPanel {
             Some((p.warning, "已过期 · 配置已改,请重新生成".to_string()))
         } else if built.is_some() {
             let shown_limit = if self.data_text { 128 } else { 64 };
-            let shown_total = if self.data_text { data_len } else { total_bytes };
+            let shown_total = if self.data_text {
+                data_len
+            } else {
+                total_bytes
+            };
             let txt = if truncated {
                 format!("仅预览 {shown_limit} / {shown_total} 字节")
             } else if self.data_text {
@@ -579,10 +590,9 @@ impl DataPanel {
                                     .h(px(16.))
                                     .rounded(px(8.))
                                     .opacity(0.)
-                                    .group_hover(
-                                        SharedString::from(format!("tpl-{i}")),
-                                        |s| s.opacity(1.),
-                                    )
+                                    .group_hover(SharedString::from(format!("tpl-{i}")), |s| {
+                                        s.opacity(1.)
+                                    })
                                     .cursor(CursorStyle::PointingHand)
                                     .hover(|s| s.bg(p.error).text_color(gpui_kit::gpui::white()))
                                     .on_mouse_down(
@@ -861,17 +871,15 @@ impl DataPanel {
                         .encoding
                         .map(neoserial_core::dataproc::codec_tool::encoding_label)
                         .unwrap_or("UTF-8");
-                    Some(format!("填入发送框时使用原始 {lbl} Hex 字节，保留编码与控制字符。"))
+                    Some(format!(
+                        "填入发送框时使用原始 {lbl} Hex 字节，保留编码与控制字符。"
+                    ))
                 }
             } else {
                 None
             }
         });
-        let feedback = self
-            .notice
-            .as_ref()
-            .and_then(|r| r.as_ref().ok())
-            .cloned();
+        let feedback = self.notice.as_ref().and_then(|r| r.as_ref().ok()).cloned();
 
         div()
             .flex()
@@ -893,7 +901,11 @@ impl DataPanel {
                     .gap(px(6.))
                     .child(dp_tool_btn(
                         "dp-copy",
-                        if is_copied { "已复制" } else { "复制结果" },
+                        if is_copied {
+                            "已复制"
+                        } else {
+                            "复制结果"
+                        },
                         Some(if is_copied {
                             "icons/check.svg"
                         } else {
@@ -1052,13 +1064,21 @@ impl DataPanel {
                                 .font_family("Consolas")
                                 .text_size(px(12.))
                                 .text_color(p.foreground)
-                                .child(g.text.clone().or_else(|| g.data_hex.clone()).unwrap_or_default())
+                                .child(
+                                    g.text
+                                        .clone()
+                                        .or_else(|| g.data_hex.clone())
+                                        .unwrap_or_default(),
+                                )
                         } else {
-                            div().text_size(px(12.)).text_color(p.warning).child(format!(
-                                "缺少第 {} 段；冲突段 {}",
-                                numbers(&g.missing),
-                                numbers(&g.conflicts)
-                            ))
+                            div()
+                                .text_size(px(12.))
+                                .text_color(p.warning)
+                                .child(format!(
+                                    "缺少第 {} 段；冲突段 {}",
+                                    numbers(&g.missing),
+                                    numbers(&g.conflicts)
+                                ))
                         }),
                 );
             }
@@ -1255,7 +1275,11 @@ impl DataPanel {
                 div()
                     .text_size(px(12.))
                     .text_color(p.muted_foreground)
-                    .child(format!("{} · 共 {} 段 · SMS-SUBMIT", g.encoding.label(), g.parts.len())),
+                    .child(format!(
+                        "{} · 共 {} 段 · SMS-SUBMIT",
+                        g.encoding.label(),
+                        g.parts.len()
+                    )),
             );
         for (pi, part) in g.parts.iter().enumerate() {
             let pdu = part.pdu.clone();
@@ -1392,11 +1416,7 @@ impl DataPanel {
         };
         let copy_key: &'static str = if is_parse { "sms-report" } else { "sms-all" };
         let is_copied = can_copy && self.copied_key.as_deref() == Some(copy_key);
-        let feedback = self
-            .notice
-            .as_ref()
-            .and_then(|r| r.as_ref().ok())
-            .cloned();
+        let feedback = self.notice.as_ref().and_then(|r| r.as_ref().ok()).cloned();
 
         div()
             .flex()
@@ -1441,10 +1461,7 @@ impl Render for DataPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let hub = self.hub.read(cx);
         let ui = &hub.settings.ui;
-        let visible_tools: Vec<Tool> = Tool::ALL
-            .into_iter()
-            .filter(|t| t.visible(ui))
-            .collect();
+        let visible_tools: Vec<Tool> = Tool::ALL.into_iter().filter(|t| t.visible(ui)).collect();
         let visible = self.current.visible(ui);
         let p = NeoThemeState::global(cx).palette.clone();
         let menu_snap = self.context_menu.clone();

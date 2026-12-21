@@ -1,15 +1,12 @@
 //! 对应原 `ConnectionButton.svelte`：连接 / 断开 + 自动重连分裂按钮。
 
 use gpui_kit::gpui::{
-    AnimationExt as _, Context, CursorStyle, EventEmitter, FocusHandle, InteractiveElement as _,
-    IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled as _, Window, deferred, div,
-    prelude::FluentBuilder as _, px,
+    deferred, div, prelude::FluentBuilder as _, px, AnimationExt as _, Context, CursorStyle,
+    EventEmitter, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
+    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window,
 };
 
-use super::motion::{
-    PopoverAnchor, animated_chevron, lerp_hsla, state_spring, with_popover_enter,
-};
+use super::motion::{animated_chevron, lerp_hsla, state_spring, with_popover_enter, PopoverAnchor};
 use crate::theme::NeoThemeState;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

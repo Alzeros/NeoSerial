@@ -114,9 +114,7 @@ impl Drop for ComStaGuard {
 }
 
 #[cfg(windows)]
-fn resolve_initial_shell_item(
-    dir: Option<&Path>,
-) -> Option<windows::Win32::UI::Shell::IShellItem> {
+fn resolve_initial_shell_item(dir: Option<&Path>) -> Option<windows::Win32::UI::Shell::IShellItem> {
     use windows::core::HSTRING;
     use windows::Win32::UI::Shell::{IShellItem, SHCreateItemFromParsingName};
 
@@ -159,7 +157,7 @@ fn build_filter_specs(
 
 #[cfg(windows)]
 fn run_open_dialog(request: &OpenFileRequest) -> Result<Option<PathBuf>, String> {
-    use windows::core::{HSTRING, HRESULT};
+    use windows::core::{HRESULT, HSTRING};
     use windows::Win32::Foundation::ERROR_CANCELLED;
     use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL};
     use windows::Win32::UI::Shell::{
@@ -206,7 +204,7 @@ fn run_open_dialog(request: &OpenFileRequest) -> Result<Option<PathBuf>, String>
 
 #[cfg(windows)]
 fn run_save_dialog(request: &SaveFileRequest) -> Result<Option<PathBuf>, String> {
-    use windows::core::{HSTRING, HRESULT};
+    use windows::core::{HRESULT, HSTRING};
     use windows::Win32::Foundation::ERROR_CANCELLED;
     use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL};
     use windows::Win32::UI::Shell::{

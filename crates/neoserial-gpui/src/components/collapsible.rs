@@ -1,15 +1,16 @@
 //! 对应原 `Collapsible.svelte` 与 `SettingsGroup.svelte`：折叠区块与设置分组容器。
 
 use gpui_kit::gpui::{
-    AnyElement, App, CursorStyle, ElementId, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, RenderOnce, SharedString, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    div, prelude::FluentBuilder as _, px, AnyElement, App, CursorStyle, ElementId,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, RenderOnce,
+    SharedString, Styled as _, Window,
 };
 
 use crate::theme::NeoThemeState;
 
 /// 受控折叠区块（标题栏 + 箭头 + 徽章 + 可折叠内容）。
 #[derive(IntoElement)]
+#[allow(clippy::type_complexity)]
 pub struct CollapsibleSection {
     id: ElementId,
     title: SharedString,
@@ -110,7 +111,14 @@ impl RenderOnce for CollapsibleSection {
                     }),
             )
             .when(open, |el| {
-                el.child(div().p_2().flex().flex_col().gap_2().children(self.children))
+                el.child(
+                    div()
+                        .p_2()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .children(self.children),
+                )
             })
     }
 }

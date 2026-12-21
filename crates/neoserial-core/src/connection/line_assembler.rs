@@ -7,7 +7,9 @@ pub struct LineAssembler {
 
 impl LineAssembler {
     pub fn new() -> Self {
-        LineAssembler { pending: Vec::new() }
+        LineAssembler {
+            pending: Vec::new(),
+        }
     }
 
     /// 喂入一段字节，返回本次切出的完整行列表（每行不含换行符）。
@@ -82,6 +84,12 @@ impl LineAssembler {
     }
 }
 
+impl Default for LineAssembler {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -105,7 +113,10 @@ mod tests {
         // → \r(i=9) 后跟 \n  → \r\n 换行 → "CFUN=1,1"
         // → \r(i=2) 后跟 \n  → \r\n 换行 → "OK"
         let l2 = a.feed(b"CFUN=1,1\r\nOK\r\n");
-        assert_eq!(l2, vec![b"AT+".to_vec(), b"CFUN=1,1".to_vec(), b"OK".to_vec()]);
+        assert_eq!(
+            l2,
+            vec![b"AT+".to_vec(), b"CFUN=1,1".to_vec(), b"OK".to_vec()]
+        );
     }
 
     #[test]
@@ -256,7 +267,11 @@ mod tests {
         };
 
         // 测试有效性：足够多的行与残尾场景
-        assert!(new_lines.len() > 100, "随机流应切出足量行,实际 {}", new_lines.len());
+        assert!(
+            new_lines.len() > 100,
+            "随机流应切出足量行,实际 {}",
+            new_lines.len()
+        );
         assert_eq!(new_lines, ref_lines, "切出行必须与参考实现逐行一致");
         assert_eq!(new_tail, ref_tail, "flush 残尾必须与参考实现一致");
     }

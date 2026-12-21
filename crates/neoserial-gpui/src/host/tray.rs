@@ -344,11 +344,11 @@ unsafe extern "system" fn tray_wnd_proc(
     lparam: windows::Win32::Foundation::LPARAM,
 ) -> windows::Win32::Foundation::LRESULT {
     use windows::Win32::Foundation::LRESULT;
-    use windows::Win32::UI::Shell::{NIN_BALLOONUSERCLICK, Shell_NotifyIconW, NIM_DELETE};
+    use windows::Win32::UI::Shell::{Shell_NotifyIconW, NIM_DELETE, NIN_BALLOONUSERCLICK};
     use windows::Win32::UI::WindowsAndMessaging::{
-        CREATESTRUCTW, DefWindowProcW, DestroyIcon, DestroyWindow, GetWindowLongPtrW,
-        PostQuitMessage, SetWindowLongPtrW, GWLP_USERDATA, WM_CONTEXTMENU, WM_LBUTTONUP,
-        WM_NCCREATE, WM_NCDESTROY, WM_RBUTTONUP,
+        DefWindowProcW, DestroyIcon, DestroyWindow, GetWindowLongPtrW, PostQuitMessage,
+        SetWindowLongPtrW, CREATESTRUCTW, GWLP_USERDATA, WM_CONTEXTMENU, WM_LBUTTONUP, WM_NCCREATE,
+        WM_NCDESTROY, WM_RBUTTONUP,
     };
 
     if msg == WM_NCCREATE {
@@ -380,8 +380,8 @@ unsafe extern "system" fn tray_wnd_proc(
         }
         WM_TRAY_QUIT => {
             if ctx.added {
-                let mut nid = make_base_nid(hwnd);
-                let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &mut nid) };
+                let nid = make_base_nid(hwnd);
+                let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &nid) };
                 ctx.added = false;
             }
             let _ = unsafe { DestroyWindow(hwnd) };
@@ -403,8 +403,8 @@ unsafe extern "system" fn tray_wnd_proc(
         }
         WM_NCDESTROY => {
             if ctx.added {
-                let mut nid = make_base_nid(hwnd);
-                let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &mut nid) };
+                let nid = make_base_nid(hwnd);
+                let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &nid) };
                 ctx.added = false;
             }
             if ctx.owns_icon && !ctx.icon.0.is_null() {
@@ -469,15 +469,15 @@ fn sync_tray_icon(
         nid.hIcon = ctx.icon;
         copy_wide_truncated(&tooltip, &mut nid.szTip);
         if !ctx.added || force_add {
-            if unsafe { Shell_NotifyIconW(NIM_ADD, &mut nid) }.as_bool() {
+            if unsafe { Shell_NotifyIconW(NIM_ADD, &nid) }.as_bool() {
                 ctx.added = true;
             }
         } else {
-            let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &mut nid) };
+            let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid) };
         }
     } else if ctx.added {
-        let mut nid = make_base_nid(hwnd);
-        let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &mut nid) };
+        let nid = make_base_nid(hwnd);
+        let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &nid) };
         ctx.added = false;
     }
 }
@@ -502,7 +502,7 @@ fn show_pending_balloon(hwnd: windows::Win32::Foundation::HWND, ctx: &mut TrayWi
     nid.dwInfoFlags = NIIF_INFO;
     copy_wide_truncated(&title, &mut nid.szInfoTitle);
     copy_wide_truncated(&body, &mut nid.szInfo);
-    let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &mut nid) };
+    let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid) };
 }
 
 #[cfg(windows)]
@@ -532,9 +532,7 @@ fn show_context_menu(hwnd: windows::Win32::Foundation::HWND, ctx: &TrayWindowCon
         let _ = unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, None) };
         for (idx, entry) in entries.iter().enumerate() {
             let label = HSTRING::from(&entry.text);
-            let _ = unsafe {
-                AppendMenuW(menu, MF_STRING, (CMD_PORT_BASE as usize) + idx, &label)
-            };
+            let _ = unsafe { AppendMenuW(menu, MF_STRING, (CMD_PORT_BASE as usize) + idx, &label) };
         }
     }
 

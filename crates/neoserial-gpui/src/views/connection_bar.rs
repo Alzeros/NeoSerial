@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::gpui::{
-    AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Styled as _, Subscription, Task, Window, div, px,
+    div, px, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Styled as _, Subscription, Task, Window,
 };
 use neoserial_core::config::settings::{DataBits, FlowControl, Parity, Settings, StopBits};
 use neoserial_core::services::auto_connect::{AutoConnectBinding, AutoConnectParams};
@@ -31,7 +31,10 @@ pub struct SelectedSerialParams {
 
 #[derive(Clone, Debug)]
 pub enum ConnectionBarEvent {
-    Error { title: String, detail: String },
+    Error {
+        title: String,
+        detail: String,
+    },
     Notice(String),
     BaudAddRequested,
     ParamsChanged,
@@ -133,16 +136,25 @@ impl ConnectionBar {
         let conn_button = cx.new(|_| ConnectionButton::new());
 
         let mut subs = Vec::new();
-        subs.push(cx.subscribe(&port_select, |_this, _, ev: &NeoSelectEvent, cx| {
-            if matches!(ev, NeoSelectEvent::Selected(_)) {
-                cx.emit(ConnectionBarEvent::ParamsChanged);
-            }
-        }));
-        subs.push(cx.subscribe(&baud_select, |_this, _, ev: &NeoSelectEvent, cx| match ev {
-            NeoSelectEvent::FooterClicked => cx.emit(ConnectionBarEvent::BaudAddRequested),
-            NeoSelectEvent::Selected(_) => cx.emit(ConnectionBarEvent::ParamsChanged),
-        }));
-        for sel in [&data_bits_select, &parity_select, &stop_bits_select, &flow_select] {
+        subs.push(
+            cx.subscribe(&port_select, |_this, _, ev: &NeoSelectEvent, cx| {
+                if matches!(ev, NeoSelectEvent::Selected(_)) {
+                    cx.emit(ConnectionBarEvent::ParamsChanged);
+                }
+            }),
+        );
+        subs.push(
+            cx.subscribe(&baud_select, |_this, _, ev: &NeoSelectEvent, cx| match ev {
+                NeoSelectEvent::FooterClicked => cx.emit(ConnectionBarEvent::BaudAddRequested),
+                NeoSelectEvent::Selected(_) => cx.emit(ConnectionBarEvent::ParamsChanged),
+            }),
+        );
+        for sel in [
+            &data_bits_select,
+            &parity_select,
+            &stop_bits_select,
+            &flow_select,
+        ] {
             subs.push(cx.subscribe(sel, |_this, _, ev: &NeoSelectEvent, cx| {
                 if matches!(ev, NeoSelectEvent::Selected(_)) {
                     cx.emit(ConnectionBarEvent::ParamsChanged);
@@ -160,36 +172,32 @@ impl ConnectionBar {
         ));
 
         // 后台 2s 热插拔串口枚举轮询（运行在 Tokio 阻塞线程池，绝不阻塞 GPUI 渲染）
-        let poll_task = cx.spawn(async move |this, cx| {
-            loop {
-                let (should_poll, core) = match this.read_with(cx, |bar, cx| {
-                    let poll = should_poll_ports(bar.connected, &bar.ports);
-                    let core = Arc::clone(&cx.global::<GlobalAppHub>().0.read(cx).core);
-                    (poll, core)
-                }) {
-                    Ok(v) => v,
-                    Err(_) => break,
-                };
+        let poll_task = cx.spawn(async move |this, cx| loop {
+            let (should_poll, core) = match this.read_with(cx, |bar, cx| {
+                let poll = should_poll_ports(bar.connected, &bar.ports);
+                let core = Arc::clone(&cx.global::<GlobalAppHub>().0.read(cx).core);
+                (poll, core)
+            }) {
+                Ok(v) => v,
+                Err(_) => break,
+            };
 
-                if should_poll {
-                    let list = core
-                        .runtime
-                        .spawn_blocking(neoserial_core::services::connection::list_ports_inner)
-                        .await
-                        .unwrap_or_default();
-                    let normalized = normalize_ports(&list);
-                    let ok = this.update(cx, |bar, cx| {
-                        bar.apply_ports(normalized, cx);
-                        bar.maybe_attempt_auto_connect(cx);
-                    });
-                    if ok.is_err() {
-                        break;
-                    }
+            if should_poll {
+                let list = core
+                    .runtime
+                    .spawn_blocking(neoserial_core::services::connection::list_ports_inner)
+                    .await
+                    .unwrap_or_default();
+                let normalized = normalize_ports(&list);
+                let ok = this.update(cx, |bar, cx| {
+                    bar.apply_ports(normalized, cx);
+                    bar.maybe_attempt_auto_connect(cx);
+                });
+                if ok.is_err() {
+                    break;
                 }
-                cx.background_executor()
-                    .timer(Duration::from_secs(2))
-                    .await;
             }
+            cx.background_executor().timer(Duration::from_secs(2)).await;
         });
 
         let mut bar = Self {
@@ -307,12 +315,15 @@ impl ConnectionBar {
         if let Some(ref b) = binding {
             self.port_select
                 .update(cx, |s, cx| s.set_selected(b.params.port.clone(), cx));
-            self.baud_select
-                .update(cx, |s, cx| s.set_selected(b.params.baud_rate.to_string(), cx));
-            self.data_bits_select
-                .update(cx, |s, cx| s.set_selected(format!("{:?}", b.params.data_bits), cx));
-            self.parity_select
-                .update(cx, |s, cx| s.set_selected(format!("{:?}", b.params.parity), cx));
+            self.baud_select.update(cx, |s, cx| {
+                s.set_selected(b.params.baud_rate.to_string(), cx)
+            });
+            self.data_bits_select.update(cx, |s, cx| {
+                s.set_selected(format!("{:?}", b.params.data_bits), cx)
+            });
+            self.parity_select.update(cx, |s, cx| {
+                s.set_selected(format!("{:?}", b.params.parity), cx)
+            });
             self.stop_bits_select.update(cx, |s, cx| {
                 s.set_selected(if b.params.stop_bits == 2 { "2" } else { "1" }, cx)
             });
@@ -520,8 +531,9 @@ impl ConnectionBar {
                         title: "无法开启自动重连".into(),
                         detail: err,
                     });
-                    self.conn_button
-                        .update(cx, |b, cx| b.set_state(ConnectionVisualState::Disconnected, false, cx));
+                    self.conn_button.update(cx, |b, cx| {
+                        b.set_state(ConnectionVisualState::Disconnected, false, cx)
+                    });
                     return;
                 }
             }

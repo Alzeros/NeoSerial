@@ -7,10 +7,10 @@ use tokio::time::timeout;
 use crate::buffer::log_line::{Dir, LogLine};
 use crate::buffer::rx_history::RxHistory;
 use crate::config::command_index::{CommandParameter, ManualDocument, MergedEntry};
-use crate::connection::{ConnectingGuard, SerialParams, WriteCommand, spawn_connection};
+use crate::connection::{spawn_connection, ConnectingGuard, SerialParams, WriteCommand};
 use crate::events::{GlobalEvent, WindowEvent};
 use crate::services::send::emit_tx_line;
-use crate::util::codec::{LineEnding, ascii_to_bytes, hex_to_bytes};
+use crate::util::codec::{ascii_to_bytes, hex_to_bytes, LineEnding};
 
 use super::registry::ConnInfo;
 use super::state::McpShared;
@@ -29,7 +29,10 @@ pub struct ErrorResp {
 
 impl ErrorResp {
     pub fn new(msg: impl Into<String>) -> Self {
-        ErrorResp { ok: false, error: msg.into() }
+        ErrorResp {
+            ok: false,
+            error: msg.into(),
+        }
     }
 }
 
@@ -60,18 +63,24 @@ pub struct ConnectReq {
     pub port: String,
     pub baud_rate: u32,
     #[serde(default = "default_data_bits")]
-    pub data_bits: String,   // "Five".."Eight"
+    pub data_bits: String, // "Five".."Eight"
     #[serde(default = "default_none_str")]
-    pub parity: String,     // "None"|"Odd"|"Even"
+    pub parity: String, // "None"|"Odd"|"Even"
     #[serde(default = "default_stop_bits")]
-    pub stop_bits: u8,       // 1|2
+    pub stop_bits: u8, // 1|2
     #[serde(default = "default_none_str")]
     pub flow_control: String, // "None"|"Software"|"Hardware"
 }
 
-fn default_data_bits() -> String { "Eight".into() }
-fn default_none_str() -> String { "None".into() }
-fn default_stop_bits() -> u8 { 1 }
+fn default_data_bits() -> String {
+    "Eight".into()
+}
+fn default_none_str() -> String {
+    "None".into()
+}
+fn default_stop_bits() -> u8 {
+    1
+}
 
 #[derive(Serialize)]
 pub struct ConnectResp {
@@ -110,7 +119,10 @@ pub fn disconnect(shared: &McpShared, req: DisconnectReq) -> Result<(), String> 
         let removed = conns.remove(&req.port);
         let snap = conns
             .values()
-            .map(|h| ConnInfo { com: h.port.clone(), baud: h.baud })
+            .map(|h| ConnInfo {
+                com: h.port.clone(),
+                baud: h.baud,
+            })
             .collect();
         (removed, snap)
     };
@@ -126,7 +138,9 @@ pub fn disconnect(shared: &McpShared, req: DisconnectReq) -> Result<(), String> 
     }
     if let Some(handle) = handle {
         let _ = handle.write_tx.send(WriteCommand::Close);
-        handle.running.store(false, std::sync::atomic::Ordering::SeqCst);
+        handle
+            .running
+            .store(false, std::sync::atomic::Ordering::SeqCst);
         if let Ok(e) = handle.exit.0.lock() {
             if !*e {
                 let _ = handle
@@ -170,14 +184,22 @@ pub fn connect(shared: &McpShared, req: ConnectReq) -> Result<ConnectResp, Error
     // check→占位 持锁(原子),阻塞的 spawn 放锁外——否则打开一个坏端口期间,
     // 全局 connections 锁被独占,其它已连端口的 send/disconnect/get_status 全被挡住。
     let guard = {
-        let mut conns = shared.connections.lock().map_err(|e| ErrorResp::new(e.to_string()))?;
+        let mut conns = shared
+            .connections
+            .lock()
+            .map_err(|e| ErrorResp::new(e.to_string()))?;
         if let Some(existing) = conns.get(&req.port) {
             // 僵尸:running=false → remove 重建(不直接返回 ok,否则操作的是死连接)
             if !existing.running.load(std::sync::atomic::Ordering::SeqCst) {
                 conns.remove(&req.port);
             } else {
                 // 复用:port 已连且仍存活 → 不重建。GUI 连的 agent 能操作,反之亦然。
-                let owner = if existing.window_label.read().map(|l| crate::connection::is_detached_label(&l)).unwrap_or(true) {
+                let owner = if existing
+                    .window_label
+                    .read()
+                    .map(|l| crate::connection::is_detached_label(&l))
+                    .unwrap_or(true)
+                {
                     "agent"
                 } else {
                     "gui"
@@ -206,7 +228,12 @@ pub fn connect(shared: &McpShared, req: ConnectReq) -> Result<ConnectResp, Error
         // 占位守 TOCTOU:另一个 connect(GUI 或本工具并发调用)在途时挡回,不二次 spawn。
         match ConnectingGuard::acquire(&shared.connecting, &req.port) {
             Some(g) => g,
-            None => return Err(ErrorResp::new(format!("端口 {} 正在连接中,请稍后重试", req.port))),
+            None => {
+                return Err(ErrorResp::new(format!(
+                    "端口 {} 正在连接中,请稍后重试",
+                    req.port
+                )))
+            }
         }
     }; // conns 锁在此释放
     let params = SerialParams {
@@ -241,18 +268,26 @@ pub fn connect(shared: &McpShared, req: ConnectReq) -> Result<ConnectResp, Error
                 || lower.contains("accessdenied")
                 || lower.contains("permission");
             if port_busy {
-                return Err(ErrorResp::new("端口被占用,可能上次连接未完全释放,请稍后重试"));
+                return Err(ErrorResp::new(
+                    "端口被占用,可能上次连接未完全释放,请稍后重试",
+                ));
             } else {
                 return Err(ErrorResp::new(e));
             }
         }
     };
     let snapshot: Vec<ConnInfo> = {
-        let mut conns = shared.connections.lock().map_err(|e| ErrorResp::new(e.to_string()))?;
+        let mut conns = shared
+            .connections
+            .lock()
+            .map_err(|e| ErrorResp::new(e.to_string()))?;
         conns.insert(req.port.clone(), handle);
         conns
             .values()
-            .map(|h| ConnInfo { com: h.port.clone(), baud: h.baud })
+            .map(|h| ConnInfo {
+                com: h.port.clone(),
+                baud: h.baud,
+            })
             .collect()
     };
     drop(guard);
@@ -260,7 +295,13 @@ pub fn connect(shared: &McpShared, req: ConnectReq) -> Result<ConnectResp, Error
         let _ = reg.update_connections(snapshot);
     }
     core.emit_global(GlobalEvent::McpConnectionsChanged);
-    Ok(ConnectResp { ok: true, mode: Some(mode), reused: false, baud: req.baud_rate, owner: None })
+    Ok(ConnectResp {
+        ok: true,
+        mode: Some(mode),
+        reused: false,
+        baud: req.baud_rate,
+        owner: None,
+    })
 }
 
 // 枚举型字串参数:大小写不敏感,不认识的值直接报错。rmcp 不按 schema 校验入参,旧实现对
@@ -274,7 +315,10 @@ fn parse_data_bits(s: &str) -> Result<crate::config::settings::DataBits, String>
         "six" | "6" => Ok(DataBits::Six),
         "seven" | "7" => Ok(DataBits::Seven),
         "eight" | "8" => Ok(DataBits::Eight),
-        _ => Err(format!("data_bits 取值须为 Five|Six|Seven|Eight,收到 \"{}\"", s)),
+        _ => Err(format!(
+            "data_bits 取值须为 Five|Six|Seven|Eight,收到 \"{}\"",
+            s
+        )),
     }
 }
 fn parse_parity(s: &str) -> Result<crate::config::settings::Parity, String> {
@@ -300,7 +344,10 @@ fn parse_flow_control(s: &str) -> Result<crate::config::settings::FlowControl, S
         "none" => Ok(FlowControl::None),
         "software" => Ok(FlowControl::Software),
         "hardware" => Ok(FlowControl::Hardware),
-        _ => Err(format!("flow_control 取值须为 None|Software|Hardware,收到 \"{}\"", s)),
+        _ => Err(format!(
+            "flow_control 取值须为 None|Software|Hardware,收到 \"{}\"",
+            s
+        )),
     }
 }
 fn parse_line_ending(s: &str) -> Result<LineEnding, String> {
@@ -372,8 +419,8 @@ pub fn get_status(shared: &McpShared, req: StatusReq) -> StatusResp {
 pub struct SendReq {
     pub port: String,
     pub text: String,
-    pub ending: Option<String>,  // 默认 "Crlf"
-    pub is_hex: Option<bool>,    // 默认 false
+    pub ending: Option<String>, // 默认 "Crlf"
+    pub is_hex: Option<bool>,   // 默认 false
 }
 
 #[derive(Serialize)]
@@ -427,7 +474,11 @@ pub struct SendAndReadResp {
 
 /// 解析发送数据:text + ending + is_hex → Vec<u8>。
 /// 复用 commands/send.rs 的解析逻辑(ascii_to_bytes / hex_to_bytes / LineEnding)。
-fn parse_send_data(text: &str, ending: &Option<String>, is_hex: &Option<bool>) -> Result<Vec<u8>, String> {
+fn parse_send_data(
+    text: &str,
+    ending: &Option<String>,
+    is_hex: &Option<bool>,
+) -> Result<Vec<u8>, String> {
     let is_hex = is_hex.unwrap_or(false);
     let mut data = if is_hex {
         hex_to_bytes(text)?
@@ -445,15 +496,28 @@ fn parse_send_data(text: &str, ending: &Option<String>, is_hex: &Option<bool>) -
 /// 后续用返回的 Arc 直接调 rx_history 的方法,无需再锁 connections(避免长 await 持锁)。
 fn do_send(shared: &McpShared, port: &str, data: Vec<u8>) -> Result<(Arc<RxHistory>, u64), String> {
     let conn = shared.connections.lock().map_err(|e| e.to_string())?;
-    let handle = conn.get(port).ok_or_else(|| format!("端口 {} 未连接", port))?;
-    if !handle.running.load(std::sync::atomic::Ordering::SeqCst) || handle.rx_history.open_cursor().is_none() {
+    let handle = conn
+        .get(port)
+        .ok_or_else(|| format!("端口 {} 未连接", port))?;
+    if !handle.running.load(std::sync::atomic::Ordering::SeqCst)
+        || handle.rx_history.open_cursor().is_none()
+    {
         return Err(format!("端口 {} 未连接", port));
     }
     if let Some(core) = shared.core() {
-        emit_tx_line(core, &handle.rx_history, &handle.window_label, &handle.line_index, data.clone());
+        emit_tx_line(
+            core,
+            &handle.rx_history,
+            &handle.window_label,
+            &handle.line_index,
+            data.clone(),
+        );
     }
     let seq0 = handle.rx_history.latest_seq();
-    handle.write_tx.send(WriteCommand::SendSilent(data)).map_err(|e| format!("发送队列写入失败: {}", e))?;
+    handle
+        .write_tx
+        .send(WriteCommand::SendSilent(data))
+        .map_err(|e| format!("发送队列写入失败: {}", e))?;
     Ok((handle.rx_history.clone(), seq0))
 }
 
@@ -463,7 +527,10 @@ pub fn send(shared: &McpShared, req: SendReq) -> Result<SendResp, ErrorResp> {
         Err(e) => return Err(ErrorResp::new(e)),
     };
     match do_send(shared, &req.port, data) {
-        Ok(_) => Ok(SendResp { ok: true, sent: true }),
+        Ok(_) => Ok(SendResp {
+            ok: true,
+            sent: true,
+        }),
         Err(e) => Err(ErrorResp::new(e)),
     }
 }
@@ -501,8 +568,16 @@ impl HistoryLine {
     pub(super) fn from_record(seq: u64, dir: Dir, line: &LogLine, is_hex: bool) -> Self {
         Self {
             seq,
-            dir: match dir { Dir::Rx => "rx", Dir::Tx => "tx" }.into(),
-            text: if is_hex { line.hex() } else { line.ascii.clone() },
+            dir: match dir {
+                Dir::Rx => "rx",
+                Dir::Tx => "tx",
+            }
+            .into(),
+            text: if is_hex {
+                line.hex()
+            } else {
+                line.ascii.clone()
+            },
             ts: line.ts.clone(),
             ts_ms: line.ts_ms,
             index: line.line_index,
@@ -552,7 +627,12 @@ pub fn get_history_since(shared: &McpShared, req: GetHistorySinceReq) -> GetHist
             };
         }
     };
-    build_history_resp(&rx_history, req.seq, req.max_lines, req.is_hex.unwrap_or(false))
+    build_history_resp(
+        &rx_history,
+        req.seq,
+        req.max_lines,
+        req.is_hex.unwrap_or(false),
+    )
 }
 
 /// 从 history 读取并组装响应。与 McpShared / AppHandle 解耦,便于直接单测游标语义
@@ -565,18 +645,25 @@ fn build_history_resp(
 ) -> GetHistorySinceResp {
     let snap = rx_history.since_snapshot(req_seq);
     let latest = snap.latest_seq;
-    let dropped = snap.oldest_seq.is_some_and(|seq| seq > req_seq.saturating_add(1));
+    let dropped = snap
+        .oldest_seq
+        .is_some_and(|seq| seq > req_seq.saturating_add(1));
     let limit = max_lines.unwrap_or(usize::MAX);
     let truncated = snap.rows.len() > limit;
     let mut fill_idx = 0;
-    let lines: Vec<_> = snap.rows.into_iter().take(limit).map(|(seq, dir, line)| {
-        let mut row = HistoryLine::from_record(seq, dir, &line, is_hex);
-        if row.index == 0 {
-            fill_idx += 1;
-            row.index = fill_idx;
-        }
-        row
-    }).collect();
+    let lines: Vec<_> = snap
+        .rows
+        .into_iter()
+        .take(limit)
+        .map(|(seq, dir, line)| {
+            let mut row = HistoryLine::from_record(seq, dir, &line, is_hex);
+            if row.index == 0 {
+                fill_idx += 1;
+                row.index = fill_idx;
+            }
+            row
+        })
+        .collect();
     // 截断后游标只能推进到"实际返回的最后一行",不能返回全量最大序号:
     // 否则末行与 latest 之间那批行(agent 从没见过)会被游标跳过而永久丢失,
     // 且响应里没有任何线索能把游标退回去 —— 对话流出现无法察觉的空洞。
@@ -587,7 +674,13 @@ fn build_history_resp(
     } else {
         latest
     };
-    GetHistorySinceResp { ok: true, lines, latest_seq, truncated, dropped }
+    GetHistorySinceResp {
+        ok: true,
+        lines,
+        latest_seq,
+        truncated,
+        dropped,
+    }
 }
 
 // ============ send_and_read (async) ============
@@ -602,7 +695,13 @@ pub async fn send_and_read(
     let is_hex = req.is_hex.unwrap_or(false);
     let regex = req.regex.unwrap_or(false);
     let condition = match &req.expect {
-        Some(patterns) => Some(Condition::compile(patterns, req.timeout_ms, regex, req.case_sensitive.unwrap_or(true), is_hex)?),
+        Some(patterns) => Some(Condition::compile(
+            patterns,
+            req.timeout_ms,
+            regex,
+            req.case_sensitive.unwrap_or(true),
+            is_hex,
+        )?),
         None if regex => return Err(ErrorResp::new("regex=true 需要同时提供 expect")),
         None => None,
     };
@@ -610,17 +709,30 @@ pub async fn send_and_read(
     if ct.is_cancelled() {
         return Ok(SendAndReadResp {
             matched: condition.as_ref().map(|_| false),
-            cancelled: Some(true), retryable: Some(true),
+            cancelled: Some(true),
+            retryable: Some(true),
             error: Some("调用在发送前被取消:命令未发出,没有数据需要续读,可按需重发".into()),
             ..Default::default()
         });
     }
     let (history, seq0) = do_send(shared, &req.port, data).map_err(ErrorResp::new)?;
-    let mut resp = SendAndReadResp { ok: true, sent: true, seq0, seq1: seq0, ..Default::default() };
+    let mut resp = SendAndReadResp {
+        ok: true,
+        sent: true,
+        seq0,
+        seq1: seq0,
+        ..Default::default()
+    };
     if let Some(condition) = condition {
-        let outcome = condition.read(&history, seq0, &ct, |_, line| {
-            resp.responses.push(if is_hex { line.hex() } else { line.ascii.clone() });
-        }).await;
+        let outcome = condition
+            .read(&history, seq0, &ct, |_, line| {
+                resp.responses.push(if is_hex {
+                    line.hex()
+                } else {
+                    line.ascii.clone()
+                });
+            })
+            .await;
         resp.seq1 = outcome.seq1;
         resp.elapsed_ms = Some(outcome.elapsed_ms);
         resp.matched = Some(matches!(outcome.end, WaitEnd::Matched(_)));
@@ -635,7 +747,10 @@ pub async fn send_and_read(
                 resp.ok = false;
                 resp.disconnected = Some(true);
                 resp.retryable = Some(false);
-                resp.error = Some(format!("等待期间端口 {} 已断开，命令已入队，请勿重发", req.port));
+                resp.error = Some(format!(
+                    "等待期间端口 {} 已断开，命令已入队，请勿重发",
+                    req.port
+                ));
             }
         }
     } else {
@@ -650,7 +765,11 @@ pub async fn send_and_read(
             let before = resp.responses.len();
             for (_, dir, line) in snap.rows {
                 if dir == Dir::Rx {
-                    resp.responses.push(if is_hex { line.hex() } else { line.ascii.clone() });
+                    resp.responses.push(if is_hex {
+                        line.hex()
+                    } else {
+                        line.ascii.clone()
+                    });
                 }
             }
             cursor = snap.latest_seq;
@@ -748,8 +867,12 @@ pub fn send_file(
     ct: Option<&tokio_util::sync::CancellationToken>,
 ) -> Result<SendFileResp, ErrorResp> {
     let (write_tx, running) = {
-        let conns = shared.connections.lock().map_err(|e| ErrorResp::new(e.to_string()))?;
-        let handle = conns.get(&req.port)
+        let conns = shared
+            .connections
+            .lock()
+            .map_err(|e| ErrorResp::new(e.to_string()))?;
+        let handle = conns
+            .get(&req.port)
             .ok_or_else(|| ErrorResp::new(format!("端口 {} 未连接", req.port)))?;
         (handle.write_tx.clone(), handle.running.clone())
     };
@@ -799,10 +922,15 @@ pub struct StartLoggingResp {
 
 /// 开始存盘(全局,所有连接的收发都进同一文件)。传 path 新建/覆盖,不传用上次路径续写。
 /// 与 GUI 命令共用 start_logging_impl:默认目录创建、写失败回调、logging-changed 广播一处实现。
-pub fn start_logging(shared: &McpShared, req: StartLoggingReq) -> Result<StartLoggingResp, ErrorResp> {
-    let core = shared.core().ok_or_else(|| ErrorResp::new("无应用上下文,无法启动存盘"))?;
-    let path = crate::services::logging::start_logging_impl(core, req.path)
-        .map_err(ErrorResp::new)?;
+pub fn start_logging(
+    shared: &McpShared,
+    req: StartLoggingReq,
+) -> Result<StartLoggingResp, ErrorResp> {
+    let core = shared
+        .core()
+        .ok_or_else(|| ErrorResp::new("无应用上下文,无法启动存盘"))?;
+    let path =
+        crate::services::logging::start_logging_impl(core, req.path).map_err(ErrorResp::new)?;
     Ok(StartLoggingResp { ok: true, path })
 }
 
@@ -812,7 +940,9 @@ pub struct StopLoggingResp {
 }
 
 pub fn stop_logging(shared: &McpShared) -> Result<StopLoggingResp, ErrorResp> {
-    let core = shared.core().ok_or_else(|| ErrorResp::new("无应用上下文,无法停止存盘"))?;
+    let core = shared
+        .core()
+        .ok_or_else(|| ErrorResp::new("无应用上下文,无法停止存盘"))?;
     crate::services::logging::stop_logging_impl(core).map_err(ErrorResp::new)?;
     Ok(StopLoggingResp { ok: true })
 }
@@ -830,7 +960,9 @@ pub struct McpSequenceCommand {
     #[serde(default)]
     pub delay_ms: u32,
 }
-fn default_true() -> bool { true }
+fn default_true() -> bool {
+    true
+}
 
 #[derive(Deserialize)]
 pub struct SequenceRunReq {
@@ -844,9 +976,10 @@ pub struct SequenceRunReq {
 #[derive(Serialize)]
 pub struct SequenceRunResp {
     pub ok: bool,
-}/// 跑脚本序列:多条命令批量下发,支持循环(run_count)和行间延时。与 GUI sequence_run 同逻辑。
+}
+/// 跑脚本序列:多条命令批量下发,支持循环(run_count)和行间延时。与 GUI sequence_run 同逻辑。
 pub fn sequence_run(shared: &McpShared, req: SequenceRunReq) -> Result<SequenceRunResp, ErrorResp> {
-    use crate::services::sequence::{SequenceCommand, sequence_run_inner};
+    use crate::services::sequence::{sequence_run_inner, SequenceCommand};
     let cmds: Vec<SequenceCommand> = req
         .commands
         .into_iter()
@@ -858,7 +991,9 @@ pub fn sequence_run(shared: &McpShared, req: SequenceRunReq) -> Result<SequenceR
             delay_ms: c.delay_ms,
         })
         .collect();
-    let core = shared.core().ok_or_else(|| ErrorResp::new("无应用上下文,无法启动序列"))?;
+    let core = shared
+        .core()
+        .ok_or_else(|| ErrorResp::new("无应用上下文,无法启动序列"))?;
     sequence_run_inner(
         Arc::clone(core),
         &shared.connections,
@@ -881,7 +1016,10 @@ pub struct SequenceStopResp {
     pub ok: bool,
 }
 
-pub fn sequence_stop(shared: &McpShared, req: SequenceStopReq) -> Result<SequenceStopResp, ErrorResp> {
+pub fn sequence_stop(
+    shared: &McpShared,
+    req: SequenceStopReq,
+) -> Result<SequenceStopResp, ErrorResp> {
     use crate::services::sequence::sequence_stop_inner;
     sequence_stop_inner(&shared.connections, &shared.sequences, &req.port)
         .map(|_| SequenceStopResp { ok: true })
@@ -907,7 +1045,13 @@ pub struct SequenceStatusResp {
 pub fn sequence_status(shared: &McpShared, req: SequenceStatusReq) -> SequenceStatusResp {
     let (running, completed, current_index, total) =
         crate::services::sequence::sequence_get_state(&shared.sequences, &req.port);
-    SequenceStatusResp { ok: true, running, completed, current_index, total }
+    SequenceStatusResp {
+        ok: true,
+        running,
+        completed,
+        current_index,
+        total,
+    }
 }
 
 // ============ 知识库指令查询(kb_search / kb_get / kb_manuals) ============
@@ -998,10 +1142,13 @@ pub struct KbManualsResp {
 }
 
 /// 载入缓存;缓存里没有可查的指令时返回带处置办法的错误(区分未配置/未刷新)。
-fn load_kb_cache(shared: &McpShared) -> Result<crate::config::command_index::CommandIndexCache, ErrorResp> {
+fn load_kb_cache(
+    shared: &McpShared,
+) -> Result<crate::config::command_index::CommandIndexCache, ErrorResp> {
     if let Some(core) = shared.core() {
-        let cache =
-            crate::config::command_index::CommandIndexCache::load_from(&core.paths.command_index_file());
+        let cache = crate::config::command_index::CommandIndexCache::load_from(
+            &core.paths.command_index_file(),
+        );
         if !cache.commands.is_empty() {
             return Ok(cache);
         }
@@ -1011,7 +1158,8 @@ fn load_kb_cache(shared: &McpShared) -> Result<crate::config::command_index::Com
             .ok()
             .map(|s| !s.command_index.effective_base_url().is_empty())
             .unwrap_or(false)
-            && !crate::config::secret::effective_api_key_at(&core.paths.credential_file()).is_empty();
+            && !crate::config::secret::effective_api_key_at(&core.paths.credential_file())
+                .is_empty();
         return Err(ErrorResp::new(if configured {
             "本地指令索引为空:请在 NeoSerial 设置 → 扩展 → 指令联想 点『刷新指令库』后重试"
         } else {
@@ -1073,8 +1221,16 @@ pub fn kb_search(shared: &McpShared, req: KbSearchReq) -> Result<KbSearchResp, E
     let entries = crate::config::command_index::merged_entries(&cache);
     let hits = crate::config::command_index::search_entries(&entries, &req.query);
     let limit = req.limit.unwrap_or(10).clamp(1, 50);
-    let items = hits.iter().take(limit).map(|e| to_search_item(e, &cache.documents)).collect();
-    Ok(KbSearchResp { ok: true, total: hits.len(), items })
+    let items = hits
+        .iter()
+        .take(limit)
+        .map(|e| to_search_item(e, &cache.documents))
+        .collect();
+    Ok(KbSearchResp {
+        ok: true,
+        total: hits.len(),
+        items,
+    })
 }
 
 /// 取一条指令的完整记录(语法/参数表/示例/摘要/来源)。command 大小写无关,须是完整指令名。
@@ -1106,7 +1262,11 @@ pub fn kb_manuals(shared: &McpShared) -> Result<KbManualsResp, ErrorResp> {
             groups: d.group_names.clone(),
         })
         .collect();
-    Ok(KbManualsResp { ok: true, fetched_at: cache.fetched_at.clone(), manuals })
+    Ok(KbManualsResp {
+        ok: true,
+        fetched_at: cache.fetched_at.clone(),
+        manuals,
+    })
 }
 
 // ============ get_settings / save_settings ============
@@ -1120,10 +1280,16 @@ pub struct GetSettingsResp {
 /// 读当前配置(波特率预设/显示模式/编码/MCP 设置等)。
 pub fn get_settings(shared: &McpShared) -> GetSettingsResp {
     let Some(core) = shared.core() else {
-        return GetSettingsResp { ok: false, settings: None };
+        return GetSettingsResp {
+            ok: false,
+            settings: None,
+        };
     };
     let s = core.settings.lock().ok().map(|g| g.clone());
-    GetSettingsResp { ok: s.is_some(), settings: s }
+    GetSettingsResp {
+        ok: s.is_some(),
+        settings: s,
+    }
 }
 
 #[derive(Deserialize)]
@@ -1136,7 +1302,10 @@ pub struct SaveSettingsResp {
     pub ok: bool,
 }
 
-pub fn save_settings(shared: &McpShared, req: SaveSettingsReq) -> Result<SaveSettingsResp, ErrorResp> {
+pub fn save_settings(
+    shared: &McpShared,
+    req: SaveSettingsReq,
+) -> Result<SaveSettingsResp, ErrorResp> {
     let core = shared
         .core()
         .ok_or_else(|| ErrorResp::new("无应用上下文,无法保存配置"))?;
@@ -1177,7 +1346,11 @@ mod tests {
         async fn invalid_expect_is_rejected_before_enqueue() {
             let shared = test_shared();
             let (handle, rx) = fake_connection("COM-expect");
-            shared.connections.lock().unwrap().insert("COM-expect".into(), handle);
+            shared
+                .connections
+                .lock()
+                .unwrap()
+                .insert("COM-expect".into(), handle);
             for args in [
                 serde_json::json!({"expect":["("], "regex":true}),
                 serde_json::json!({"regex":true}),
@@ -1185,8 +1358,14 @@ mod tests {
                 serde_json::json!({"expect":["OK"], "timeout_ms":600001}),
             ] {
                 let mut r = serde_json::json!({"port":"COM-expect","text":"AT","timeout_ms":50});
-                r.as_object_mut().unwrap().extend(args.as_object().unwrap().clone());
-                assert!(send_and_read(&shared, serde_json::from_value(r).unwrap(), None).await.is_err());
+                r.as_object_mut()
+                    .unwrap()
+                    .extend(args.as_object().unwrap().clone());
+                assert!(
+                    send_and_read(&shared, serde_json::from_value(r).unwrap(), None)
+                        .await
+                        .is_err()
+                );
                 assert!(rx.try_recv().is_err());
             }
         }
@@ -1196,11 +1375,17 @@ mod tests {
         async fn cancelled_before_send_does_not_touch_the_port() {
             let shared = test_shared();
             let (handle, rx) = fake_connection("COM-cancel");
-            shared.connections.lock().unwrap().insert("COM-cancel".to_string(), handle);
+            shared
+                .connections
+                .lock()
+                .unwrap()
+                .insert("COM-cancel".to_string(), handle);
 
             let ct = CancellationToken::new();
             ct.cancel();
-            let resp = send_and_read(&shared, req("COM-cancel"), Some(&ct)).await.unwrap();
+            let resp = send_and_read(&shared, req("COM-cancel"), Some(&ct))
+                .await
+                .unwrap();
 
             assert!(!resp.ok, "被取消的调用不算成功");
             assert!(!resp.sent, "命令不该发出去");
@@ -1216,18 +1401,27 @@ mod tests {
             let shared = test_shared();
             let (handle, _rx) = fake_connection("COM-cancel");
             let history = handle.rx_history.clone();
-            shared.connections.lock().unwrap().insert("COM-cancel".to_string(), handle);
+            shared
+                .connections
+                .lock()
+                .unwrap()
+                .insert("COM-cancel".to_string(), handle);
 
             let ct = CancellationToken::new();
             let ct2 = ct.clone();
             let shared_for_call = shared.clone();
             let call = tokio::spawn(async move {
-                send_and_read(&shared_for_call, req("COM-cancel"), Some(&ct2)).await.unwrap()
+                send_and_read(&shared_for_call, req("COM-cancel"), Some(&ct2))
+                    .await
+                    .unwrap()
             });
 
             // 先来一行 rx,再取消:已收到的行不能丢
             tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-            history.push(Dir::Rx, LogLine::new("08:00:00.000".into(), Dir::Rx, b"OK-1".to_vec(), &[], 1));
+            history.push(
+                Dir::Rx,
+                LogLine::new("08:00:00.000".into(), Dir::Rx, b"OK-1".to_vec(), &[], 1),
+            );
             tokio::time::sleep(std::time::Duration::from_millis(150)).await;
             ct.cancel();
 
@@ -1246,13 +1440,25 @@ mod tests {
             assert_eq!(resp.responses, vec!["OK-1".to_string()], "已收到的行不能丢");
             assert!(resp.seq1 >= 1, "游标要指向已收到的行,实际 {}", resp.seq1);
             let err = resp.error.expect("取消要有说明");
-            assert!(err.contains("get_history_since"), "错误信息要指路续读: {}", err);
+            assert!(
+                err.contains("get_history_since"),
+                "错误信息要指路续读: {}",
+                err
+            );
 
             // 取消后新到的数据仍能按 seq1 续读
-            history.push(Dir::Rx, LogLine::new("08:00:00.001".into(), Dir::Rx, b"OK-2".to_vec(), &[], 2));
+            history.push(
+                Dir::Rx,
+                LogLine::new("08:00:00.001".into(), Dir::Rx, b"OK-2".to_vec(), &[], 2),
+            );
             let after = get_history_since(
                 &shared,
-                GetHistorySinceReq { port: "COM-cancel".into(), seq: resp.seq1, max_lines: None, is_hex: None },
+                GetHistorySinceReq {
+                    port: "COM-cancel".into(),
+                    seq: resp.seq1,
+                    max_lines: None,
+                    is_hex: None,
+                },
             );
             assert_eq!(after.lines.len(), 1, "取消后新到的数据应能续读到");
             assert_eq!(after.lines[0].text, "OK-2");
@@ -1265,13 +1471,19 @@ mod tests {
             let shared = test_shared();
             let (handle, _rx) = fake_connection("COM-stream");
             let history = handle.rx_history.clone();
-            shared.connections.lock().unwrap().insert("COM-stream".to_string(), handle);
+            shared
+                .connections
+                .lock()
+                .unwrap()
+                .insert("COM-stream".to_string(), handle);
 
             let ct = CancellationToken::new();
             let ct_for_call = ct.clone();
             let shared_for_call = shared.clone();
             let call = tokio::spawn(async move {
-                send_and_read(&shared_for_call, req("COM-stream"), Some(&ct_for_call)).await.unwrap()
+                send_and_read(&shared_for_call, req("COM-stream"), Some(&ct_for_call))
+                    .await
+                    .unwrap()
             });
 
             // 模拟设备持续输出:每 2ms 一行,持续压过静默间隙
@@ -1283,7 +1495,13 @@ mod tests {
                     i += 1;
                     feeder_history.push(
                         Dir::Rx,
-                        LogLine::new(format!("08:00:00.{:03}", i % 1000), Dir::Rx, format!("L{}", i).into_bytes(), &[], i),
+                        LogLine::new(
+                            format!("08:00:00.{:03}", i % 1000),
+                            Dir::Rx,
+                            format!("L{}", i).into_bytes(),
+                            &[],
+                            i,
+                        ),
                     );
                 }
             });
@@ -1304,13 +1522,31 @@ mod tests {
             assert!(!resp.responses.is_empty(), "已收到的行要保留");
             assert!(resp.seq1 >= 1, "游标要推进到已收的末行,实际 {}", resp.seq1);
             let err = resp.error.expect("取消要有说明");
-            assert!(err.contains("get_history_since"), "错误信息要指路续读: {}", err);
+            assert!(
+                err.contains("get_history_since"),
+                "错误信息要指路续读: {}",
+                err
+            );
 
             // 取消后新到的数据仍能按 seq1 续读
-            history.push(Dir::Rx, LogLine::new("08:00:59.000".into(), Dir::Rx, b"L-after".to_vec(), &[], 999));
+            history.push(
+                Dir::Rx,
+                LogLine::new(
+                    "08:00:59.000".into(),
+                    Dir::Rx,
+                    b"L-after".to_vec(),
+                    &[],
+                    999,
+                ),
+            );
             let after = get_history_since(
                 &shared,
-                GetHistorySinceReq { port: "COM-stream".into(), seq: resp.seq1, max_lines: None, is_hex: None },
+                GetHistorySinceReq {
+                    port: "COM-stream".into(),
+                    seq: resp.seq1,
+                    max_lines: None,
+                    is_hex: None,
+                },
             );
             assert_eq!(after.lines.len(), 1, "取消后新到的数据应能续读到");
             assert_eq!(after.lines[0].text, "L-after");
@@ -1321,7 +1557,11 @@ mod tests {
         async fn without_token_behaviour_is_unchanged() {
             let shared = test_shared();
             let (handle, _rx) = fake_connection("COM-plain");
-            shared.connections.lock().unwrap().insert("COM-plain".to_string(), handle);
+            shared
+                .connections
+                .lock()
+                .unwrap()
+                .insert("COM-plain".to_string(), handle);
             let mut r = req("COM-plain");
             r.timeout_ms = 120;
             let resp = send_and_read(&shared, r, None).await.unwrap();
@@ -1342,13 +1582,17 @@ mod tests {
         use tokio_util::sync::CancellationToken;
 
         fn temp_file(name: &str, len: usize) -> std::path::PathBuf {
-            let p = std::env::temp_dir().join(format!("neoserial_mcp_{}_{}", std::process::id(), name));
+            let p =
+                std::env::temp_dir().join(format!("neoserial_mcp_{}_{}", std::process::id(), name));
             std::fs::write(&p, vec![0xA5u8; len]).unwrap();
             p
         }
 
         fn req(port: &str, path: &str) -> SendFileReq {
-            SendFileReq { port: port.to_string(), path: path.to_string() }
+            SendFileReq {
+                port: port.to_string(),
+                path: path.to_string(),
+            }
         }
 
         /// 取消的文件发送:如实报告已写出字节与总长,不许自动重发。
@@ -1356,18 +1600,30 @@ mod tests {
         async fn cancelled_file_send_reports_partial_progress() {
             let shared = test_shared();
             let (handle, _rx) = fake_connection("COM-file");
-            shared.connections.lock().unwrap().insert("COM-file".to_string(), handle);
+            shared
+                .connections
+                .lock()
+                .unwrap()
+                .insert("COM-file".to_string(), handle);
             let p = temp_file("cancelled", 4096);
             let ct = CancellationToken::new();
             ct.cancel();
             let resp = send_file(&shared, req("COM-file", p.to_str().unwrap()), Some(&ct)).unwrap();
             assert!(!resp.ok, "被取消的文件发送不算成功");
             assert_eq!(resp.cancelled, Some(true));
-            assert_eq!(resp.retryable, Some(false), "设备可能已收到半个文件,不能自动重发");
+            assert_eq!(
+                resp.retryable,
+                Some(false),
+                "设备可能已收到半个文件,不能自动重发"
+            );
             assert_eq!(resp.total, Some(4096));
             assert!(resp.sent <= 4096, "已写字节数不能超过文件总长");
             let err = resp.error.expect("取消要有说明");
-            assert!(err.contains("不要自动重发"), "错误说明要写清不能自动重发: {}", err);
+            assert!(
+                err.contains("不要自动重发"),
+                "错误说明要写清不能自动重发: {}",
+                err
+            );
             let _ = std::fs::remove_file(p);
         }
 
@@ -1376,7 +1632,11 @@ mod tests {
         async fn normal_file_send_is_unchanged() {
             let shared = test_shared();
             let (handle, rx) = fake_connection("COM-file");
-            shared.connections.lock().unwrap().insert("COM-file".to_string(), handle);
+            shared
+                .connections
+                .lock()
+                .unwrap()
+                .insert("COM-file".to_string(), handle);
             // send_file 要等写线程把最后一块写进驱动才返回:这里补一个假写线程
             // (2048 字节 = 2 块;写完这两块就收工,免得 join 一直等下去)
             let writer = std::thread::spawn(move || {
@@ -1412,7 +1672,12 @@ mod tests {
         fn validate(tool: &str, instance: &serde_json::Value) {
             let schema = crate::mcp::server::output_schema(tool);
             crate::mcp::protocol_tests::validate_schema(&schema, instance, &schema, "$")
-                .unwrap_or_else(|e| panic!("{} 的成功形态不符合 outputSchema: {} ({})", tool, e, instance));
+                .unwrap_or_else(|e| {
+                    panic!(
+                        "{} 的成功形态不符合 outputSchema: {} ({})",
+                        tool, e, instance
+                    )
+                });
         }
         let cache = crate::config::command_index::CommandIndexCache {
             documents: vec![kb_doc(1, "手册A"), kb_doc(2, "手册B")],
@@ -1443,9 +1708,15 @@ mod tests {
         validate("kb_get", &serde_json::to_value(resp).unwrap());
 
         // kb_search:列表形态
-        let items: Vec<KbSearchItem> =
-            entries.iter().map(|e| to_search_item(e, &cache.documents)).collect();
-        let resp = KbSearchResp { ok: true, total: items.len(), items };
+        let items: Vec<KbSearchItem> = entries
+            .iter()
+            .map(|e| to_search_item(e, &cache.documents))
+            .collect();
+        let resp = KbSearchResp {
+            ok: true,
+            total: items.len(),
+            items,
+        };
         validate("kb_search", &serde_json::to_value(resp).unwrap());
 
         // kb_manuals:手册列表形态(直接构造 struct)
@@ -1497,11 +1768,24 @@ mod tests {
     /// 不能像旧实现那样静默变成"无行尾"——那会让 AT 命令永远不执行而 agent 毫无线索。
     #[test]
     fn test_parse_send_ending_case_insensitive_but_strict() {
-        assert_eq!(parse_send_data("AT", &Some("CRLF".into()), &None).unwrap(), b"AT\r\n");
-        assert_eq!(parse_send_data("AT", &Some("cr".into()), &None).unwrap(), b"AT\r");
-        assert_eq!(parse_send_data("AT", &Some("NONE".into()), &None).unwrap(), b"AT");
+        assert_eq!(
+            parse_send_data("AT", &Some("CRLF".into()), &None).unwrap(),
+            b"AT\r\n"
+        );
+        assert_eq!(
+            parse_send_data("AT", &Some("cr".into()), &None).unwrap(),
+            b"AT\r"
+        );
+        assert_eq!(
+            parse_send_data("AT", &Some("NONE".into()), &None).unwrap(),
+            b"AT"
+        );
         let err = parse_send_data("AT", &Some("\\r\\n".into()), &None).unwrap_err();
-        assert!(err.contains("ending") && err.contains("Cr|Lf|Crlf|None"), "{}", err);
+        assert!(
+            err.contains("ending") && err.contains("Cr|Lf|Crlf|None"),
+            "{}",
+            err
+        );
     }
 
     /// connect 的枚举参数同样:接受大小写变体与 data_bits 的数字写法,拒绝其他一切。
@@ -1510,13 +1794,20 @@ mod tests {
         use crate::config::settings::{DataBits, FlowControl, Parity, StopBits};
         assert_eq!(parse_data_bits("eight").unwrap(), DataBits::Eight);
         assert_eq!(parse_data_bits("7").unwrap(), DataBits::Seven);
-        assert!(parse_data_bits("9").unwrap_err().contains("Five|Six|Seven|Eight"));
+        assert!(parse_data_bits("9")
+            .unwrap_err()
+            .contains("Five|Six|Seven|Eight"));
         assert_eq!(parse_parity("none").unwrap(), Parity::None);
         assert!(parse_parity("N").is_err());
         assert_eq!(parse_stop_bits(2).unwrap(), StopBits::Two);
         assert!(parse_stop_bits(3).unwrap_err().contains("1|2"));
-        assert_eq!(parse_flow_control("Hardware").unwrap(), FlowControl::Hardware);
-        assert!(parse_flow_control("RTS/CTS").unwrap_err().contains("None|Software|Hardware"));
+        assert_eq!(
+            parse_flow_control("Hardware").unwrap(),
+            FlowControl::Hardware
+        );
+        assert!(parse_flow_control("RTS/CTS")
+            .unwrap_err()
+            .contains("None|Software|Hardware"));
     }
 
     /// connect 的 schema 把 data_bits/parity/stop_bits/flow_control 标为可选带默认值,
@@ -1527,7 +1818,8 @@ mod tests {
         let req: ConnectReq = serde_json::from_value(serde_json::json!({
             "port": "COM3",
             "baud_rate": 115200
-        })).expect("只传必填字段应能反序列化");
+        }))
+        .expect("只传必填字段应能反序列化");
         assert_eq!(req.port, "COM3");
         assert_eq!(req.baud_rate, 115200);
         assert_eq!(req.data_bits, "Eight");
@@ -1545,7 +1837,8 @@ mod tests {
             "parity": "Even",
             "stop_bits": 2,
             "flow_control": "Hardware"
-        })).unwrap();
+        }))
+        .unwrap();
         assert_eq!(req.data_bits, "Seven");
         assert_eq!(req.parity, "Even");
         assert_eq!(req.stop_bits, 2);
@@ -1575,7 +1868,11 @@ mod tests {
             assert_eq!(resp.lines[0].ts, "10:12:19.740");
             assert_eq!(resp.lines[0].ts_ms, 1_789_870_339_740);
             assert_eq!(resp.lines[1].ts, "10:12:19.803");
-            assert_eq!(resp.lines[1].ts_ms - resp.lines[0].ts_ms, 63, "响应延迟直接相减可得");
+            assert_eq!(
+                resp.lines[1].ts_ms - resp.lines[0].ts_ms,
+                63,
+                "响应延迟直接相减可得"
+            );
         }
 
         fn line(content: &[u8]) -> LogLine {
@@ -1698,9 +1995,9 @@ mod tests {
     /// send_and_read/get_history_since 按指定 port 取对应 history,不共用全局。
     #[test]
     fn test_per_conn_history_isolation() {
-        use std::sync::Arc;
-        use crate::buffer::rx_history::RxHistory;
         use crate::buffer::log_line::{Dir, LogLine};
+        use crate::buffer::rx_history::RxHistory;
+        use std::sync::Arc;
 
         fn rx(content: &[u8]) -> LogLine {
             LogLine::new("08:00:00.000".into(), Dir::Rx, content.to_vec(), &[], 0)
@@ -1746,7 +2043,11 @@ mod tests {
         }
     }
 
-    fn kb_cmd(id: i64, document_id: i64, command: &str) -> crate::config::command_index::ManualCommand {
+    fn kb_cmd(
+        id: i64,
+        document_id: i64,
+        command: &str,
+    ) -> crate::config::command_index::ManualCommand {
         crate::config::command_index::ManualCommand {
             id,
             document_id,
@@ -1801,7 +2102,11 @@ mod tests {
         assert_eq!(resp.also_in[0].manual, "手册B");
         assert_eq!(resp.also_in[0].syntax, "AT+QCFG=<x>,<y>");
         assert_eq!(
-            resp.also_in[0].parameters.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
+            resp.also_in[0]
+                .parameters
+                .iter()
+                .map(|p| p.name.as_str())
+                .collect::<Vec<_>>(),
             vec!["x", "y"],
             "also_in 带自己那本的参数表,不是 primary 的副本"
         );
@@ -1821,8 +2126,10 @@ mod tests {
             ..Default::default()
         };
         let entries = crate::config::command_index::merged_entries(&cache);
-        let items: Vec<KbSearchItem> =
-            entries.iter().map(|e| to_search_item(e, &cache.documents)).collect();
+        let items: Vec<KbSearchItem> = entries
+            .iter()
+            .map(|e| to_search_item(e, &cache.documents))
+            .collect();
 
         let cgmr = items.iter().find(|i| i.command == "AT+CGMR").unwrap();
         assert_eq!(cgmr.also_in_count, 0, "只此一处");

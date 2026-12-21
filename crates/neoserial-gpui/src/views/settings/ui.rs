@@ -3,20 +3,20 @@
 use std::sync::{Arc, OnceLock};
 
 use crate::components::motion::{
-    CollapseReveal, PopoverAnchor, animated_chevron, child_motion_id, lerp_hsla, state_spring,
-    with_popover_enter,
+    animated_chevron, child_motion_id, lerp_hsla, state_spring, with_popover_enter, CollapseReveal,
+    PopoverAnchor,
 };
 use crate::components::neo_icon;
 use crate::theme::NeoPalette;
 use gpui_kit::component::{
-    Sizable as _,
     input::{Input, InputState},
+    Sizable as _,
 };
 use gpui_kit::gpui::{
-    AnimationExt as _, AnyElement, App, CursorStyle, Div, ElementId, Entity, FontWeight, Image,
-    ImageFormat, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    deferred, div, img, prelude::FluentBuilder as _, px, white,
+    deferred, div, img, prelude::FluentBuilder as _, px, white, AnimationExt as _, AnyElement, App,
+    CursorStyle, Div, ElementId, Entity, FontWeight, Image, ImageFormat, InteractiveElement as _,
+    IntoElement, MouseButton, MouseDownEvent, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window,
 };
 
 pub(super) const LATIN_FONT_PRESETS: &[(&str, &str)] = &[
@@ -112,7 +112,11 @@ pub(super) fn settings_group(
     children: Vec<AnyElement>,
     p: &NeoPalette,
 ) -> Div {
-    let mut wrap = div().flex().flex_col().min_w_0().when(!first, |el| el.mt(px(12.0)));
+    let mut wrap = div()
+        .flex()
+        .flex_col()
+        .min_w_0()
+        .when(!first, |el| el.mt(px(12.0)));
 
     wrap = wrap.child(
         div()
@@ -381,6 +385,7 @@ pub(super) fn switch_row(
 }
 
 /// 对应 `SettingsHelp.svelte`：紧凑 `Info` / `CircleAlert` 图标按钮 + `deferred` 浮层说明气泡。
+#[allow(clippy::too_many_arguments)]
 pub(super) fn help_icon(
     id: &'static str,
     is_alert: bool,
@@ -396,11 +401,7 @@ pub(super) fn help_icon(
     } else {
         "icons/info.svg"
     };
-    let fg = if open {
-        p.primary
-    } else {
-        p.muted_foreground
-    };
+    let fg = if open { p.primary } else { p.muted_foreground };
     let hover_bg = p.overlay_hover;
     let hover_fg = p.foreground;
     div()
@@ -516,7 +517,11 @@ pub(super) fn btn_secondary(
         .when(disabled, |el| el.opacity(0.45).cursor(CursorStyle::Arrow))
         .when(!disabled, |el| {
             el.cursor(CursorStyle::PointingHand)
-                .hover(move |s| s.bg(hover_bg).border_color(hover_border).text_color(hover_fg))
+                .hover(move |s| {
+                    s.bg(hover_bg)
+                        .border_color(hover_border)
+                        .text_color(hover_fg)
+                })
                 .active(|s| s.opacity(0.84))
                 .on_mouse_down(MouseButton::Left, move |ev, w, cx| {
                     cx.stop_propagation();
@@ -615,6 +620,7 @@ pub(super) fn btn_ghost(
 }
 
 /// 对应 `.btn-danger-solid`（实心红底白字）。
+#[allow(clippy::too_many_arguments)]
 pub(super) fn btn_danger_solid(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -655,6 +661,7 @@ pub(super) fn btn_danger_solid(
 }
 
 /// 对应设置页内纯图标 ghost 按钮（测试连通性、显示/隐藏密码、单本刷新）。
+#[allow(clippy::too_many_arguments)]
 pub(super) fn icon_ghost_btn(
     id: impl Into<ElementId>,
     icon_path: &'static str,
@@ -821,11 +828,13 @@ pub(super) fn check_label_row(
         .gap(px(8.0))
         .min_w_0()
         .when(!fixed, |el| {
-            el.cursor(CursorStyle::PointingHand)
-                .on_mouse_down(MouseButton::Left, move |ev, w, cx| {
+            el.cursor(CursorStyle::PointingHand).on_mouse_down(
+                MouseButton::Left,
+                move |ev, w, cx| {
                     cx.stop_propagation();
                     on_toggle(ev, w, cx);
-                })
+                },
+            )
         })
         .child(
             div()

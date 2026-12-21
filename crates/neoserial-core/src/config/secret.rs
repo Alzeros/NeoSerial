@@ -111,14 +111,17 @@ pub(crate) fn read_user_key_at(path: &Path) -> UserKey {
 #[cfg(windows)]
 fn protect(plain: &[u8]) -> Result<Vec<u8>, String> {
     use windows_sys::Win32::Security::Cryptography::{CryptProtectData, CRYPT_INTEGER_BLOB};
-    let mut input = blob(plain);
-    let mut entropy = blob(ENTROPY);
-    let mut out = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
+    let input = blob(plain);
+    let entropy = blob(ENTROPY);
+    let mut out = CRYPT_INTEGER_BLOB {
+        cbData: 0,
+        pbData: std::ptr::null_mut(),
+    };
     let ok = unsafe {
         CryptProtectData(
-            &mut input,
+            &input,
             std::ptr::null(),
-            &mut entropy,
+            &entropy,
             std::ptr::null(),
             std::ptr::null(),
             0,
@@ -131,14 +134,17 @@ fn protect(plain: &[u8]) -> Result<Vec<u8>, String> {
 #[cfg(windows)]
 fn unprotect(blob_in: &[u8]) -> Result<Vec<u8>, String> {
     use windows_sys::Win32::Security::Cryptography::{CryptUnprotectData, CRYPT_INTEGER_BLOB};
-    let mut input = blob(blob_in);
-    let mut entropy = blob(ENTROPY);
-    let mut out = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
+    let input = blob(blob_in);
+    let entropy = blob(ENTROPY);
+    let mut out = CRYPT_INTEGER_BLOB {
+        cbData: 0,
+        pbData: std::ptr::null_mut(),
+    };
     let ok = unsafe {
         CryptUnprotectData(
-            &mut input,
+            &input,
             std::ptr::null_mut(),
-            &mut entropy,
+            &entropy,
             std::ptr::null(),
             std::ptr::null(),
             0,
@@ -169,7 +175,11 @@ fn take_blob(
         if !out.pbData.is_null() {
             unsafe { LocalFree(out.pbData as _) };
         }
-        return Err(format!("DPAPI {}失败: {}", what, std::io::Error::last_os_error()));
+        return Err(format!(
+            "DPAPI {}失败: {}",
+            what,
+            std::io::Error::last_os_error()
+        ));
     }
     let bytes = unsafe { std::slice::from_raw_parts(out.pbData, out.cbData as usize) }.to_vec();
     unsafe { LocalFree(out.pbData as _) };
@@ -192,7 +202,11 @@ mod tests {
     use std::path::PathBuf;
 
     fn tmp(name: &str) -> PathBuf {
-        std::env::temp_dir().join(format!("neoserial_secret_{}_{}.dat", std::process::id(), name))
+        std::env::temp_dir().join(format!(
+            "neoserial_secret_{}_{}.dat",
+            std::process::id(),
+            name
+        ))
     }
 
     #[test]
@@ -208,7 +222,10 @@ mod tests {
     fn test_set_read_and_clear() {
         let path = tmp("roundtrip");
         let _ = fs::remove_file(&path);
-        assert!(matches!(read_user_key_at(&path), UserKey::None), "文件不存在 = 没配");
+        assert!(
+            matches!(read_user_key_at(&path), UserKey::None),
+            "文件不存在 = 没配"
+        );
 
         set_user_key_at(&path, "  kb_secret  ").unwrap();
         // 明文不能出现在文件里

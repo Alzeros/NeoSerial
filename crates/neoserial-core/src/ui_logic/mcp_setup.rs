@@ -217,7 +217,9 @@ mod tests {
 
         let url = "http://127.0.0.1:34600/mcp";
         assert_eq!(McpClient::ALL[0], McpClient::Generic);
-        assert!(mcp_setup_guide(McpClient::Generic, McpScope::User, url).blocks.is_empty());
+        assert!(mcp_setup_guide(McpClient::Generic, McpScope::User, url)
+            .blocks
+            .is_empty());
 
         let claude_u = mcp_setup_guide(McpClient::Claude, McpScope::User, url);
         assert_eq!(

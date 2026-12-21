@@ -1,6 +1,6 @@
 use std::io::Read;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64};
+use std::sync::Arc;
 use std::sync::RwLock;
 use std::time::Instant;
 
@@ -10,7 +10,7 @@ use crate::connection::line_assembler::LineAssembler;
 use crate::connection::port_wrapper::PortReader;
 use crate::events::WindowEvent;
 use crate::state::AppCore;
-use crate::util::log_format::{DisplayConfig, format_line_for_file};
+use crate::util::log_format::{format_line_for_file, DisplayConfig};
 
 /// 把积攒的行 flush 出去：零拷贝推 `WindowEvent::RxLines(Vec<Arc<LogLine>>)` + 送文件日志。
 fn emit_lines(core: &AppCore, batch: Vec<Arc<LogLine>>, window_label: &Arc<RwLock<String>>) {
@@ -51,7 +51,7 @@ fn emit_rx_update(
     let total = rx_bytes.load(std::sync::atomic::Ordering::SeqCst);
     if let Ok(wl) = window_label.read() {
         core.emit_to(
-            &*wl,
+            &wl,
             WindowEvent::RxUpdate(crate::connection::RxUpdate {
                 total,
                 port: port.to_string(),
@@ -100,6 +100,7 @@ fn load_error_keywords(core: &AppCore) -> Vec<String> {
 const ERROR_KEYWORDS_REFRESH: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// 启动串口读取线程。
+#[allow(clippy::too_many_arguments)]
 pub fn spawn_reader(
     mut port: PortReader,
     running: Arc<AtomicBool>,
@@ -136,7 +137,7 @@ pub fn spawn_reader(
                 };
                 if let Ok(wl) = window_label.read() {
                     core.emit_to(
-                        &*wl,
+                        &wl,
                         WindowEvent::Error(crate::connection::ErrorEvent {
                             message,
                             port: port_name.clone(),
@@ -150,6 +151,7 @@ pub fn spawn_reader(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn read_loop(
     mut read: impl FnMut(&mut [u8]) -> std::io::Result<usize>,
     running: &AtomicBool,
@@ -175,7 +177,8 @@ fn read_loop(
     let mut pending_lines: Vec<LogLine> = Vec::with_capacity(16);
     // rx-update 节流:≥100ms 一个(高波特率下每次 read 都发会冲垮 IPC),
     // 压下的记 pending,读超时(空闲)/线程退出前补发,字节终值不丢。
-    let mut rx_update = crate::connection::EventThrottle::new(std::time::Duration::from_millis(100));
+    let mut rx_update =
+        crate::connection::EventThrottle::new(std::time::Duration::from_millis(100));
     // 错误关键词快照:每行都锁一次 settings 太重,按周期重取(循环每 ≤20ms 转一圈)
     let mut error_keywords = load_keywords();
     let mut keywords_refreshed = Instant::now();
@@ -199,7 +202,9 @@ fn read_loop(
                 }
 
                 // 批量 emit：攒够 16 行或超过 5ms
-                if pending_lines.len() >= 16 || last_emit.elapsed() > std::time::Duration::from_millis(5) {
+                if pending_lines.len() >= 16
+                    || last_emit.elapsed() > std::time::Duration::from_millis(5)
+                {
                     flush_lines(&mut pending_lines);
                     last_emit = Instant::now();
                 }
@@ -221,7 +226,13 @@ fn read_loop(
                 // 把不换行的残尾（如 shell 的 "> " 提示符）也补打出来，
                 // 避免残留行滞留到下一批、带上下一个时间戳。
                 flush_lines(&mut pending_lines);
-                flush_pending_tail(&mut assembler, &mut pending_lines, line_index, &error_keywords, &mut flush_lines);
+                flush_pending_tail(
+                    &mut assembler,
+                    &mut pending_lines,
+                    line_index,
+                    &error_keywords,
+                    &mut flush_lines,
+                );
                 if rx_update.take_pending() {
                     emit_update();
                 }
@@ -236,7 +247,11 @@ fn read_loop(
     // 完整行和未换行的残尾都已提交后，等待者才能看到关闭状态。
     flush_lines(&mut pending_lines);
     flush_pending_tail(
-        &mut assembler, &mut pending_lines, line_index, &error_keywords, &mut flush_lines,
+        &mut assembler,
+        &mut pending_lines,
+        line_index,
+        &error_keywords,
+        &mut flush_lines,
     );
     rx_history.close();
     // 补发 pending 的 rx-update 终值(拔线/断开时计数器定格在准确值)
@@ -266,14 +281,26 @@ mod tests {
                 buf[..chunk.len()].copy_from_slice(chunk);
                 Ok(chunk.len())
             },
-            &running, &count, &history, &line_index,
+            &running,
+            &count,
+            &history,
+            &line_index,
             || vec!["RDY".to_owned()],
             |batch| {
-                assert!(history.open_cursor().is_some(), "reader closed before final flush");
+                assert!(
+                    history.open_cursor().is_some(),
+                    "reader closed before final flush"
+                );
                 let payload = serde_json::to_value(&batch).unwrap();
                 let snapshot = history.since_snapshot(emitted.len() as u64);
-                assert_eq!(snapshot.rows.len(), batch.len(), "rx-lines emitted before commit");
-                for (event, (seq, _, stored)) in payload.as_array().unwrap().iter().zip(snapshot.rows) {
+                assert_eq!(
+                    snapshot.rows.len(),
+                    batch.len(),
+                    "rx-lines emitted before commit"
+                );
+                for (event, (seq, _, stored)) in
+                    payload.as_array().unwrap().iter().zip(snapshot.rows)
+                {
                     assert_eq!(event["seq"], seq);
                     assert_eq!(event["conn_id"], "reader.1");
                     assert_eq!(*event, serde_json::to_value(stored.as_ref()).unwrap());

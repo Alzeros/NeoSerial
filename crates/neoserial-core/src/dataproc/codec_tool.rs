@@ -129,10 +129,10 @@ fn decode(bytes: &[u8], enc: CodecTextEncoding) -> Result<String, String> {
             .map(String::from)
             .map_err(|_| error()),
         Utf16le | Utf16be => {
-            if bytes.len() % 2 != 0 {
+            if !bytes.len().is_multiple_of(2) {
                 return Err(error());
             }
-            let units = bytes.chunks_exact(2).map(|b| {
+            let units = bytes.as_chunks::<2>().0.iter().map(|b| {
                 if matches!(enc, Utf16le) {
                     u16::from_le_bytes([b[0], b[1]])
                 } else {

@@ -5,4 +5,4 @@ pub mod secret;
 pub mod send_history;
 pub mod settings;
 
-pub use crate::paths::{APP_IDENTIFIER, DirMode, PORTABLE_MARKER, StoragePaths};
+pub use crate::paths::{DirMode, StoragePaths, APP_IDENTIFIER, PORTABLE_MARKER};

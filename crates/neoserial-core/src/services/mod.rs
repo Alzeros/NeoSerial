@@ -1,9 +1,9 @@
-pub mod connection;
 pub mod auto_connect;
-pub mod send;
-pub mod config;
-pub mod logging;
-pub mod sequence;
 pub mod command_index;
-pub mod mcp_log;
+pub mod config;
+pub mod connection;
 pub mod data_processing;
+pub mod logging;
+pub mod mcp_log;
+pub mod send;
+pub mod sequence;

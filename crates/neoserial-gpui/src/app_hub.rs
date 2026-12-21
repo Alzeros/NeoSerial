@@ -259,12 +259,12 @@ impl AppHub {
 
         let initial_updater_state =
             derive_updater_state_from_settings(&settings.updater, env!("CARGO_PKG_VERSION"));
-        let initial_release_notes = if matches!(initial_updater_state, UpdaterUiState::Available { .. })
-        {
-            settings.updater.release_notes.clone()
-        } else {
-            String::new()
-        };
+        let initial_release_notes =
+            if matches!(initial_updater_state, UpdaterUiState::Available { .. }) {
+                settings.updater.release_notes.clone()
+            } else {
+                String::new()
+            };
 
         let scripts = ScriptDraft::load(&core);
         let hub = cx.new(|cx: &mut Context<Self>| {
@@ -349,6 +349,7 @@ impl AppHub {
     }
 
     /// 挂接 Windows 原生宿主能力（单实例管道、系统托盘、系统通知响应与自动更新调度）。
+    #[allow(clippy::too_many_arguments)]
     pub fn attach_windows_host(
         &mut self,
         instance_id: String,
@@ -445,7 +446,7 @@ impl AppHub {
     fn handle_host_event(&mut self, event: HostEvent, cx: &mut Context<Self>) {
         match event {
             HostEvent::ActivateFromSecondaryLaunch { .. } | HostEvent::TrayFocusOrCreate => {
-                cx.defer(|cx| focus_any_or_create_serial_window(cx));
+                cx.defer(focus_any_or_create_serial_window);
             }
             HostEvent::TrayNewWindow => {
                 cx.defer(|cx| {
@@ -500,11 +501,7 @@ impl AppHub {
                     .map(|h| TrayConn {
                         port: h.port.clone(),
                         baud: h.baud,
-                        window_label: h
-                            .window_label
-                            .read()
-                            .map(|l| l.clone())
-                            .unwrap_or_default(),
+                        window_label: h.window_label.read().map(|l| l.clone()).unwrap_or_default(),
                     })
                     .collect()
             })
@@ -635,9 +632,7 @@ impl AppHub {
         }
         let epoch = self.updater_epoch;
         self._updater_auto_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_secs(5))
-                .await;
+            cx.background_executor().timer(Duration::from_secs(5)).await;
             let _ = this.update(cx, |hub, cx| {
                 if hub.updater_epoch != epoch || !hub.core.policy.updates_enabled {
                     return;
@@ -695,11 +690,8 @@ impl AppHub {
                 return;
             }
             let info = resolved.as_ref().map(ResolvedGpuiUpdate::info);
-            let patch = updater::result_patch(
-                env!("CARGO_PKG_VERSION"),
-                updater::now_ms(),
-                info.as_ref(),
-            );
+            let patch =
+                updater::result_patch(env!("CARGO_PKG_VERSION"), updater::now_ms(), info.as_ref());
             let _ = core
                 .runtime
                 .spawn(neoserial_core::services::config::patch_settings(
@@ -734,8 +726,7 @@ impl AppHub {
             return;
         }
         if !self.core.policy.updates_enabled {
-            self.updater_state =
-                UpdaterUiState::Error("开发隔离版默认禁用自动更新检查".into());
+            self.updater_state = UpdaterUiState::Error("开发隔离版默认禁用自动更新检查".into());
             cx.emit(HubNotification::UpdaterChanged);
             cx.notify();
             return;
@@ -989,11 +980,7 @@ impl AppHub {
     }
 
     /// 持久化更新偏好（自动检查 / 忽略版本 / 7 天暂缓提醒），失败回滚并报告错误。
-    pub fn update_updater_preferences(
-        &mut self,
-        patch: serde_json::Value,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn update_updater_preferences(&mut self, patch: serde_json::Value, cx: &mut Context<Self>) {
         if self.updater_saving_pref {
             return;
         }
@@ -1154,7 +1141,7 @@ impl AppHub {
             // 后台模式在零串口窗口状态下被关闭（如经 MCP patch_settings）：
             // 托盘移除后若不补窗会变成隐身进程，自动拉起一个空白串口窗口（对齐原版 tray.rs）。
             if prev_bg && !next_bg && self.tray.is_some() && self.serial_windows.is_empty() {
-                cx.defer(|cx| focus_any_or_create_serial_window(cx));
+                cx.defer(focus_any_or_create_serial_window);
             }
         }
     }
@@ -1319,7 +1306,14 @@ fn spawn_relaunch_after_exit(exe_path: &std::path::Path) {
             }
         "#;
         let _ = std::process::Command::new("powershell.exe")
-            .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script])
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                script,
+            ])
             .env("NEOSERIAL_RELAUNCH_PID", pid.to_string())
             .env("NEOSERIAL_RELAUNCH_EXE", exe_path)
             .creation_flags(CREATE_NO_WINDOW)
@@ -1379,10 +1373,7 @@ pub fn activate_port_from_tray(port: &str, cx: &mut App) {
                 (
                     h.baud,
                     h.rx_history.conn_id().map(str::to_owned),
-                    h.window_label
-                        .read()
-                        .map(|l| l.clone())
-                        .unwrap_or_default(),
+                    h.window_label.read().map(|l| l.clone()).unwrap_or_default(),
                 )
             })
         })

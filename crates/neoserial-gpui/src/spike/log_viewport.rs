@@ -18,14 +18,14 @@ use std::time::Instant;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarHandle as _};
-use gpui_kit::component::{ActiveTheme, Sizable as _, VirtualListScrollHandle, v_virtual_list};
+use gpui_kit::component::{v_virtual_list, ActiveTheme, Sizable as _, VirtualListScrollHandle};
 use gpui_kit::gpui::{
-    App, Bounds, ClipboardItem, Context, CursorStyle, Element, ElementId, FocusHandle,
-    Focusable, Font, FontFallbacks, FontStyle, FontWeight, GlobalElementId, Hitbox,
-    HitboxBehavior, Hsla, InspectorElementId, InteractiveElement as _, IntoElement, KeyDownEvent,
-    LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _,
-    Pixels, Point, Render, ScrollStrategy, ShapedLine, SharedString, Size, Styled as _, TextAlign,
-    TextRun, Window, div, fill, point, prelude::FluentBuilder as _, px, size,
+    div, fill, point, prelude::FluentBuilder as _, px, size, App, Bounds, ClipboardItem, Context,
+    CursorStyle, Element, ElementId, FocusHandle, Focusable, Font, FontFallbacks, FontStyle,
+    FontWeight, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId,
+    InteractiveElement as _, IntoElement, KeyDownEvent, LayoutId, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, ScrollStrategy,
+    ShapedLine, SharedString, Size, Styled as _, TextAlign, TextRun, Window,
 };
 
 use super::bridge::{LineDir, SimulatedLine};
@@ -223,7 +223,11 @@ impl TextSelection {
         } else {
             text.len()
         };
-        if s < e { Some(s..e) } else { None }
+        if s < e {
+            Some(s..e)
+        } else {
+            None
+        }
     }
 
     /// 从底层完整日志集合中提取选区文本（支持跨越未渲染的数千行）。
@@ -243,6 +247,7 @@ impl TextSelection {
         }
 
         let mut out_parts = Vec::with_capacity(last_line - start.line_idx + 1);
+        #[allow(clippy::needless_range_loop)]
         for line_idx in start.line_idx..=last_line {
             let line = &lines[line_idx];
             let subrows = format_visual_subrows(line, mode, hex_cols);
@@ -424,7 +429,10 @@ impl Element for LogRowElement {
                 .and_then(|sel| sel.subrow_byte_range(self.line_idx, sub_idx, text));
 
             let sub_bounds = Bounds::new(
-                point(bounds.origin.x, bounds.origin.y + self.line_height * sub_idx as f32),
+                point(
+                    bounds.origin.x,
+                    bounds.origin.y + self.line_height * sub_idx as f32,
+                ),
                 size(bounds.size.width, self.line_height),
             );
             self.hit_registry.borrow_mut().push(RenderedSubRow {
@@ -486,7 +494,10 @@ impl Element for LogRowElement {
                 let x1 = origin.x + shaped.x_for_index(range.end);
                 let width = (x1 - x0).max(px(4.0));
                 window.paint_quad(fill(
-                    Bounds::new(point(x0, row_top + px(1.0)), size(width, self.line_height - px(2.0))),
+                    Bounds::new(
+                        point(x0, row_top + px(1.0)),
+                        size(width, self.line_height - px(2.0)),
+                    ),
                     self.selection_bg,
                 ));
             }
@@ -731,7 +742,8 @@ impl LogViewport {
             })?;
 
         let local_x = (pos.x - target.text_origin_x).max(px(0.0));
-        let byte_offset = clamp_utf8_boundary(&target.text, target.shaped.closest_index_for_x(local_x));
+        let byte_offset =
+            clamp_utf8_boundary(&target.text, target.shaped.closest_index_for_x(local_x));
         Some((
             SelectionPos {
                 line_idx: target.line_idx,
@@ -925,32 +937,35 @@ impl Render for LogViewport {
                     }
                 }),
             )
-            .on_mouse_move(cx.listener(|this: &mut Self, ev: &MouseMoveEvent, _window, cx| {
-                if !this.selecting || ev.pressed_button != Some(MouseButton::Left) {
-                    return;
-                }
-                // 拖到视口上下缘之外时自动微步滚动，支持跨屏跨千行拖选
-                let vp_bounds = this.scroll_handle.bounds();
-                if ev.position.y < vp_bounds.top() + px(12.0) {
-                    let mut off = this.scroll_handle.offset();
-                    off.y = (off.y + px(ROW_LINE_HEIGHT * 2.0)).min(px(0.0));
-                    this.scroll_handle.set_offset(off);
-                    this.auto_follow = false;
-                } else if ev.position.y > vp_bounds.bottom() - px(12.0) {
-                    let max_y = (this.scroll_handle.content_size().height - vp_bounds.size.height)
-                        .max(px(0.0));
-                    let mut off = this.scroll_handle.offset();
-                    off.y = (off.y - px(ROW_LINE_HEIGHT * 2.0)).max(-max_y);
-                    this.scroll_handle.set_offset(off);
-                }
-
-                if let Some((pos, _)) = this.hit_test(ev.position) {
-                    if let Some(sel) = &mut this.selection {
-                        sel.head = pos;
-                        cx.notify();
+            .on_mouse_move(
+                cx.listener(|this: &mut Self, ev: &MouseMoveEvent, _window, cx| {
+                    if !this.selecting || ev.pressed_button != Some(MouseButton::Left) {
+                        return;
                     }
-                }
-            }))
+                    // 拖到视口上下缘之外时自动微步滚动，支持跨屏跨千行拖选
+                    let vp_bounds = this.scroll_handle.bounds();
+                    if ev.position.y < vp_bounds.top() + px(12.0) {
+                        let mut off = this.scroll_handle.offset();
+                        off.y = (off.y + px(ROW_LINE_HEIGHT * 2.0)).min(px(0.0));
+                        this.scroll_handle.set_offset(off);
+                        this.auto_follow = false;
+                    } else if ev.position.y > vp_bounds.bottom() - px(12.0) {
+                        let max_y = (this.scroll_handle.content_size().height
+                            - vp_bounds.size.height)
+                            .max(px(0.0));
+                        let mut off = this.scroll_handle.offset();
+                        off.y = (off.y - px(ROW_LINE_HEIGHT * 2.0)).max(-max_y);
+                        this.scroll_handle.set_offset(off);
+                    }
+
+                    if let Some((pos, _)) = this.hit_test(ev.position) {
+                        if let Some(sel) = &mut this.selection {
+                            sel.head = pos;
+                            cx.notify();
+                        }
+                    }
+                }),
+            )
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this: &mut Self, _ev: &MouseUpEvent, _window, cx| {
@@ -960,41 +975,45 @@ impl Render for LogViewport {
                     }
                 }),
             )
-            .on_key_down(cx.listener(|this: &mut Self, ev: &KeyDownEvent, _window, cx| {
-                if ev.keystroke.modifiers.control && ev.keystroke.key.eq_ignore_ascii_case("c") {
-                    this.copy_selection_to_clipboard(cx);
-                    cx.stop_propagation();
-                } else if ev.keystroke.modifiers.control
-                    && ev.keystroke.key.eq_ignore_ascii_case("a")
-                {
-                    if let Some(last_line) = this.lines.back() {
-                        let last_idx = this.lines.len() - 1;
-                        let subrows = format_visual_subrows(last_line, this.mode, this.hex_cols);
-                        let last_sub = subrows.len().saturating_sub(1);
-                        let last_len = subrows.last().map(|(t, _)| t.len()).unwrap_or(0);
-                        this.selection = Some(TextSelection {
-                            anchor: SelectionPos {
-                                line_idx: 0,
-                                sub_row: 0,
-                                byte_offset: 0,
-                            },
-                            head: SelectionPos {
-                                line_idx: last_idx,
-                                sub_row: last_sub,
-                                byte_offset: last_len,
-                            },
-                        });
+            .on_key_down(
+                cx.listener(|this: &mut Self, ev: &KeyDownEvent, _window, cx| {
+                    if ev.keystroke.modifiers.control && ev.keystroke.key.eq_ignore_ascii_case("c")
+                    {
+                        this.copy_selection_to_clipboard(cx);
+                        cx.stop_propagation();
+                    } else if ev.keystroke.modifiers.control
+                        && ev.keystroke.key.eq_ignore_ascii_case("a")
+                    {
+                        if let Some(last_line) = this.lines.back() {
+                            let last_idx = this.lines.len() - 1;
+                            let subrows =
+                                format_visual_subrows(last_line, this.mode, this.hex_cols);
+                            let last_sub = subrows.len().saturating_sub(1);
+                            let last_len = subrows.last().map(|(t, _)| t.len()).unwrap_or(0);
+                            this.selection = Some(TextSelection {
+                                anchor: SelectionPos {
+                                    line_idx: 0,
+                                    sub_row: 0,
+                                    byte_offset: 0,
+                                },
+                                head: SelectionPos {
+                                    line_idx: last_idx,
+                                    sub_row: last_sub,
+                                    byte_offset: last_len,
+                                },
+                            });
+                            cx.notify();
+                        }
+                        cx.stop_propagation();
+                    } else if ev.keystroke.key == "home" {
+                        this.auto_follow = false;
+                        this.scroll_handle.scroll_to_item(0, ScrollStrategy::Top);
                         cx.notify();
+                    } else if ev.keystroke.key == "end" {
+                        this.jump_to_latest(cx);
                     }
-                    cx.stop_propagation();
-                } else if ev.keystroke.key == "home" {
-                    this.auto_follow = false;
-                    this.scroll_handle.scroll_to_item(0, ScrollStrategy::Top);
-                    cx.notify();
-                } else if ev.keystroke.key == "end" {
-                    this.jump_to_latest(cx);
-                }
-            }))
+                }),
+            )
             .child(list_elem)
             .child(
                 div()

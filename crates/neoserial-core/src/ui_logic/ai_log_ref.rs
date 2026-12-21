@@ -593,22 +593,16 @@ mod tests {
 
     #[test]
     fn invalid_selections_distinguish_disconnect_old_and_mixed_connections() {
-        assert!(
-            resolve_ai_log_selection(&[], Some(PORT), Some(CONN_ID))
-                .unwrap_err()
-                .contains("选")
-        );
+        assert!(resolve_ai_log_selection(&[], Some(PORT), Some(CONN_ID))
+            .unwrap_err()
+            .contains("选"));
         let r1 = row(1, "ok");
-        assert!(
-            resolve_ai_log_selection(&[&r1], None, Some(CONN_ID))
-                .unwrap_err()
-                .contains("未连接")
-        );
-        assert!(
-            resolve_ai_log_selection(&[&r1], Some(PORT), Some("new"))
-                .unwrap_err()
-                .contains("旧连接")
-        );
+        assert!(resolve_ai_log_selection(&[&r1], None, Some(CONN_ID))
+            .unwrap_err()
+            .contains("未连接"));
+        assert!(resolve_ai_log_selection(&[&r1], Some(PORT), Some("new"))
+            .unwrap_err()
+            .contains("旧连接"));
         let r_old = row_with(1, Some("old"), "ok", b"ok".to_vec());
         assert!(
             resolve_ai_log_selection(&[&r1, &r_old], Some(PORT), Some(CONN_ID))
@@ -679,18 +673,16 @@ mod tests {
 
         // Duplicate occurrence rejected
         let dup_line = row(180, &format!("{prefix}{tail}{tail}"));
-        assert!(
-            log_locator(
-                &dup_line,
-                AiLogMode::Ascii,
-                &PartialLogContent {
-                    start: 3000,
-                    text: tail.into()
-                },
-                16,
-            )
-            .is_none()
-        );
+        assert!(log_locator(
+            &dup_line,
+            AiLogMode::Ascii,
+            &PartialLogContent {
+                start: 3000,
+                text: tail.into()
+            },
+            16,
+        )
+        .is_none());
 
         // GBK literal locator
         let mut raw = vec![65u8; 800];
@@ -727,18 +719,16 @@ mod tests {
             .query,
             "DE AD FA CE"
         );
-        assert!(
-            log_locator(
-                &hex_line,
-                AiLogMode::Hex,
-                &PartialLogContent {
-                    start: start + 1,
-                    text: "E A".into()
-                },
-                4,
-            )
-            .is_none()
-        );
+        assert!(log_locator(
+            &hex_line,
+            AiLogMode::Hex,
+            &PartialLogContent {
+                start: start + 1,
+                text: "E A".into()
+            },
+            4,
+        )
+        .is_none());
     }
 
     #[test]

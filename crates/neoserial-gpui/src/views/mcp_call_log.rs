@@ -4,15 +4,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::gpui::{
-    ClipboardItem, Context, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, Window, div,
-    prelude::FluentBuilder as _, px,
+    div, prelude::FluentBuilder as _, px, ClipboardItem, Context, InteractiveElement as _,
+    IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window,
 };
 use neoserial_core::mcp::call_log::McpCallRecord;
 
 use crate::app_hub::GlobalAppHub;
-use crate::components::{ContextMenuItem, ContextMenuState, render_context_menu};
+use crate::components::{render_context_menu, ContextMenuItem, ContextMenuState};
 use crate::theme::NeoThemeState;
 
 /// 截出 RFC3339 中的 `HH:MM:SS.mmm`，兼容正负 UTC 偏移。

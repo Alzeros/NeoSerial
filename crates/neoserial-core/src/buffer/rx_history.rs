@@ -51,7 +51,10 @@ impl RxHistory {
     }
 
     pub fn with_conn_id(capacity: usize, conn_id: String) -> Self {
-        Self { conn_id: Some(conn_id), ..Self::new(capacity) }
+        Self {
+            conn_id: Some(conn_id),
+            ..Self::new(capacity)
+        }
     }
 
     pub fn conn_id(&self) -> Option<&str> {
@@ -97,12 +100,19 @@ impl RxHistory {
             (Some(since), Some(oldest)) => since.saturating_sub(oldest - 1),
             _ => 0,
         };
-        let rows = inner.buf.iter()
+        let rows = inner
+            .buf
+            .iter()
             .skip(usize::try_from(skip).unwrap_or(usize::MAX))
             .take_while(|row| row.0 <= until_seq.unwrap_or(u64::MAX))
             .cloned()
             .collect();
-        HistorySnapshot { rows, latest_seq: inner.committed_seq, oldest_seq, closed: inner.closed }
+        HistorySnapshot {
+            rows,
+            latest_seq: inner.committed_seq,
+            oldest_seq,
+            closed: inner.closed,
+        }
     }
 
     pub fn since(&self, after_seq: u64) -> (Vec<(u64, Dir, Arc<LogLine>)>, u64) {
@@ -117,7 +127,11 @@ impl RxHistory {
     /// 同时读取最早保留序号、最新提交序号及关闭状态，无需复制历史行。
     pub fn bounds_snapshot(&self) -> (Option<u64>, u64, bool) {
         let inner = self.lock();
-        (inner.buf.front().map(|row| row.0), inner.committed_seq, inner.closed)
+        (
+            inner.buf.front().map(|row| row.0),
+            inner.committed_seq,
+            inner.closed,
+        )
     }
 
     /// 从现在开始等待时，在同一临界区确认 reader 仍开放并取得游标。
@@ -311,16 +325,16 @@ mod tests {
     #[test]
     fn test_push_many_contiguous_seqs() {
         let h = RxHistory::new(100);
-        h.push_many(
-            Dir::Rx,
-            vec![rx(b"a"), rx(b"b"), rx(b"c")],
-        );
+        h.push_many(Dir::Rx, vec![rx(b"a"), rx(b"b"), rx(b"c")]);
         let (rows, latest) = h.since(0);
         assert_eq!(rows.len(), 3);
         assert_eq!(rows[0].0, 1);
         assert_eq!(rows[1].0, 2);
         assert_eq!(rows[2].0, 3);
-        assert_eq!(rows.iter().map(|(_, d, _)| *d).collect::<Vec<_>>(), vec![Dir::Rx, Dir::Rx, Dir::Rx]);
+        assert_eq!(
+            rows.iter().map(|(_, d, _)| *d).collect::<Vec<_>>(),
+            vec![Dir::Rx, Dir::Rx, Dir::Rx]
+        );
         assert_eq!(latest, 3);
 
         // 与逐行 push 混用,seq 接续单调
@@ -346,7 +360,12 @@ mod tests {
         let (rows, _) = h.since(0);
         // 容量 3:只剩 b,c,d
         assert_eq!(rows.len(), 3);
-        assert_eq!(rows.iter().map(|(_, _, l)| l.ascii.clone()).collect::<Vec<_>>(), vec!["b", "c", "d"]);
+        assert_eq!(
+            rows.iter()
+                .map(|(_, _, l)| l.ascii.clone())
+                .collect::<Vec<_>>(),
+            vec!["b", "c", "d"]
+        );
     }
 
     #[test]
@@ -376,8 +395,8 @@ mod tests {
     fn test_capacity_overflow_drops_oldest() {
         let h = RxHistory::new(2);
         let s1 = h.push(Dir::Rx, rx(b"a")).seq; // seq1
-        h.push(Dir::Tx, tx(b"b"));          // seq2
-        h.push(Dir::Rx, rx(b"c"));          // seq3,a 被挤出
+        h.push(Dir::Tx, tx(b"b")); // seq2
+        h.push(Dir::Rx, rx(b"c")); // seq3,a 被挤出
         let (rows, _) = h.since(0);
         assert_eq!(rows.len(), 2);
         // 最旧的 a(seq1)已不在
@@ -432,12 +451,12 @@ mod tests {
     fn test_mixed_tx_rx_kept_together() {
         let h = RxHistory::new(100);
         let s0 = h.latest_seq();
-        h.push(Dir::Tx, tx(b"AT"));      // seq1: 发的命令
-        h.push(Dir::Rx, rx(b""));        // seq2: 空行
-        h.push(Dir::Rx, rx(b"OK"));      // seq3: 模组响应
+        h.push(Dir::Tx, tx(b"AT")); // seq1: 发的命令
+        h.push(Dir::Rx, rx(b"")); // seq2: 空行
+        h.push(Dir::Rx, rx(b"OK")); // seq3: 模组响应
         let (rows, latest) = h.since(s0);
         assert_eq!(rows.len(), 3);
-        assert_eq!(rows[0].1, Dir::Tx);  // tx 也在
+        assert_eq!(rows[0].1, Dir::Tx); // tx 也在
         assert_eq!(rows[1].1, Dir::Rx);
         assert_eq!(rows[2].1, Dir::Rx);
         assert_eq!(latest, 3);
@@ -466,7 +485,9 @@ mod tests {
             h2.push(Dir::Rx, rx(b"late"));
         });
         // 等待被唤醒(应在 ~50ms 后,push 调 notify_waiters)
-        timeout(Duration::from_secs(1), notified).await.expect("notify 未唤醒");
+        timeout(Duration::from_secs(1), notified)
+            .await
+            .expect("notify 未唤醒");
         // 醒来重查
         let (rows2, _) = h.since(seq0);
         assert_eq!(rows2.len(), 1);

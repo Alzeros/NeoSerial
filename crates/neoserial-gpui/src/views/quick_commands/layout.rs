@@ -144,11 +144,7 @@ impl QuickCommands {
                             .rounded(px(5.0))
                             .border_1()
                             .border_color(if enabled { primary } else { p.border })
-                            .bg(if enabled {
-                                primary
-                            } else {
-                                p.overlay_hover
-                            })
+                            .bg(if enabled { primary } else { p.overlay_hover })
                             .text_size(px(10.0))
                             .text_color(if enabled {
                                 p.primary_foreground
@@ -353,8 +349,8 @@ impl QuickCommands {
                                 cx.listener(move |s, ev: &MouseDownEvent, _, cx| {
                                     cx.stop_propagation();
                                     let tab_locked = s.running.is_some();
-                                    let can_del = s.hub.read(cx).scripts.book.pages.len() > 1
-                                        && !tab_locked;
+                                    let can_del =
+                                        s.hub.read(cx).scripts.book.pages.len() > 1 && !tab_locked;
                                     s.context_menu = Some((
                                         ContextMenuState {
                                             anchor: ev.position,

@@ -66,7 +66,11 @@ impl SettingsDialog {
                     .child("常驻"),
             )
             .child(div().flex_1())
-            .child(neo_icon("icons/chevron-right.svg", 14.0, p.muted_foreground));
+            .child(neo_icon(
+                "icons/chevron-right.svg",
+                14.0,
+                p.muted_foreground,
+            ));
 
         let toggle_row = |id: &'static str,
                           title: &'static str,
@@ -136,7 +140,11 @@ impl SettingsDialog {
                             MouseButton::Left,
                             cx.listener(move |s, _, w, cx| s.navigate(target, w, cx)),
                         )
-                        .child(neo_icon("icons/chevron-right.svg", 14.0, p.muted_foreground)),
+                        .child(neo_icon(
+                            "icons/chevron-right.svg",
+                            14.0,
+                            p.muted_foreground,
+                        )),
                 )
         };
 
@@ -197,8 +205,19 @@ impl SettingsDialog {
                 .items_center()
                 .gap(px(12.))
                 .mb(px(mb))
-                .child(div().w(px(80.)).flex_shrink_0().text_size(px(13.)).child(label))
-                .child(div().flex_1().min_w_0().child(Slider::new(&self.sliders[path])))
+                .child(
+                    div()
+                        .w(px(80.))
+                        .flex_shrink_0()
+                        .text_size(px(13.))
+                        .child(label),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(Slider::new(&self.sliders[path])),
+                )
                 .child(
                     div()
                         .w(px(48.))
@@ -257,7 +276,13 @@ impl SettingsDialog {
                     .items_center()
                     .gap(px(12.))
                     .mb(px(16.))
-                    .child(div().w(px(80.)).flex_shrink_0().text_size(px(13.)).child("字体"))
+                    .child(
+                        div()
+                            .w(px(80.))
+                            .flex_shrink_0()
+                            .text_size(px(13.))
+                            .child("字体"),
+                    )
                     .child(
                         div()
                             .flex_1()
@@ -474,10 +499,22 @@ impl SettingsDialog {
         let sms_def_open = self.is_section_open("sms-def");
 
         let fill_body = fill_open.then(|| {
-            self.two_col_checks("/ui/hidden_data_fill_patterns", SOURCES, |k| k == "content", p, cx)
+            self.two_col_checks(
+                "/ui/hidden_data_fill_patterns",
+                SOURCES,
+                |k| k == "content",
+                p,
+                cx,
+            )
         });
         let cksum_body = cksum_open.then(|| {
-            self.two_col_checks("/ui/hidden_checksum_algorithms", CHECKSUM, |k| k == "none", p, cx)
+            self.two_col_checks(
+                "/ui/hidden_checksum_algorithms",
+                CHECKSUM,
+                |k| k == "none",
+                p,
+                cx,
+            )
         });
         let codec_def_body = codec_def_open.then(|| {
             div()
@@ -485,7 +522,13 @@ impl SettingsDialog {
                 .flex_row()
                 .items_center()
                 .gap(px(12.))
-                .child(div().w(px(96.)).flex_shrink_0().text_size(px(13.)).child("默认文本编码"))
+                .child(
+                    div()
+                        .w(px(96.))
+                        .flex_shrink_0()
+                        .text_size(px(13.))
+                        .child("默认文本编码"),
+                )
                 .child(
                     div()
                         .flex_1()
@@ -526,7 +569,13 @@ impl SettingsDialog {
                         .flex_row()
                         .items_center()
                         .gap(px(12.))
-                        .child(div().w(px(96.)).flex_shrink_0().text_size(px(13.)).child("默认短信编码"))
+                        .child(
+                            div()
+                                .w(px(96.))
+                                .flex_shrink_0()
+                                .text_size(px(13.))
+                                .child("默认短信编码"),
+                        )
                         .child(
                             div()
                                 .flex_1()
@@ -540,7 +589,13 @@ impl SettingsDialog {
                         .flex_row()
                         .items_center()
                         .gap(px(12.))
-                        .child(div().w(px(96.)).flex_shrink_0().text_size(px(13.)).child("默认有效期"))
+                        .child(
+                            div()
+                                .w(px(96.))
+                                .flex_shrink_0()
+                                .text_size(px(13.))
+                                .child("默认有效期"),
+                        )
                         .child(
                             div()
                                 .flex_1()
@@ -775,7 +830,10 @@ impl SettingsDialog {
             .iter()
             .filter(|d| d.cmd_status == "done")
             .count();
-        let disabled = ci["disabled_doc_ids"].as_array().cloned().unwrap_or_default();
+        let disabled = ci["disabled_doc_ids"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
         let selected_docs = hub
             .manuals
             .documents
@@ -806,12 +864,7 @@ impl SettingsDialog {
             div()
                 .child("填写地址和 API Key 后可刷新;未配置时联想只用发送历史。")
                 .into_any_element()
-        } else if let Some(fetched) = hub
-            .manuals
-            .fetched_at
-            .as_deref()
-            .filter(|s| !s.is_empty())
-        {
+        } else if let Some(fetched) = hub.manuals.fetched_at.as_deref().filter(|s| !s.is_empty()) {
             div()
                 .child(format!(
                     "上次更新 {fetched} · {ready_docs} 本手册 · {} 条指令",
@@ -851,7 +904,13 @@ impl SettingsDialog {
                         .items_center()
                         .gap(px(12.))
                         .mb(px(12.))
-                        .child(div().w(px(64.)).flex_shrink_0().text_size(px(13.)).child("地址"))
+                        .child(
+                            div()
+                                .w(px(64.))
+                                .flex_shrink_0()
+                                .text_size(px(13.))
+                                .child("地址"),
+                        )
                         .child(
                             self.wrap_input_ctx(
                                 &self.fields["/command_index/base_url"],
@@ -971,7 +1030,11 @@ impl SettingsDialog {
                         .child(div().flex_1())
                         .child(btn_secondary(
                             "refresh-kb",
-                            if self.busy { "刷新中…" } else { "刷新指令库" },
+                            if self.busy {
+                                "刷新中…"
+                            } else {
+                                "刷新指令库"
+                            },
                             None,
                             None,
                             !can_refresh || self.busy,
@@ -1007,7 +1070,10 @@ impl SettingsDialog {
                     .any(|d| !d.group_names.is_empty());
                 let mut grouped: std::collections::BTreeMap<
                     String,
-                    Vec<(usize, &neoserial_core::config::command_index::ManualDocument)>,
+                    Vec<(
+                        usize,
+                        &neoserial_core::config::command_index::ManualDocument,
+                    )>,
                 > = std::collections::BTreeMap::new();
                 for (i, doc) in hub.manuals.documents.iter().enumerate() {
                     if !has_groups {
@@ -1020,81 +1086,81 @@ impl SettingsDialog {
                         }
                     }
                 }
-                let doc_row = |key_id: usize,
-                               doc: &neoserial_core::config::command_index::ManualDocument| {
-                    let id = doc.id;
-                    let ready = doc.cmd_status == "done";
-                    let on = ready && !disabled.contains(&json!(id));
-                    let status_cn =
-                        crate::views::command_detail::localize_cmd_status(&doc.cmd_status);
-                    let meta = if ready {
-                        format!("({} 条指令)", doc.cmd_count)
-                    } else {
-                        status_cn.to_string()
+                let doc_row =
+                    |key_id: usize, doc: &neoserial_core::config::command_index::ManualDocument| {
+                        let id = doc.id;
+                        let ready = doc.cmd_status == "done";
+                        let on = ready && !disabled.contains(&json!(id));
+                        let status_cn =
+                            crate::views::command_detail::localize_cmd_status(&doc.cmd_status);
+                        let meta = if ready {
+                            format!("({} 条指令)", doc.cmd_count)
+                        } else {
+                            status_cn.to_string()
+                        };
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(neo_checkbox(
+                                ("doc-chk", key_id),
+                                on,
+                                !ready,
+                                p,
+                                cx.listener(move |s, _, _, cx| {
+                                    let path = "/command_index/disabled_doc_ids";
+                                    let mut ids = s
+                                        .draft
+                                        .current
+                                        .pointer(path)
+                                        .and_then(Value::as_array)
+                                        .cloned()
+                                        .unwrap_or_default();
+                                    if on {
+                                        ids.push(json!(id));
+                                    } else {
+                                        ids.retain(|v| v.as_i64() != Some(id));
+                                    }
+                                    s.set(path, json!(ids), cx);
+                                }),
+                            ))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .when(!ready, |el| el.opacity(0.5))
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_size(px(13.))
+                                            .text_color(p.foreground)
+                                            .child(doc.title.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .text_size(px(12.))
+                                            .text_color(p.muted_foreground)
+                                            .child(meta),
+                                    ),
+                            )
+                            .child(icon_ghost_btn(
+                                ("doc-refresh", key_id),
+                                "icons/refresh-cw.svg",
+                                13.0,
+                                24.,
+                                24.,
+                                !can_refresh || self.busy,
+                                p,
+                                cx.listener(move |s, _, _, cx| s.knowledge(false, Some(id), cx)),
+                            ))
                     };
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(neo_checkbox(
-                            ("doc-chk", key_id),
-                            on,
-                            !ready,
-                            p,
-                            cx.listener(move |s, _, _, cx| {
-                                let path = "/command_index/disabled_doc_ids";
-                                let mut ids = s
-                                    .draft
-                                    .current
-                                    .pointer(path)
-                                    .and_then(Value::as_array)
-                                    .cloned()
-                                    .unwrap_or_default();
-                                if on {
-                                    ids.push(json!(id));
-                                } else {
-                                    ids.retain(|v| v.as_i64() != Some(id));
-                                }
-                                s.set(path, json!(ids), cx);
-                            }),
-                        ))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_1()
-                                .min_w_0()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(6.))
-                                .when(!ready, |el| el.opacity(0.5))
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_size(px(13.))
-                                        .text_color(p.foreground)
-                                        .child(doc.title.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .text_size(px(12.))
-                                        .text_color(p.muted_foreground)
-                                        .child(meta),
-                                ),
-                        )
-                        .child(icon_ghost_btn(
-                            ("doc-refresh", key_id),
-                            "icons/refresh-cw.svg",
-                            13.0,
-                            24.,
-                            24.,
-                            !can_refresh || self.busy,
-                            p,
-                            cx.listener(move |s, _, _, cx| s.knowledge(false, Some(id), cx)),
-                        ))
-                };
 
                 let mut list = div().flex().flex_col().gap(px(6.));
                 for (g_idx, (group_name, group_docs)) in grouped.into_iter().enumerate() {
@@ -1139,8 +1205,7 @@ impl SettingsDialog {
                                             }
                                         } else {
                                             ids.retain(|v| {
-                                                v.as_i64()
-                                                    .is_none_or(|x| !done_ids.contains(&x))
+                                                v.as_i64().is_none_or(|x| !done_ids.contains(&x))
                                             });
                                         }
                                         s.set(path, json!(ids), cx);
@@ -1245,7 +1310,10 @@ impl SettingsDialog {
 
         let beh_body = Some({
             let sample_prefix = "MIPLCREATE";
-            let sample = format!("AT+{}", &sample_prefix[..min_chars.min(sample_prefix.len())]);
+            let sample = format!(
+                "AT+{}",
+                &sample_prefix[..min_chars.min(sample_prefix.len())]
+            );
             let sample_short = &sample[..sample.len().saturating_sub(1)];
             let min_hint = if ignore_at {
                 format!(
@@ -1375,7 +1443,13 @@ impl SettingsDialog {
                         .items_center()
                         .gap(px(12.))
                         .mb(px(12.))
-                        .child(div().w(px(80.)).flex_shrink_0().text_size(px(13.)).child("留存上限"))
+                        .child(
+                            div()
+                                .w(px(80.))
+                                .flex_shrink_0()
+                                .text_size(px(13.))
+                                .child("留存上限"),
+                        )
                         .child(
                             div()
                                 .flex_1()
@@ -1433,7 +1507,8 @@ impl SettingsDialog {
                                     command_index::send_history_clear(core).await
                                 });
                                 cx.spawn(async move |this, cx| {
-                                    let res = handle.await.map_err(|e| e.to_string()).and_then(|r| r);
+                                    let res =
+                                        handle.await.map_err(|e| e.to_string()).and_then(|r| r);
                                     let _ = this.update(cx, |s, cx| {
                                         s.busy = false;
                                         match res {
@@ -1572,9 +1647,11 @@ impl SettingsDialog {
                     } else if endpoint.is_some() {
                         "服务运行中 · Streamable HTTP · 仅本机".into()
                     } else if !mcp_policy_enabled {
-                        "当前运行策略已禁用 MCP 服务（如启动时设置了 NEOSERIAL_GPUI_DEV_MCP=0）。".into()
+                        "当前运行策略已禁用 MCP 服务（如启动时设置了 NEOSERIAL_GPUI_DEV_MCP=0）。"
+                            .into()
                     } else if !mcp_auto_start {
-                        "服务未运行。回到扩展列表打开「MCP 服务」并保存后，重启应用，再刷新状态。".into()
+                        "服务未运行。回到扩展列表打开「MCP 服务」并保存后，重启应用，再刷新状态。"
+                            .into()
                     } else {
                         "服务未启动，请检查端口配置是否被占用后重启应用，再刷新状态。".into()
                     }),
@@ -1963,19 +2040,17 @@ impl SettingsDialog {
                     }
                     list.into_any_element()
                 });
-                step1 = step1.child(
-                    div().mt(px(8.)).child(collapsible_inline(
-                        "mcp-alt",
-                        "手动配置（替代命令）",
-                        alt_open,
-                        p,
-                        cx.listener(|s, _, _, cx| {
-                            s.show_mcp_alt = !s.show_mcp_alt;
-                            cx.notify();
-                        }),
-                        alt_body,
-                    )),
-                );
+                step1 = step1.child(div().mt(px(8.)).child(collapsible_inline(
+                    "mcp-alt",
+                    "手动配置（替代命令）",
+                    alt_open,
+                    p,
+                    cx.listener(|s, _, _, cx| {
+                        s.show_mcp_alt = !s.show_mcp_alt;
+                        cx.notify();
+                    }),
+                    alt_body,
+                )));
             }
             setup_children.push(step1.into_any_element());
 

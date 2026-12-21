@@ -560,7 +560,7 @@ fn parse_cmiot_ini(text: &str) -> Result<Vec<serde_json::Value>, String> {
     }
 
     // 每页行数 = 命令段数 ÷ 页签数(旧工具每页行数固定)
-    if cmd_keys.len() % page_names.len() != 0 {
+    if !cmd_keys.len().is_multiple_of(page_names.len()) {
         return Err(format!(
             "命令段 {} 条除不尽页签数 {},无法推断每页行数",
             cmd_keys.len(),

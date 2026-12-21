@@ -82,8 +82,7 @@ impl SendHistory {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        let text = serde_json::to_string_pretty(&self.items)
-            .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+        let text = serde_json::to_string_pretty(&self.items).map_err(io::Error::other)?;
         let tmp = path.with_extension("json.tmp");
         fs::write(&tmp, text)?;
         fs::rename(&tmp, path)
@@ -96,7 +95,8 @@ mod tests {
     use std::path::PathBuf;
 
     fn temp_path(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("neoserial_hist_{}_{}", std::process::id(), name));
+        let dir =
+            std::env::temp_dir().join(format!("neoserial_hist_{}_{}", std::process::id(), name));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir.join("send-history.json")
@@ -109,7 +109,10 @@ mod tests {
         let mut h = SendHistory::default();
         assert!(h.push("AT", MAX));
         assert!(h.push("AT+CSQ", MAX));
-        assert!(h.push("  AT  ", MAX), "去空格后与已有项相同,应挪到最前并算作变化");
+        assert!(
+            h.push("  AT  ", MAX),
+            "去空格后与已有项相同,应挪到最前并算作变化"
+        );
         assert_eq!(h.items(), &["AT".to_string(), "AT+CSQ".to_string()]);
         assert!(!h.push("AT", MAX), "已在最前的重复发送 = 无变化");
         assert!(!h.push("   ", MAX), "空串不记");
@@ -142,7 +145,14 @@ mod tests {
         for text in ["AT", "AT+CSQ", "AT+CREG?"] {
             h.push(text, MAX);
         }
-        assert_eq!(h.items(), &["AT+CREG?".to_string(), "AT+CSQ".to_string(), "AT".to_string()]);
+        assert_eq!(
+            h.items(),
+            &[
+                "AT+CREG?".to_string(),
+                "AT+CSQ".to_string(),
+                "AT".to_string()
+            ]
+        );
         assert!(h.remove("AT+CSQ"));
         assert_eq!(h.items(), &["AT+CREG?".to_string(), "AT".to_string()]);
         assert!(h.remove("  AT  "), "去空格后与已有项相同");
@@ -167,7 +177,10 @@ mod tests {
         h.push("AT+CSQ", MAX);
         assert!(h.remove("AT"));
         h.save_to(&path).unwrap();
-        assert_eq!(SendHistory::load_from(&path).items(), &["AT+CSQ".to_string()]);
+        assert_eq!(
+            SendHistory::load_from(&path).items(),
+            &["AT+CSQ".to_string()]
+        );
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 
@@ -180,7 +193,11 @@ mod tests {
         assert!(!h.trim_to(5), "正好等于上限,没裁掉东西");
         assert!(!h.trim_to(9), "上限比现有条数大,不动");
         assert!(h.trim_to(2), "上限调小,裁掉 3 条");
-        assert_eq!(h.items(), &["AT+X=4".to_string(), "AT+X=3".to_string()], "留最新的");
+        assert_eq!(
+            h.items(),
+            &["AT+X=4".to_string(), "AT+X=3".to_string()],
+            "留最新的"
+        );
         assert!(h.trim_to(0), "上限 0 兜底成 1");
         assert_eq!(h.items().len(), 1);
     }
@@ -194,7 +211,13 @@ mod tests {
         h.save_to(&path).unwrap();
         assert!(!path.with_extension("json.tmp").exists());
         let loaded = SendHistory::load_from(&path);
-        assert_eq!(loaded.items(), &["AT+CSQ".to_string(), "AT+CGDCONT=1,\"IP\",\"cmnet\"".to_string()]);
+        assert_eq!(
+            loaded.items(),
+            &[
+                "AT+CSQ".to_string(),
+                "AT+CGDCONT=1,\"IP\",\"cmnet\"".to_string()
+            ]
+        );
 
         // 覆盖已有文件 + 残留 .tmp 的生产路径
         fs::write(path.with_extension("json.tmp"), b"stale").unwrap();

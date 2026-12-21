@@ -3,9 +3,8 @@
 use std::time::Duration;
 
 use gpui_kit::gpui::{
-    ClipboardItem, Context, CursorStyle, ElementId, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement as _, Pixels, Render, SharedString, Styled as _, Task, Window, div,
-    px,
+    div, px, ClipboardItem, Context, CursorStyle, ElementId, InteractiveElement as _, IntoElement,
+    MouseButton, ParentElement as _, Pixels, Render, SharedString, Styled as _, Task, Window,
 };
 
 use crate::theme::NeoThemeState;

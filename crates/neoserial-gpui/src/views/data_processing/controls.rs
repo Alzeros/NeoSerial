@@ -94,6 +94,7 @@ fn filtered_options(
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn dp_tool_btn(
     id: impl Into<gpui_kit::gpui::ElementId>,
     label: impl Into<SharedString>,
@@ -159,6 +160,7 @@ pub(super) fn dp_tool_btn(
         .child(label.into())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn dp_soft_action_btn(
     id: impl Into<gpui_kit::gpui::ElementId>,
     label: impl Into<SharedString>,
@@ -249,11 +251,13 @@ fn dp_check_label(
         .gap(px(6.))
         .when(disabled, |el| el.opacity(0.5))
         .when(!disabled, |el| {
-            el.cursor(CursorStyle::PointingHand)
-                .on_mouse_down(MouseButton::Left, move |ev, w, cx| {
+            el.cursor(CursorStyle::PointingHand).on_mouse_down(
+                MouseButton::Left,
+                move |ev, w, cx| {
                     cx.stop_propagation();
                     cb2(ev, w, cx);
-                })
+                },
+            )
         })
         .child(neo_checkbox(
             SharedString::from(format!("dp-cb-{label}")),
@@ -464,7 +468,10 @@ impl DataPanel {
                     })
                     .collect();
                 if let Some(n) = vp {
-                    if !SMS_VALIDITY.iter().any(|(v, _)| v.map(u64::from) == Some(n)) {
+                    if !SMS_VALIDITY
+                        .iter()
+                        .any(|(v, _)| v.map(u64::from) == Some(n))
+                    {
                         vp_opts.push(NeoSelectOption::simple(
                             n.to_string(),
                             format!("自定义（{n}）"),
@@ -511,22 +518,21 @@ impl DataPanel {
                 .when(!last, |el| el.border_r_1().border_color(p.border))
                 .when(disabled, |el| el.opacity(0.5))
                 .when(!disabled, |el| {
-                    el.cursor(CursorStyle::PointingHand)
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |s, _, _, cx| {
-                                let (open, path, off) = match key {
-                                    "header" => (&mut s.sections.header, "/header_hex", ""),
-                                    "length" => (&mut s.sections.length, "/length/size", "none"),
-                                    _ => (&mut s.sections.checksum, "/checksum/algo", "none"),
-                                };
-                                *open = !*open;
-                                if !*open {
-                                    s.set(path, json!(off), cx);
-                                }
-                                cx.notify();
-                            }),
-                        )
+                    el.cursor(CursorStyle::PointingHand).on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |s, _, _, cx| {
+                            let (open, path, off) = match key {
+                                "header" => (&mut s.sections.header, "/header_hex", ""),
+                                "length" => (&mut s.sections.length, "/length/size", "none"),
+                                _ => (&mut s.sections.checksum, "/checksum/algo", "none"),
+                            };
+                            *open = !*open;
+                            if !*open {
+                                s.set(path, json!(off), cx);
+                            }
+                            cx.notify();
+                        }),
+                    )
                 })
                 .child(neo_checkbox(
                     SharedString::from(format!("fsec-cb-{key}")),
@@ -565,8 +571,22 @@ impl DataPanel {
             .border_b_1()
             .border_color(p.border)
             .bg(p.background_elevated)
-            .child(cell("fsec-header", "帧头", sec.header, false, false, "header"))
-            .child(cell("fsec-length", "长度", sec.length, false, false, "length"))
+            .child(cell(
+                "fsec-header",
+                "帧头",
+                sec.header,
+                false,
+                false,
+                "header",
+            ))
+            .child(cell(
+                "fsec-length",
+                "长度",
+                sec.length,
+                false,
+                false,
+                "length",
+            ))
             .child(cell("fsec-data", "数据", true, true, false, "data"))
             .child(cell(
                 "fsec-checksum",
@@ -620,18 +640,20 @@ impl DataPanel {
                             .text_color(p.muted_foreground)
                             .child("帧头"),
                     )
-                    .child(self.wrap_input_ctx(
-                        &self.fields["/header_hex"],
-                        dp_white_input(
+                    .child(
+                        self.wrap_input_ctx(
                             &self.fields["/header_hex"],
-                            err_field == Some("header"),
-                            false,
-                            p,
-                        )
-                        .w_full()
-                        .font_family("Consolas"),
-                        cx,
-                    )),
+                            dp_white_input(
+                                &self.fields["/header_hex"],
+                                err_field == Some("header"),
+                                false,
+                                p,
+                            )
+                            .w_full()
+                            .font_family("Consolas"),
+                            cx,
+                        ),
+                    ),
             );
         }
 
@@ -711,18 +733,20 @@ impl DataPanel {
                     div()
                         .relative()
                         .w_full()
-                        .child(self.wrap_input_ctx(
-                            &self.fields["/data/length"],
-                            dp_white_input(
+                        .child(
+                            self.wrap_input_ctx(
                                 &self.fields["/data/length"],
-                                err_field == Some("length"),
-                                false,
-                                p,
-                            )
-                            .w_full()
-                            .pr(px(40.)),
-                            cx,
-                        ))
+                                dp_white_input(
+                                    &self.fields["/data/length"],
+                                    err_field == Some("length"),
+                                    false,
+                                    p,
+                                )
+                                .w_full()
+                                .pr(px(40.)),
+                                cx,
+                            ),
+                        )
                         .child(
                             div()
                                 .absolute()
@@ -852,18 +876,20 @@ impl DataPanel {
                                     .flex_col()
                                     .gap(px(6.))
                                     .child(field_label("特殊字符集合", p))
-                                    .child(self.wrap_input_ctx(
-                                        &self.fields["/data/random_text/special_chars"],
-                                        dp_white_input(
+                                    .child(
+                                        self.wrap_input_ctx(
                                             &self.fields["/data/random_text/special_chars"],
-                                            err_field == Some("charset"),
-                                            !rt_special,
-                                            p,
-                                        )
-                                        .w_full()
-                                        .font_family("Consolas"),
-                                        cx,
-                                    )),
+                                            dp_white_input(
+                                                &self.fields["/data/random_text/special_chars"],
+                                                err_field == Some("charset"),
+                                                !rt_special,
+                                                p,
+                                            )
+                                            .w_full()
+                                            .font_family("Consolas"),
+                                            cx,
+                                        ),
+                                    ),
                             )
                             .child(
                                 div()
@@ -880,17 +906,20 @@ impl DataPanel {
                                             .flex_col()
                                             .gap(px(6.))
                                             .child(field_label("数字最少", p))
-                                            .child(self.wrap_input_ctx(
-                                                &self.fields["/data/random_text/min_digits"],
-                                                dp_white_input(
+                                            .child(
+                                                self.wrap_input_ctx(
                                                     &self.fields["/data/random_text/min_digits"],
-                                                    false,
-                                                    !rt_digits,
-                                                    p,
-                                                )
-                                                .w_full(),
-                                                cx,
-                                            )),
+                                                    dp_white_input(
+                                                        &self.fields
+                                                            ["/data/random_text/min_digits"],
+                                                        false,
+                                                        !rt_digits,
+                                                        p,
+                                                    )
+                                                    .w_full(),
+                                                    cx,
+                                                ),
+                                            ),
                                     )
                                     .child(
                                         div()
@@ -900,17 +929,20 @@ impl DataPanel {
                                             .flex_col()
                                             .gap(px(6.))
                                             .child(field_label("特殊最少", p))
-                                            .child(self.wrap_input_ctx(
-                                                &self.fields["/data/random_text/min_special"],
-                                                dp_white_input(
+                                            .child(
+                                                self.wrap_input_ctx(
                                                     &self.fields["/data/random_text/min_special"],
-                                                    false,
-                                                    !rt_special,
-                                                    p,
-                                                )
-                                                .w_full(),
-                                                cx,
-                                            )),
+                                                    dp_white_input(
+                                                        &self.fields
+                                                            ["/data/random_text/min_special"],
+                                                        false,
+                                                        !rt_special,
+                                                        p,
+                                                    )
+                                                    .w_full(),
+                                                    cx,
+                                                ),
+                                            ),
                                     ),
                             ),
                     )
@@ -934,18 +966,20 @@ impl DataPanel {
                     .flex_col()
                     .gap(px(6.))
                     .child(field_label("数据内容", p))
-                    .child(self.wrap_area_ctx(
-                        &self.areas["/data/value"],
-                        dp_white_area(
+                    .child(
+                        self.wrap_area_ctx(
                             &self.areas["/data/value"],
-                            Some(32.),
-                            err_field == Some("data"),
-                            false,
-                            p,
-                        )
-                        .when(data_fmt == "hex", |a| a.font_family("Consolas")),
-                        cx,
-                    )),
+                            dp_white_area(
+                                &self.areas["/data/value"],
+                                Some(32.),
+                                err_field == Some("data"),
+                                false,
+                                p,
+                            )
+                            .when(data_fmt == "hex", |a| a.font_family("Consolas")),
+                            cx,
+                        ),
+                    ),
             );
         } else if pattern == "increment" {
             data_card = data_card.child(
@@ -986,18 +1020,20 @@ impl DataPanel {
                             .flex_col()
                             .gap(px(6.))
                             .child(field_label("循环内容", p))
-                            .child(self.wrap_area_ctx(
-                                &self.areas["/data/custom_value"],
-                                dp_white_area(
+                            .child(
+                                self.wrap_area_ctx(
                                     &self.areas["/data/custom_value"],
-                                    Some(32.),
-                                    err_field == Some("custom"),
-                                    false,
-                                    p,
-                                )
-                                .when(custom_fmt == "hex", |a| a.font_family("Consolas")),
-                                cx,
-                            )),
+                                    dp_white_area(
+                                        &self.areas["/data/custom_value"],
+                                        Some(32.),
+                                        err_field == Some("custom"),
+                                        false,
+                                        p,
+                                    )
+                                    .when(custom_fmt == "hex", |a| a.font_family("Consolas")),
+                                    cx,
+                                ),
+                            ),
                     ),
             );
         }
@@ -1203,18 +1239,15 @@ impl DataPanel {
                             )),
                     )
                     .child(
-                        div()
-                            .flex_1()
-                            .min_h(px(70.))
-                            .child(
-                                self.wrap_area_ctx(
-                                    &self.areas["/input"],
-                                    dp_white_area(&self.areas["/input"], None, false, false, p)
-                                        .font_family("Consolas"),
-                                    cx,
-                                )
-                                .size_full(),
-                            ),
+                        div().flex_1().min_h(px(70.)).child(
+                            self.wrap_area_ctx(
+                                &self.areas["/input"],
+                                dp_white_area(&self.areas["/input"], None, false, false, p)
+                                    .font_family("Consolas"),
+                                cx,
+                            )
+                            .size_full(),
+                        ),
                     ),
             )
             .child(
@@ -1281,11 +1314,7 @@ impl DataPanel {
             .is_some_and(|sn| !slot.matches(cfg, &sn.config));
         let busy = self.work.is_some();
 
-        let mut col = div()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(mode_bar);
+        let mut col = div().flex().flex_col().gap(px(12.)).child(mode_bar);
 
         if is_parse {
             let empty = cfg["pdu_input"].as_str().unwrap_or_default().is_empty();
@@ -1616,11 +1645,10 @@ impl DataPanel {
     pub(super) fn preferences(&self, cx: &Context<Self>) -> Div {
         let p = &NeoThemeState::global(cx).palette;
         let ui = &self.hub.read(cx).settings.ui;
-        let mut form = div()
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .child(field_label("选中项可见。隐藏不会清空草稿，基础选项始终保留。", p));
+        let mut form = div().flex().flex_col().gap(px(8.)).child(field_label(
+            "选中项可见。隐藏不会清空草稿，基础选项始终保留。",
+            p,
+        ));
         for (title, path, key, items) in [
             (
                 "工具",
@@ -1647,31 +1675,40 @@ impl DataPanel {
             ("编解码方式", "/operation", "hidden_codec_operations", OPS),
         ] {
             let excluded = hidden(path, ui);
-            form = form.child(div().text_size(px(12.)).text_color(p.foreground).child(title)).child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .gap(px(6.))
-                    .children(items.iter().map(|&(id, label)| {
-                        let fixed = matches!(id, "content" | "none" | "text_to_hex" | "hex_to_text");
-                        let visible = ui_model::available(excluded, id);
-                        Button::new(SharedString::from(format!("pref-{key}-{id}")))
-                            .small()
-                            .label(label)
-                            .when(visible, |b| b.primary())
-                            .disabled(fixed || self.saving)
-                            .on_click(cx.listener(move |s, _, _, cx| {
-                                let mut next = hidden(path, &s.hub.read(cx).settings.ui).to_vec();
-                                if visible {
-                                    next.push(id.into());
-                                } else {
-                                    next.retain(|x| x != id);
-                                }
-                                s.save_prefs(json!({(key): next}), cx);
-                            }))
-                    })),
-            );
+            form = form
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(p.foreground)
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .gap(px(6.))
+                        .children(items.iter().map(|&(id, label)| {
+                            let fixed =
+                                matches!(id, "content" | "none" | "text_to_hex" | "hex_to_text");
+                            let visible = ui_model::available(excluded, id);
+                            Button::new(SharedString::from(format!("pref-{key}-{id}")))
+                                .small()
+                                .label(label)
+                                .when(visible, |b| b.primary())
+                                .disabled(fixed || self.saving)
+                                .on_click(cx.listener(move |s, _, _, cx| {
+                                    let mut next =
+                                        hidden(path, &s.hub.read(cx).settings.ui).to_vec();
+                                    if visible {
+                                        next.push(id.into());
+                                    } else {
+                                        next.retain(|x| x != id);
+                                    }
+                                    s.save_prefs(json!({(key): next}), cx);
+                                }))
+                        })),
+                );
         }
         form
     }

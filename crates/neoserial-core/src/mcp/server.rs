@@ -2,18 +2,19 @@ use std::future::Future;
 use std::net::TcpListener;
 use std::sync::Arc;
 
-use rmcp::RoleServer;
-use rmcp::ServerHandler;
 use crate::events::GlobalEvent;
+use axum::response::IntoResponse;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, JsonObject, ListToolsResult,
-    PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool, ToolAnnotations,
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, JsonObject,
+    ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
+    ToolAnnotations,
 };
 use rmcp::service::RequestContext;
+use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::streamable_http_server::StreamableHttpServerConfig;
 use rmcp::transport::streamable_http_server::StreamableHttpService;
-use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
-use axum::response::IntoResponse;
+use rmcp::RoleServer;
+use rmcp::ServerHandler;
 use serde_json::{json, Value};
 
 use super::search::{search_history, SearchHistoryReq};
@@ -28,9 +29,12 @@ fn schema(json: serde_json::Value) -> Arc<JsonObject> {
 
 pub(crate) fn tool_list_response(tools: Vec<Tool>) -> ListToolsResult {
     // 2026-07-28 的客户端要求这两个字段；0 表示不缓存，保留原来的即时获取行为。
-    ListToolsResult { tools, ..Default::default() }
-        .with_ttl_ms(0)
-        .with_cache_scope(rmcp::model::CacheScope::Private)
+    ListToolsResult {
+        tools,
+        ..Default::default()
+    }
+    .with_ttl_ms(0)
+    .with_cache_scope(rmcp::model::CacheScope::Private)
 }
 
 /// MCP HTTP 传输配置。**生产与协议测试夹具必须共用这一份**,
@@ -54,7 +58,10 @@ pub fn http_config() -> StreamableHttpServerConfig {
 pub fn server_info() -> ServerConfig {
     // server name 设为 NeoSerial(应用名),否则 rmcp 默认用 from_build_env 显示 "rmcp"。
     let info = ServerConfig::new(ServerCapabilities::builder().enable_tools().build());
-    info.with_server_info(rmcp::model::Implementation::new("NeoSerial", env!("CARGO_PKG_VERSION")))
+    info.with_server_info(rmcp::model::Implementation::new(
+        "NeoSerial",
+        env!("CARGO_PKG_VERSION"),
+    ))
 }
 
 /// 从 start_port 起递增找空闲端口,上限 start_port+20。
@@ -121,8 +128,10 @@ fn history_line_schema(search_result: bool) -> Value {
     });
     let mut required = vec!["dir", "text", "ts", "ts_ms", "index", "seq"];
     if search_result {
-        properties["matched"] = json!({ "type": "boolean", "description": "本页命中行；false 表示上下文行" });
-        properties["text_truncated"] = json!({ "type": "boolean", "description": "超长行仅返回片段时为 true" });
+        properties["matched"] =
+            json!({ "type": "boolean", "description": "本页命中行；false 表示上下文行" });
+        properties["text_truncated"] =
+            json!({ "type": "boolean", "description": "超长行仅返回片段时为 true" });
         required.push("matched");
     }
     json!({ "type": "object", "properties": properties, "required": required, "additionalProperties": false })
@@ -1068,10 +1077,14 @@ impl ServerHandler for NeoserialHandler {
                     // available_ports 在 Windows 走 SetupAPI 枚举(可卡几十~几百 ms),
                     // 丢到阻塞线程池执行,不占 tokio worker。
                     let shared_for_tool = shared.clone();
-                    let result = tokio::task::spawn_blocking(move || tools::list_ports(&shared_for_tool)).await;
+                    let result =
+                        tokio::task::spawn_blocking(move || tools::list_ports(&shared_for_tool))
+                            .await;
                     match result {
                         Ok(r) => serde_json::to_value(r).unwrap_or_default(),
-                        Err(e) => serde_json::json!({ "ok": false, "error": format!("枚举串口任务异常终止: {}", e) }),
+                        Err(e) => {
+                            serde_json::json!({ "ok": false, "error": format!("枚举串口任务异常终止: {}", e) })
+                        }
                     }
                 }
                 ToolCall::Disconnect(req) => {
@@ -1086,33 +1099,33 @@ impl ServerHandler for NeoserialHandler {
                     match result {
                         Ok(Ok(_)) => serde_json::json!({ "ok": true }),
                         Ok(Err(e)) => serde_json::json!({ "ok": false, "error": e }),
-                        Err(e) => serde_json::json!({ "ok": false, "error": format!("断开任务异常终止: {}", e) }),
+                        Err(e) => {
+                            serde_json::json!({ "ok": false, "error": format!("断开任务异常终止: {}", e) })
+                        }
                     }
                 }
                 ToolCall::GetStatus(req) => {
                     serde_json::to_value(tools::get_status(&shared, req)).unwrap_or_default()
                 }
-                ToolCall::Send(req) => {
-                    match tools::send(&shared, req) {
-                        Ok(r) => serde_json::to_value(r).unwrap_or_default(),
-                        Err(e) => serde_json::json!({ "ok": false, "error": e.error }),
-                    }
-                }
+                ToolCall::Send(req) => match tools::send(&shared, req) {
+                    Ok(r) => serde_json::to_value(r).unwrap_or_default(),
+                    Err(e) => serde_json::json!({ "ok": false, "error": e.error }),
+                },
                 ToolCall::GetHistorySince(req) => {
                     serde_json::to_value(tools::get_history_since(&shared, req)).unwrap_or_default()
                 }
-                ToolCall::WaitFor(req) => {
-                    match tools::wait_for(&shared, req, Some(&ct)).await {
-                        Ok(r) => serde_json::to_value(r).unwrap_or_default(),
-                        Err(e) => serde_json::to_value(e).unwrap_or_default(),
-                    }
-                }
+                ToolCall::WaitFor(req) => match tools::wait_for(&shared, req, Some(&ct)).await {
+                    Ok(r) => serde_json::to_value(r).unwrap_or_default(),
+                    Err(e) => serde_json::to_value(e).unwrap_or_default(),
+                },
                 ToolCall::SearchHistory(req) => {
                     let shared = shared.clone();
                     match tokio::task::spawn_blocking(move || search_history(&shared, req)).await {
                         Ok(Ok(r)) => serde_json::to_value(r).unwrap_or_default(),
                         Ok(Err(e)) => serde_json::to_value(e).unwrap_or_default(),
-                        Err(e) => json!({ "ok": false, "error": format!("检索历史任务异常终止: {}", e) }),
+                        Err(e) => {
+                            json!({ "ok": false, "error": format!("检索历史任务异常终止: {}", e) })
+                        }
                     }
                 }
                 ToolCall::ResetStats(req) => {
@@ -1130,7 +1143,9 @@ impl ServerHandler for NeoserialHandler {
                     match result {
                         Ok(Ok(r)) => serde_json::to_value(r).unwrap_or_default(),
                         Ok(Err(e)) => serde_json::json!({ "ok": false, "error": e.error }),
-                        Err(e) => serde_json::json!({ "ok": false, "error": format!("发送文件任务异常终止: {}", e) }),
+                        Err(e) => {
+                            serde_json::json!({ "ok": false, "error": format!("发送文件任务异常终止: {}", e) })
+                        }
                     }
                 }
                 ToolCall::StartLogging(req) => {
@@ -1143,34 +1158,33 @@ impl ServerHandler for NeoserialHandler {
                     match result {
                         Ok(Ok(r)) => serde_json::to_value(r).unwrap_or_default(),
                         Ok(Err(e)) => serde_json::json!({ "ok": false, "error": e.error }),
-                        Err(e) => serde_json::json!({ "ok": false, "error": format!("启动日志任务异常终止: {}", e) }),
+                        Err(e) => {
+                            serde_json::json!({ "ok": false, "error": format!("启动日志任务异常终止: {}", e) })
+                        }
                     }
                 }
                 ToolCall::StopLogging => {
                     // 文件句柄释放等阻塞操作,丢到阻塞线程池执行。
                     let shared_for_tool = shared.clone();
-                    let result = tokio::task::spawn_blocking(move || {
-                        tools::stop_logging(&shared_for_tool)
-                    })
-                    .await;
+                    let result =
+                        tokio::task::spawn_blocking(move || tools::stop_logging(&shared_for_tool))
+                            .await;
                     match result {
                         Ok(Ok(r)) => serde_json::to_value(r).unwrap_or_default(),
                         Ok(Err(e)) => serde_json::json!({ "ok": false, "error": e.error }),
-                        Err(e) => serde_json::json!({ "ok": false, "error": format!("停止日志任务异常终止: {}", e) }),
+                        Err(e) => {
+                            serde_json::json!({ "ok": false, "error": format!("停止日志任务异常终止: {}", e) })
+                        }
                     }
                 }
-                ToolCall::SequenceRun(req) => {
-                    match tools::sequence_run(&shared, req) {
-                        Ok(r) => serde_json::to_value(r).unwrap_or_default(),
-                        Err(e) => serde_json::json!({ "ok": false, "error": e.error }),
-                    }
-                }
-                ToolCall::SequenceStop(req) => {
-                    match tools::sequence_stop(&shared, req) {
-                        Ok(r) => serde_json::to_value(r).unwrap_or_default(),
-                        Err(e) => serde_json::json!({ "ok": false, "error": e.error }),
-                    }
-                }
+                ToolCall::SequenceRun(req) => match tools::sequence_run(&shared, req) {
+                    Ok(r) => serde_json::to_value(r).unwrap_or_default(),
+                    Err(e) => serde_json::json!({ "ok": false, "error": e.error }),
+                },
+                ToolCall::SequenceStop(req) => match tools::sequence_stop(&shared, req) {
+                    Ok(r) => serde_json::to_value(r).unwrap_or_default(),
+                    Err(e) => serde_json::json!({ "ok": false, "error": e.error }),
+                },
                 ToolCall::SequenceStatus(req) => {
                     serde_json::to_value(tools::sequence_status(&self.shared, req))
                         .unwrap_or_default()
@@ -1178,26 +1192,40 @@ impl ServerHandler for NeoserialHandler {
                 ToolCall::KbSearch(req) => {
                     // 读缓存文件(百 KB 级 JSON 解析),丢到阻塞线程池,不占 tokio worker
                     let shared_for_tool = shared.clone();
-                    match tokio::task::spawn_blocking(move || tools::kb_search(&shared_for_tool, req)).await {
+                    match tokio::task::spawn_blocking(move || {
+                        tools::kb_search(&shared_for_tool, req)
+                    })
+                    .await
+                    {
                         Ok(Ok(r)) => serde_json::to_value(r).unwrap_or_default(),
                         Ok(Err(e)) => serde_json::to_value(e).unwrap_or_default(),
-                        Err(e) => serde_json::json!({ "ok": false, "error": format!("查询任务异常终止: {}", e) }),
+                        Err(e) => {
+                            serde_json::json!({ "ok": false, "error": format!("查询任务异常终止: {}", e) })
+                        }
                     }
                 }
                 ToolCall::KbGet(req) => {
                     let shared_for_tool = shared.clone();
-                    match tokio::task::spawn_blocking(move || tools::kb_get(&shared_for_tool, req)).await {
+                    match tokio::task::spawn_blocking(move || tools::kb_get(&shared_for_tool, req))
+                        .await
+                    {
                         Ok(Ok(r)) => serde_json::to_value(r).unwrap_or_default(),
                         Ok(Err(e)) => serde_json::to_value(e).unwrap_or_default(),
-                        Err(e) => serde_json::json!({ "ok": false, "error": format!("查询任务异常终止: {}", e) }),
+                        Err(e) => {
+                            serde_json::json!({ "ok": false, "error": format!("查询任务异常终止: {}", e) })
+                        }
                     }
                 }
                 ToolCall::KbManuals => {
                     let shared_for_tool = shared.clone();
-                    match tokio::task::spawn_blocking(move || tools::kb_manuals(&shared_for_tool)).await {
+                    match tokio::task::spawn_blocking(move || tools::kb_manuals(&shared_for_tool))
+                        .await
+                    {
                         Ok(Ok(r)) => serde_json::to_value(r).unwrap_or_default(),
                         Ok(Err(e)) => serde_json::to_value(e).unwrap_or_default(),
-                        Err(e) => serde_json::json!({ "ok": false, "error": format!("查询任务异常终止: {}", e) }),
+                        Err(e) => {
+                            serde_json::json!({ "ok": false, "error": format!("查询任务异常终止: {}", e) })
+                        }
                     }
                 }
                 ToolCall::GetSettings => {
@@ -1213,7 +1241,9 @@ impl ServerHandler for NeoserialHandler {
                     match result {
                         Ok(Ok(r)) => serde_json::to_value(r).unwrap_or_default(),
                         Ok(Err(e)) => serde_json::json!({ "ok": false, "error": e.error }),
-                        Err(e) => serde_json::json!({ "ok": false, "error": format!("保存设置任务异常终止: {}", e) }),
+                        Err(e) => {
+                            serde_json::json!({ "ok": false, "error": format!("保存设置任务异常终止: {}", e) })
+                        }
                     }
                 }
                 ToolCall::SendAndRead(req) => {
@@ -1235,7 +1265,9 @@ impl ServerHandler for NeoserialHandler {
                         Ok(Ok(r)) => serde_json::to_value(r).unwrap_or_default(),
                         Ok(Err(e)) => serde_json::json!({ "ok": false, "error": e.error }),
                         // 阻塞任务 panic:占位由 ConnectingGuard 的 Drop 清掉,不会留幽灵。
-                        Err(e) => serde_json::json!({ "ok": false, "error": format!("连接任务异常终止: {}", e) }),
+                        Err(e) => {
+                            serde_json::json!({ "ok": false, "error": format!("连接任务异常终止: {}", e) })
+                        }
                     }
                 }
             };
@@ -1276,10 +1308,12 @@ impl CallRecorder {
             (id, log.activity.snapshot())
         });
         if let (Some(core), Some((_, snapshot))) = (&shared.core, &activity) {
-            core.emit_global(GlobalEvent::McpActivity(super::activity::McpActivityState {
-                running: true,
-                activity: snapshot.clone(),
-            }));
+            core.emit_global(GlobalEvent::McpActivity(
+                super::activity::McpActivityState {
+                    running: true,
+                    activity: snapshot.clone(),
+                },
+            ));
         }
         Self {
             activity_id: activity.map(|(id, _)| id),
@@ -1314,7 +1348,8 @@ impl Drop for CallRecorder {
         let activity = if let Ok(mut log) = self.shared.call_log.lock() {
             log.push(rec.clone());
             if let Some(id) = self.activity_id {
-                log.activity.finish(id, ok, chrono::Utc::now().timestamp_millis());
+                log.activity
+                    .finish(id, ok, chrono::Utc::now().timestamp_millis());
             }
             Some(log.activity.snapshot())
         } else {
@@ -1323,10 +1358,12 @@ impl Drop for CallRecorder {
         if let Some(core) = &self.shared.core {
             core.emit_global(GlobalEvent::McpCall(rec));
             if let Some(snapshot) = activity {
-                core.emit_global(GlobalEvent::McpActivity(super::activity::McpActivityState {
-                    running: true,
-                    activity: snapshot,
-                }));
+                core.emit_global(GlobalEvent::McpActivity(
+                    super::activity::McpActivityState {
+                        running: true,
+                        activity: snapshot,
+                    },
+                ));
             }
         }
     }
@@ -1379,8 +1416,9 @@ fn parse_tool_call(
         SEQUENCE_STOP => parse_tool_args(args, recorder).map(ToolCall::SequenceStop),
         GET_SEQUENCE_STATUS => parse_tool_args(args, recorder).map(ToolCall::SequenceStatus),
         GET_SETTINGS => Ok(ToolCall::GetSettings),
-        SAVE_SETTINGS => parse_tool_args(args, recorder)
-            .map(|req| ToolCall::SaveSettings(Box::new(req))),
+        SAVE_SETTINGS => {
+            parse_tool_args(args, recorder).map(|req| ToolCall::SaveSettings(Box::new(req)))
+        }
         KB_SEARCH => parse_tool_args(args, recorder).map(ToolCall::KbSearch),
         KB_GET => parse_tool_args(args, recorder).map(ToolCall::KbGet),
         KB_MANUALS => Ok(ToolCall::KbManuals),
@@ -1445,9 +1483,7 @@ const PRIORITY_TOOLS: &[&str] = &[
 static MCP_OVERLOAD_REJECTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn mcp_overloaded_response() -> axum::response::Response {
-    let rejected = MCP_OVERLOAD_REJECTED
-        .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        + 1;
+    let rejected = MCP_OVERLOAD_REJECTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
     log::warn!(
         "MCP 过载拒绝(累计 {} 次):并发请求数已达上限 {}",
         rejected,
@@ -1458,8 +1494,7 @@ fn mcp_overloaded_response() -> axum::response::Response {
         [(axum::http::header::RETRY_AFTER, "1")],
         format!(
             "MCP 服务忙:并发请求数已达上限(普通 {},恢复 {}),请稍后重试",
-            MCP_MAX_CONCURRENT_REQUESTS,
-            MCP_PRIORITY_TOOL_CONCURRENCY
+            MCP_MAX_CONCURRENT_REQUESTS, MCP_PRIORITY_TOOL_CONCURRENCY
         ),
     )
         .into_response()
@@ -1475,10 +1510,14 @@ async fn mcp_concurrency_gate(
         Ok(permit) => permit,
         Err(_) => {
             if req.method() != axum::http::Method::POST
-                || req.headers().get("mcp-method").is_some_and(|method| method != "tools/call")
-                || req.headers().get("mcp-name").is_some_and(|name| {
-                    !PRIORITY_TOOLS.iter().any(|tool| name == *tool)
-                })
+                || req
+                    .headers()
+                    .get("mcp-method")
+                    .is_some_and(|method| method != "tools/call")
+                || req
+                    .headers()
+                    .get("mcp-name")
+                    .is_some_and(|name| !PRIORITY_TOOLS.iter().any(|tool| name == *tool))
             {
                 return mcp_overloaded_response();
             }
@@ -1489,22 +1528,33 @@ async fn mcp_concurrency_gate(
             let body = match tokio::time::timeout(
                 std::time::Duration::from_secs(1),
                 axum::body::to_bytes(body, http_config().max_request_body_bytes),
-            ).await {
+            )
+            .await
+            {
                 Ok(Ok(body)) => body,
-                Ok(Err(error)) => return (
-                    axum::http::StatusCode::PAYLOAD_TOO_LARGE,
-                    format!("MCP 请求体读取失败或超过大小限制: {error}"),
-                ).into_response(),
-                Err(_) => return (
-                    axum::http::StatusCode::REQUEST_TIMEOUT,
-                    "MCP 恢复请求体读取超时",
-                ).into_response(),
+                Ok(Err(error)) => {
+                    return (
+                        axum::http::StatusCode::PAYLOAD_TOO_LARGE,
+                        format!("MCP 请求体读取失败或超过大小限制: {error}"),
+                    )
+                        .into_response()
+                }
+                Err(_) => {
+                    return (
+                        axum::http::StatusCode::REQUEST_TIMEOUT,
+                        "MCP 恢复请求体读取超时",
+                    )
+                        .into_response()
+                }
             };
-            let priority = serde_json::from_slice::<Value>(&body).ok().is_some_and(|message| {
-                message["method"] == "tools/call"
-                    && message["params"]["name"].as_str()
-                        .is_some_and(|name| PRIORITY_TOOLS.contains(&name))
-            });
+            let priority = serde_json::from_slice::<Value>(&body)
+                .ok()
+                .is_some_and(|message| {
+                    message["method"] == "tools/call"
+                        && message["params"]["name"]
+                            .as_str()
+                            .is_some_and(|name| PRIORITY_TOOLS.contains(&name))
+                });
             if !priority {
                 return mcp_overloaded_response();
             }
@@ -1542,13 +1592,18 @@ pub fn mcp_router(shared: Arc<McpShared>) -> axum::Router {
 /// 起 MCP streamable HTTP server,bind 127.0.0.1:port/mcp。
 /// 接收已绑定的 std TcpListener(由 bind_port 返回),转 tokio listener 避免竞态。
 /// 在 lib.rs setup 里用 tauri::async_runtime::spawn 调用。
-pub async fn run_server(shared: Arc<McpShared>, listener: std::net::TcpListener) -> Result<(), String> {
+pub async fn run_server(
+    shared: Arc<McpShared>,
+    listener: std::net::TcpListener,
+) -> Result<(), String> {
     let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
     let app = mcp_router(shared);
     // from_std 接管已绑定的 listener,不会重新 bind
-    listener.set_nonblocking(true).map_err(|e| format!("set_nonblocking 失败: {}", e))?;
-    let tokio_listener = tokio::net::TcpListener::from_std(listener)
-        .map_err(|e| format!("from_std 失败: {}", e))?;
+    listener
+        .set_nonblocking(true)
+        .map_err(|e| format!("set_nonblocking 失败: {}", e))?;
+    let tokio_listener =
+        tokio::net::TcpListener::from_std(listener).map_err(|e| format!("from_std 失败: {}", e))?;
     log::info!("MCP server listening on 127.0.0.1:{}/mcp", port);
     axum::serve(tokio_listener, app)
         .await

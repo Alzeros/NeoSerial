@@ -548,7 +548,7 @@ pub fn parse(input: &str) -> Result<Message, String> {
                 return Err("UCS-2 正文需要偶数字节。".into());
             }
             let mut text = String::new();
-            for b in data.chunks_exact(2) {
+            for b in data.as_chunks::<2>().0 {
                 text.push(
                     char::from_u32(u16::from_be_bytes([b[0], b[1]]) as u32)
                         .ok_or("正文包含 UCS-2 不支持的代理项，无法按 UCS-2 解码。")?,

@@ -3,23 +3,19 @@
 use crate::{
     app_hub::{AppHub, GlobalAppHub},
     components::{
-        ContextMenuState, exec_input_edit_action, input_edit_menu_items, neo_icon,
-        render_context_menu, tool_btn,
+        exec_input_edit_action, input_edit_menu_items, neo_icon, render_context_menu, tool_btn,
+        ContextMenuState,
     },
     theme::NeoThemeState,
 };
-use gpui_kit::component::{
-    input::{Input, InputEvent, InputState},
-};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::gpui::{
     div, prelude::FluentBuilder as _, px, uniform_list, AppContext as _, Context, Entity,
-    EventEmitter, FontWeight, Focusable as _, InteractiveElement as _, IntoElement, MouseButton,
+    EventEmitter, Focusable as _, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, Render, ScrollStrategy, StatefulInteractiveElement as _, Styled as _,
     Subscription, UniformListScrollHandle, Window,
 };
-use neoserial_core::ui_logic::suggest::{
-    display_name, example_command, short_title, split_syntax,
-};
+use neoserial_core::ui_logic::suggest::{display_name, example_command, short_title, split_syntax};
 use std::{collections::HashSet, ops::Range};
 
 pub struct FillCommand(pub String);
@@ -198,10 +194,13 @@ impl CommandDetail {
                                 .text_color(p.foreground)
                                 .cursor_pointer()
                                 .hover(|el| el.bg(p.overlay_hover))
-                                .on_mouse_down(MouseButton::Left, cx.listener(move |_, _, _, cx| {
-                                    cx.stop_propagation();
-                                    cx.emit(FillCommand(fill_command.clone()));
-                                }))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |_, _, _, cx| {
+                                        cx.stop_propagation();
+                                        cx.emit(FillCommand(fill_command.clone()));
+                                    }),
+                                )
                                 .child(command),
                         )
                 } else {
@@ -225,11 +224,14 @@ impl CommandDetail {
                     .text_color(p.primary)
                     .cursor_pointer()
                     .hover(|el| el.opacity(0.8))
-                    .on_mouse_down(MouseButton::Left, cx.listener(move |s, _, _, cx| {
-                        cx.stop_propagation();
-                        s.source = i;
-                        cx.notify();
-                    }))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |s, _, _, cx| {
+                            cx.stop_propagation();
+                            s.source = i;
+                            cx.notify();
+                        }),
+                    )
                     .child(title)
             });
 
@@ -252,92 +254,87 @@ impl CommandDetail {
                     .py_3()
                     .text_size(px(12.))
                     .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
                         div()
-                            .font_family("Consolas")
-                            .text_size(px(14.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.foreground)
-                            .child(record.command.trim().to_owned()),
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .font_family("Consolas")
+                                    .text_size(px(14.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(p.foreground)
+                                    .child(record.command.trim().to_owned()),
+                            )
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_color(p.muted_foreground)
+                                    .child(display_name(record)),
+                            ),
                     )
+                    .when(!syntax_lines.is_empty(), |el| {
+                        el.child(div().mt_2().text_color(p.muted_foreground).child("语法"))
+                            .children(syntax_lines.iter().cloned().map(|line| {
+                                div()
+                                    .font_family("Consolas")
+                                    .text_color(p.foreground)
+                                    .child(line)
+                            }))
+                    })
+                    .when(!record.parameters.is_empty(), |el| {
+                        el.child(
+                            div()
+                                .mt_2()
+                                .text_color(p.muted_foreground)
+                                .child("参数（* 必选）"),
+                        )
+                        .child(
+                            div()
+                                .id(("manual-parameters", self.selected))
+                                .max_h(px(240.))
+                                .overflow_y_scroll()
+                                .children(parameters),
+                        )
+                    })
+                    .when(!record.example.trim().is_empty(), |el| {
+                        el.child(
+                            div()
+                                .mt_2()
+                                .text_color(p.muted_foreground)
+                                .child("示例（点击指令填入发送框）"),
+                        )
+                        .child(div().flex().flex_col().gap(px(2.)).children(examples))
+                    })
+                    .when(!record.summary.trim().is_empty(), |el| {
+                        el.child(
+                            div()
+                                .mt_2()
+                                .text_color(p.muted_foreground)
+                                .child(record.summary.clone()),
+                        )
+                    })
                     .child(
                         div()
-                            .min_w_0()
-                            .truncate()
+                            .mt_2()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_1()
                             .text_color(p.muted_foreground)
-                            .child(display_name(record)),
+                            .child(format!(
+                                "来源：{}{}",
+                                index.title(record.document_id),
+                                record
+                                    .page_no
+                                    .map(|n| format!(" · 第 {n} 页"))
+                                    .unwrap_or_default()
+                            ))
+                            .when(entry.records.len() > 1, |el| {
+                                el.child("也见于：").children(source_links)
+                            }),
                     ),
-            )
-            .when(!syntax_lines.is_empty(), |el| {
-                el.child(
-                    div()
-                        .mt_2()
-                        .text_color(p.muted_foreground)
-                        .child("语法"),
-                )
-                .children(syntax_lines.iter().cloned().map(|line| {
-                    div()
-                        .font_family("Consolas")
-                        .text_color(p.foreground)
-                        .child(line)
-                }))
-            })
-            .when(!record.parameters.is_empty(), |el| {
-                el.child(
-                    div()
-                        .mt_2()
-                        .text_color(p.muted_foreground)
-                        .child("参数（* 必选）"),
-                )
-                .child(
-                    div()
-                        .id(("manual-parameters", self.selected))
-                        .max_h(px(240.))
-                        .overflow_y_scroll()
-                        .children(parameters),
-                )
-            })
-            .when(!record.example.trim().is_empty(), |el| {
-                el.child(
-                    div()
-                        .mt_2()
-                        .text_color(p.muted_foreground)
-                        .child("示例（点击指令填入发送框）"),
-                )
-                .child(div().flex().flex_col().gap(px(2.)).children(examples))
-            })
-            .when(!record.summary.trim().is_empty(), |el| {
-                el.child(
-                    div()
-                        .mt_2()
-                        .text_color(p.muted_foreground)
-                        .child(record.summary.clone()),
-                )
-            })
-            .child(
-                div()
-                    .mt_2()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_1()
-                    .text_color(p.muted_foreground)
-                    .child(format!(
-                        "来源：{}{}",
-                        index.title(record.document_id),
-                        record
-                            .page_no
-                            .map(|n| format!(" · 第 {n} 页"))
-                            .unwrap_or_default()
-                    ))
-                    .when(entry.records.len() > 1, |el| {
-                        el.child("也见于：").children(source_links)
-                    }),
-            ),
                 ("manual-detail-enter", detail_key),
                 0.0,
                 6.0,
@@ -472,16 +469,18 @@ impl Render for CommandDetail {
                             .min_w_0()
                             .on_mouse_down(
                                 MouseButton::Right,
-                                cx.listener(|this, ev: &gpui_kit::gpui::MouseDownEvent, window, cx| {
-                                    let fh = this.query.read(cx).focus_handle(cx);
-                                    window.focus(&fh, cx);
-                                    this.context_menu = Some(ContextMenuState {
-                                        anchor: ev.position,
-                                        items: input_edit_menu_items(&this.query, cx),
-                                    });
-                                    cx.stop_propagation();
-                                    cx.notify();
-                                }),
+                                cx.listener(
+                                    |this, ev: &gpui_kit::gpui::MouseDownEvent, window, cx| {
+                                        let fh = this.query.read(cx).focus_handle(cx);
+                                        window.focus(&fh, cx);
+                                        this.context_menu = Some(ContextMenuState {
+                                            anchor: ev.position,
+                                            items: input_edit_menu_items(&this.query, cx),
+                                        });
+                                        cx.stop_propagation();
+                                        cx.notify();
+                                    },
+                                ),
                             )
                             .child(Input::new(&self.query).prefix(search_icon).cleanable(true)),
                     ),
@@ -496,99 +495,96 @@ impl Render for CommandDetail {
                         .flex_1()
                         .min_h_0()
                         .child(
-                            div()
-                                .py_1()
-                                .flex_shrink_0()
-                                .child(
-                                    uniform_list(
-                                        "manual-results",
-                                        n,
-                                        cx.processor(|panel, range: Range<usize>, _, cx| {
-                                            let index = &panel.hub.read(cx).manuals;
-                                            let p = &NeoThemeState::global(cx).palette;
-                                            let hover = p.overlay_hover;
-                                            range
-                                                .filter_map(|i| {
-                                                    let e = index
-                                                        .entries
-                                                        .get(*panel.results.get(i)?)?;
-                                                    let source = short_title(
-                                                        &index.title(e.records[0].document_id),
-                                                    );
-                                                    Some(
-                                                        div()
-                                                            .id(("result", i))
-                                                            .flex()
-                                                            .items_center()
-                                                            .h(px(30.))
-                                                            .w_full()
-                                                            .px_2()
-                                                            .gap_2()
-                                                            .cursor_pointer()
-                                                            .when(panel.selected == i, |r| {
-                                                                r.bg(p.overlay_hover)
-                                                                    .border_l_2()
-                                                                    .border_color(p.primary)
-                                                            })
-                                                            .hover(move |s| s.bg(hover))
-                                                            .on_mouse_down(MouseButton::Left, cx.listener(
-                                                                move |s, _, _, cx| {
-                                                                    cx.stop_propagation();
-                                                                    s.selected = i;
-                                                                    s.source = 0;
-                                                                    cx.notify();
-                                                                },
-                                                            ))
-                                                            .child(
+                            div().py_1().flex_shrink_0().child(
+                                uniform_list(
+                                    "manual-results",
+                                    n,
+                                    cx.processor(|panel, range: Range<usize>, _, cx| {
+                                        let index = &panel.hub.read(cx).manuals;
+                                        let p = &NeoThemeState::global(cx).palette;
+                                        let hover = p.overlay_hover;
+                                        range
+                                            .filter_map(|i| {
+                                                let e =
+                                                    index.entries.get(*panel.results.get(i)?)?;
+                                                let source = short_title(
+                                                    &index.title(e.records[0].document_id),
+                                                );
+                                                Some(
+                                                    div()
+                                                        .id(("result", i))
+                                                        .flex()
+                                                        .items_center()
+                                                        .h(px(30.))
+                                                        .w_full()
+                                                        .px_2()
+                                                        .gap_2()
+                                                        .cursor_pointer()
+                                                        .when(panel.selected == i, |r| {
+                                                            r.bg(p.overlay_hover)
+                                                                .border_l_2()
+                                                                .border_color(p.primary)
+                                                        })
+                                                        .hover(move |s| s.bg(hover))
+                                                        .on_mouse_down(
+                                                            MouseButton::Left,
+                                                            cx.listener(move |s, _, _, cx| {
+                                                                cx.stop_propagation();
+                                                                s.selected = i;
+                                                                s.source = 0;
+                                                                cx.notify();
+                                                            }),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .max_w(px(72.))
+                                                                .flex_shrink_0()
+                                                                .truncate()
+                                                                .px(px(6.))
+                                                                .py(px(1.))
+                                                                .rounded(px(3.))
+                                                                .bg(p.border_subtle)
+                                                                .text_size(px(10.))
+                                                                .text_color(p.muted_foreground)
+                                                                .child(source),
+                                                        )
+                                                        .when(e.records.len() > 1, |el| {
+                                                            el.child(
                                                                 div()
-                                                                    .max_w(px(72.))
-                                                                    .flex_shrink_0()
-                                                                    .truncate()
-                                                                    .px(px(6.))
-                                                                    .py(px(1.))
-                                                                    .rounded(px(3.))
-                                                                    .bg(p.border_subtle)
                                                                     .text_size(px(10.))
                                                                     .text_color(p.muted_foreground)
-                                                                    .child(source),
+                                                                    .child(format!(
+                                                                        "+{}",
+                                                                        e.records.len() - 1
+                                                                    )),
                                                             )
-                                                            .when(e.records.len() > 1, |el| {
-                                                                el.child(
-                                                                    div()
-                                                                        .text_size(px(10.))
-                                                                        .text_color(p.muted_foreground)
-                                                                        .child(format!(
-                                                                            "+{}",
-                                                                            e.records.len() - 1
-                                                                        )),
-                                                                )
-                                                            })
-                                                            .child(
-                                                                div()
-                                                                    .min_w_0()
-                                                                    .flex_shrink_0()
-                                                                    .w(px(112.))
-                                                                    .truncate()
-                                                                    .font_family("Consolas")
-                                                                    .text_color(p.foreground)
-                                                                    .child(e.key.clone()),
-                                                            )
-                                                            .child(
-                                                                div()
-                                                                    .flex_1()
-                                                                    .min_w_0()
-                                                                    .truncate()
-                                                                    .text_color(p.muted_foreground)
-                                                                    .child(display_name(&e.records[0])),
-                                                            ),
-                                                    )
-                                                })
-                                                .collect()
-                                        }),
-                                    )
-                                    .track_scroll(&self.scroll)
-                                    .h(px(results_height)),
-                                ),
+                                                        })
+                                                        .child(
+                                                            div()
+                                                                .min_w_0()
+                                                                .flex_shrink_0()
+                                                                .w(px(112.))
+                                                                .truncate()
+                                                                .font_family("Consolas")
+                                                                .text_color(p.foreground)
+                                                                .child(e.key.clone()),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .flex_1()
+                                                                .min_w_0()
+                                                                .truncate()
+                                                                .text_color(p.muted_foreground)
+                                                                .child(display_name(&e.records[0])),
+                                                        ),
+                                                )
+                                            })
+                                            .collect()
+                                    }),
+                                )
+                                .track_scroll(&self.scroll)
+                                .h(px(results_height)),
+                            ),
                         )
                         .child(self.details(cx)),
                 )

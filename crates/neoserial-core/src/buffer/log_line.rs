@@ -1,6 +1,6 @@
-use serde::Serialize;
 use crate::util::codec::bytes_to_ascii;
 use crate::util::hex_fmt::format_hex_dump;
+use serde::Serialize;
 
 /// 数据方向。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -46,7 +46,13 @@ impl LogLine {
     /// 构造一行。ts 已格式化好；raw 为原始字节；error_keywords 用于判定是否标红；
     /// line_index 为本次连接期间的行号(调用方从 per-conn 计数器 fetch_add 拿)。
     /// ts_ms 置 0:只给测试与旧数据用,生产路径用 `now`。
-    pub fn new(ts: String, dir: Dir, raw: Vec<u8>, error_keywords: &[String], line_index: u64) -> Self {
+    pub fn new(
+        ts: String,
+        dir: Dir,
+        raw: Vec<u8>,
+        error_keywords: &[String],
+        line_index: u64,
+    ) -> Self {
         let ascii = bytes_to_ascii(&raw);
         let is_error = match dir {
             // 只有 Rx 行参与判定:reader 传设置里的 error_keywords,Tx 路径传 &[](自己发的
@@ -96,10 +102,18 @@ mod tests {
             .unwrap()
             .as_millis() as u64;
         let line = LogLine::now(Dir::Rx, b"OK".to_vec(), &kws(), 7);
-        assert!(line.ts_ms >= before && line.ts_ms <= before + 1000, "ts_ms 应是当前 Unix 毫秒: {}", line.ts_ms);
+        assert!(
+            line.ts_ms >= before && line.ts_ms <= before + 1000,
+            "ts_ms 应是当前 Unix 毫秒: {}",
+            line.ts_ms
+        );
         assert_eq!(line.ts.len(), "HH:MM:SS.mmm".len(), "ts 格式: {}", line.ts);
         let millis_in_ts: u64 = line.ts[9..].parse().unwrap();
-        assert_eq!(millis_in_ts, line.ts_ms % 1000, "ts 的毫秒位应与 ts_ms 同一次取钟");
+        assert_eq!(
+            millis_in_ts,
+            line.ts_ms % 1000,
+            "ts 的毫秒位应与 ts_ms 同一次取钟"
+        );
         assert_eq!(line.line_index, 7);
 
         let fixed = LogLine::new("08:00:00.000".into(), Dir::Rx, b"OK".to_vec(), &kws(), 0);
@@ -127,13 +141,25 @@ mod tests {
 
     #[test]
     fn test_error_keyword() {
-        let line = LogLine::new("08:00:00.000".into(), Dir::Rx, b"+CME ERROR: 100".to_vec(), &kws(), 0);
+        let line = LogLine::new(
+            "08:00:00.000".into(),
+            Dir::Rx,
+            b"+CME ERROR: 100".to_vec(),
+            &kws(),
+            0,
+        );
         assert!(line.is_error);
     }
 
     #[test]
     fn test_error_case_insensitive() {
-        let line = LogLine::new("08:00:00.000".into(), Dir::Rx, b"error: fail".to_vec(), &kws(), 0);
+        let line = LogLine::new(
+            "08:00:00.000".into(),
+            Dir::Rx,
+            b"error: fail".to_vec(),
+            &kws(),
+            0,
+        );
         assert!(line.is_error);
     }
 

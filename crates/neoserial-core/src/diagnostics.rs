@@ -58,7 +58,7 @@ impl Sanitizer {
 
     pub fn from_custom_paths(mut entries: Vec<(String, &'static str)>) -> Self {
         // 最长前缀优先，避免 <USER_HOME> 抢先覆盖更具体的 <APPDATA> / <LOCAL_DIR>。
-        entries.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+        entries.sort_by_key(|a| std::cmp::Reverse(a.0.len()));
         Self {
             path_replacements: entries,
         }
@@ -350,8 +350,7 @@ impl DiagnosticsHub {
             std::process::id()
         );
         let path = self.panics_dir.join(filename);
-        let text = serde_json::to_string_pretty(&payload)
-            .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+        let text = serde_json::to_string_pretty(&payload).map_err(io::Error::other)?;
         fs::write(&path, text)?;
         prune_crash_records(&self.panics_dir);
         Ok(path)

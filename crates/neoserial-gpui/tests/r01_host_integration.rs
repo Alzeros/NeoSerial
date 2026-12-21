@@ -71,12 +71,19 @@ fn real_binary_embeds_icon_version_and_gpui_per_monitor_v2_manifest() {
     assert!(bin.is_file(), "被测可执行文件不存在: {}", bin.display());
 
     unsafe {
-        let module = LoadLibraryExW(&HSTRING::from(bin.as_os_str()), None, LOAD_LIBRARY_AS_DATAFILE)
-            .expect("应能以数据文件方式加载可执行资源");
+        let module = LoadLibraryExW(
+            &HSTRING::from(bin.as_os_str()),
+            None,
+            LOAD_LIBRARY_AS_DATAFILE,
+        )
+        .expect("应能以数据文件方式加载可执行资源");
 
         // 1. 资源 ID=1 图标存在（供资源管理器、GPUI 窗口与系统托盘共用）
         let icon_res = FindResourceW(Some(module), PCWSTR(1 as _), RT_GROUP_ICON);
-        assert!(!icon_res.is_invalid(), "可执行文件必须嵌入资源 ID=1 的应用图标");
+        assert!(
+            !icon_res.is_invalid(),
+            "可执行文件必须嵌入资源 ID=1 的应用图标"
+        );
 
         // 2. 版本元数据资源存在
         let ver_res = FindResourceW(Some(module), PCWSTR(1 as _), RT_VERSION);
@@ -588,10 +595,7 @@ fn r01_native_background_mode_tray_and_zero_window_residency() {
                 handle
                     .update(cx, |_, w, cx| {
                         // 直接触发关闭回调链（on_window_should_close → request_close）
-                        w.dispatch_action(
-                            Box::new(gpui_kit::gpui::NoAction),
-                            cx,
-                        );
+                        w.dispatch_action(Box::new(gpui_kit::gpui::NoAction), cx);
                         // 通过 Win32 WM_CLOSE 真实走系统关闭路径
                         w.remove_window();
                     })
@@ -672,7 +676,10 @@ fn r01_native_background_mode_tray_and_zero_window_residency() {
                     }
                 }
                 cx.update(|cx| {
-                    assert!(!hub_test.read(cx).tray_active(), "关闭后台模式应隐藏托盘图标");
+                    assert!(
+                        !hub_test.read(cx).tray_active(),
+                        "关闭后台模式应隐藏托盘图标"
+                    );
                     assert!(
                         hub_test.read(cx).serial_window_handle("main").is_some(),
                         "零窗口态关闭后台模式必须自动补开串口窗口"
@@ -684,5 +691,8 @@ fn r01_native_background_mode_tray_and_zero_window_residency() {
             .detach();
         });
 
-    assert!(passed.load(Ordering::SeqCst), "R01 原生托盘与零窗口常驻验收未完成");
+    assert!(
+        passed.load(Ordering::SeqCst),
+        "R01 原生托盘与零窗口常驻验收未完成"
+    );
 }

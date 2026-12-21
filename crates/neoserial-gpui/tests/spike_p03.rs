@@ -11,14 +11,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use neoserial_gpui::spike::bridge::{
-    BridgeBatch, CoalesceStats, StreamRate, TokioBridge, drain_coalesced, make_simulated_line,
+    drain_coalesced, make_simulated_line, BridgeBatch, CoalesceStats, StreamRate, TokioBridge,
 };
 use neoserial_gpui::spike::ime_input::{
-    SuggestKeyDecision, build_mock_suggestions, decide_suggest_key,
+    build_mock_suggestions, decide_suggest_key, SuggestKeyDecision,
 };
 use neoserial_gpui::spike::log_viewport::{
-    DisplayMode, SelectionPos, TextSelection, adaptive_hex_cols, clamp_utf8_boundary,
-    format_hex_subrows, format_visual_subrows, word_bounds_at,
+    adaptive_hex_cols, clamp_utf8_boundary, format_hex_subrows, format_visual_subrows,
+    word_bounds_at, DisplayMode, SelectionPos, TextSelection,
 };
 
 #[test]
@@ -148,7 +148,9 @@ fn spike2_ime_composing_never_hijacks_keys_and_suggest_works() {
     let history = vec!["AT+CSQ".to_string(), "中文历史".to_string()];
     let cjk = build_mock_suggestions("中文", &history, false);
     assert!(cjk.iter().any(|i| i.command == "中文历史" && i.is_history));
-    assert!(cjk.iter().any(|i| i.command == "中文测试指令" && !i.is_history));
+    assert!(cjk
+        .iter()
+        .any(|i| i.command == "中文测试指令" && !i.is_history));
 }
 
 #[test]
@@ -167,7 +169,11 @@ fn spike3_adaptive_hex_cols_breakpoints_and_alignment() {
     // 校验非整除长度（10 字节按 8 列拆 2 行）右侧 ASCII 竖线严格对齐
     let rows = format_hex_subrows(b"0123456789", 8);
     assert_eq!(rows.len(), 2);
-    assert_eq!(rows[0].find('|'), rows[1].find('|'), "末行补齐后分隔符应对齐");
+    assert_eq!(
+        rows[0].find('|'),
+        rows[1].find('|'),
+        "末行补齐后分隔符应对齐"
+    );
 }
 
 #[test]
@@ -213,5 +219,8 @@ fn spike5_tokio_bridge_burst_coalescing_and_graceful_shutdown() {
     while let Ok(BridgeBatch::Lines(b)) = rx.try_recv() {
         drained_after_close += b.len();
     }
-    assert!(rx.is_closed(), "关闭后通道应标记 closed (residual={drained_after_close})");
+    assert!(
+        rx.is_closed(),
+        "关闭后通道应标记 closed (residual={drained_after_close})"
+    );
 }

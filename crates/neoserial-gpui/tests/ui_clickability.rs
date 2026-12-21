@@ -16,8 +16,8 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui_kit::gpui::{
-    AppContext as _, AsyncApp, Bounds, ParentElement as _, QuitMode, Styled as _, WindowBounds,
-    WindowOptions, px, size,
+    px, size, AppContext as _, AsyncApp, Bounds, ParentElement as _, QuitMode, Styled as _,
+    WindowBounds, WindowOptions,
 };
 use neoserial_core::config::settings::Settings;
 use neoserial_core::{CorePolicy, StoragePaths};
@@ -140,8 +140,10 @@ fn windows_titlebar_and_popovers_real_win32_clickability() {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let root =
-        std::env::temp_dir().join(format!("neoserial-click-all-{}-{nonce}", std::process::id()));
+    let root = std::env::temp_dir().join(format!(
+        "neoserial-click-all-{}-{nonce}",
+        std::process::id()
+    ));
     fs::create_dir_all(&root).unwrap();
     let paths = StoragePaths::isolated(root.clone());
     let mut settings = Settings::default_settings();
@@ -180,7 +182,11 @@ fn windows_titlebar_and_popovers_real_win32_clickability() {
                 let (hwnd, scale, width) = main_handle
                     .update(cx, |_, w, cx| {
                         w.draw(cx).clear(cx);
-                        (extract_hwnd(w), w.scale_factor(), f32::from(w.viewport_size().width))
+                        (
+                            extract_hwnd(w),
+                            w.scale_factor(),
+                            f32::from(w.viewport_size().width),
+                        )
                     })
                     .unwrap();
                 cx.background_executor()
@@ -192,8 +198,14 @@ fn windows_titlebar_and_popovers_real_win32_clickability() {
                 assert_eq!(probe_nchittest(hwnd, scale, 260.0, 16.0), HTCAPTION);
 
                 // 2. 右侧 Windows 原生窗口控制按钮（48px × 3）必须是 HTMINBUTTON / HTMAXBUTTON / HTCLOSE
-                assert_eq!(probe_nchittest(hwnd, scale, width - 120.0, 16.0), HTMINBUTTON);
-                assert_eq!(probe_nchittest(hwnd, scale, width - 72.0, 16.0), HTMAXBUTTON);
+                assert_eq!(
+                    probe_nchittest(hwnd, scale, width - 120.0, 16.0),
+                    HTMINBUTTON
+                );
+                assert_eq!(
+                    probe_nchittest(hwnd, scale, width - 72.0, 16.0),
+                    HTMAXBUTTON
+                );
                 assert_eq!(probe_nchittest(hwnd, scale, width - 24.0, 16.0), HTCLOSE);
 
                 // 3. 标题栏右侧 4 枚图标按钮区（设置、侧栏切换、置顶、+ 新窗，位于 x = width - 145..width - 305）必须全部为 HTCLIENT
@@ -223,7 +235,10 @@ fn windows_titlebar_and_popovers_real_win32_clickability() {
                 // 5. 真实点击「置顶」图钉图标（width - 243）→ 验证真实 Win32 WS_EX_TOPMOST 开关可逆
                 let mut toggled_topmost = false;
                 for offset in [242.0f32, 232.0, 250.0] {
-                    assert_eq!(real_win32_click(hwnd, scale, width - offset, 16.0), HTCLIENT);
+                    assert_eq!(
+                        real_win32_click(hwnd, scale, width - offset, 16.0),
+                        HTCLIENT
+                    );
                     cx.background_executor()
                         .timer(Duration::from_millis(60))
                         .await;
@@ -244,7 +259,10 @@ fn windows_titlebar_and_popovers_real_win32_clickability() {
                 // 6. 真实点击「+」新窗口图标（width - 282）→ 打开第二串口窗
                 let mut opened_new_win = false;
                 for offset in [282.0f32, 272.0, 290.0] {
-                    assert_eq!(real_win32_click(hwnd, scale, width - offset, 16.0), HTCLIENT);
+                    assert_eq!(
+                        real_win32_click(hwnd, scale, width - offset, 16.0),
+                        HTCLIENT
+                    );
                     cx.background_executor()
                         .timer(Duration::from_millis(120))
                         .await;
@@ -333,7 +351,11 @@ fn windows_titlebar_and_popovers_real_win32_clickability() {
                 let (hwnd_bp, scale_bp, w_bp) = win_bp
                     .update(cx, |_, w, cx| {
                         w.draw(cx).clear(cx);
-                        (extract_hwnd(w), w.scale_factor(), f32::from(w.viewport_size().width))
+                        (
+                            extract_hwnd(w),
+                            w.scale_factor(),
+                            f32::from(w.viewport_size().width),
+                        )
                     })
                     .unwrap();
                 let bp_entity = bp_slot.lock().unwrap().clone().unwrap();
@@ -451,7 +473,10 @@ fn windows_titlebar_and_popovers_real_win32_clickability() {
                 cx.background_executor()
                     .timer(Duration::from_millis(40))
                     .await;
-                assert_eq!(cx.update(|cx| sel_entity.read(cx).selected().to_string()), "COM1");
+                assert_eq!(
+                    cx.update(|cx| sel_entity.read(cx).selected().to_string()),
+                    "COM1"
+                );
                 let _ = real_win32_click(hwnd_sel, scale_sel, 60.0, 14.0);
                 cx.background_executor()
                     .timer(Duration::from_millis(40))
@@ -460,7 +485,10 @@ fn windows_titlebar_and_popovers_real_win32_clickability() {
                 cx.background_executor()
                     .timer(Duration::from_millis(40))
                     .await;
-                assert_eq!(cx.update(|cx| sel_entity.read(cx).selected().to_string()), "COM3");
+                assert_eq!(
+                    cx.update(|cx| sel_entity.read(cx).selected().to_string()),
+                    "COM3"
+                );
                 let _ = win_sel.update(cx, |_, w, _| w.remove_window());
 
                 let cb_events: Arc<std::sync::Mutex<Vec<bool>>> =
@@ -505,7 +533,11 @@ fn windows_titlebar_and_popovers_real_win32_clickability() {
                 let (hwnd_cb, scale_cb, w_cb) = win_cb
                     .update(cx, |_, w, cx| {
                         w.draw(cx).clear(cx);
-                        (extract_hwnd(w), w.scale_factor(), f32::from(w.viewport_size().width))
+                        (
+                            extract_hwnd(w),
+                            w.scale_factor(),
+                            f32::from(w.viewport_size().width),
+                        )
                     })
                     .unwrap();
                 let cb_entity = cb_slot.lock().unwrap().clone().unwrap();

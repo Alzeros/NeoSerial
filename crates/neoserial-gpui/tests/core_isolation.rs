@@ -13,8 +13,8 @@ use std::sync::Arc;
 use neoserial_core::config::settings::{DataBits, FlowControl, Parity};
 use neoserial_core::services::auto_connect::AutoConnectParams;
 use neoserial_core::{
-    AppCore, ChannelEventSink, CoreEvent, GlobalEvent, NoopHostBridge, cleanup_and_shutdown,
-    get_mcp_status, start_background_services, start_mcp,
+    cleanup_and_shutdown, get_mcp_status, start_background_services, start_mcp, AppCore,
+    ChannelEventSink, CoreEvent, GlobalEvent, NoopHostBridge,
 };
 use neoserial_gpui::DevProfile;
 
@@ -22,10 +22,7 @@ struct TempSandbox(PathBuf);
 
 impl TempSandbox {
     fn new(tag: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!(
-            "neoserial-m01-{}-{tag}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("neoserial-m01-{}-{tag}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         Self(dir)
@@ -54,7 +51,10 @@ fn dev_profile_wired_to_app_core_stays_strictly_isolated_and_emits_typed_events(
 
     let paths = dev.storage_paths();
     let policy = dev.core_policy();
-    assert!(paths.mcp_registry.is_none(), "开发态必须彻底禁用正式注册表路径");
+    assert!(
+        paths.mcp_registry.is_none(),
+        "开发态必须彻底禁用正式注册表路径"
+    );
     assert!(!policy.mcp_enabled && !policy.updates_enabled && !policy.auto_connect_enabled);
 
     let rt = tokio::runtime::Builder::new_multi_thread()

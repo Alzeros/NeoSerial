@@ -295,9 +295,8 @@ impl SettingsDialog {
                                     .on_mouse_down(
                                         MouseButton::Left,
                                         cx.listener(|s, _, _, cx| {
-                                            s.hub.update(cx, |h, cx| {
-                                                h.check_for_updates_manual(cx)
-                                            });
+                                            s.hub
+                                                .update(cx, |h, cx| h.check_for_updates_manual(cx));
                                         }),
                                     )
                                     .child("重新检查"),
@@ -384,35 +383,34 @@ impl SettingsDialog {
             "开发隔离版已禁用网络更新检查；此项修改立即保存，正式版默认启用独立更新通道。"
         };
 
-        card_box
-            .child(
-                div()
-                    .mt(px(12.))
-                    .pt(px(12.))
-                    .border_t_1()
-                    .border_color(p.border)
-                    .child(switch_row(
-                        "upd-auto-toggle",
-                        "自动检查更新",
-                        auto_check,
-                        saving_pref,
-                        Some(self.help("upd-auto", true, "自动检查更新", auto_help_text, p, cx)),
-                        p,
-                        cx.listener(move |s, _, _, cx| {
-                            s.hub
-                                .update(cx, |h, cx| h.set_update_auto_check(!auto_check, cx));
-                        }),
-                    ))
-                    .when_some(pref_error, |el, err| {
-                        el.child(
-                            div()
-                                .mt(px(4.))
-                                .text_size(px(11.))
-                                .text_color(p.error)
-                                .child(err),
-                        )
+        card_box.child(
+            div()
+                .mt(px(12.))
+                .pt(px(12.))
+                .border_t_1()
+                .border_color(p.border)
+                .child(switch_row(
+                    "upd-auto-toggle",
+                    "自动检查更新",
+                    auto_check,
+                    saving_pref,
+                    Some(self.help("upd-auto", true, "自动检查更新", auto_help_text, p, cx)),
+                    p,
+                    cx.listener(move |s, _, _, cx| {
+                        s.hub
+                            .update(cx, |h, cx| h.set_update_auto_check(!auto_check, cx));
                     }),
-            )
+                ))
+                .when_some(pref_error, |el, err| {
+                    el.child(
+                        div()
+                            .mt(px(4.))
+                            .text_size(px(11.))
+                            .text_color(p.error)
+                            .child(err),
+                    )
+                }),
+        )
     }
 
     pub(super) fn about(&self, cx: &Context<Self>) -> Div {
@@ -1245,8 +1243,7 @@ impl SettingsDialog {
                 .into_any_element()
         };
 
-        let resolved_latin =
-            crate::views::log_view::resolve_installed_mono_font(&latin_font, cx);
+        let resolved_latin = crate::views::log_view::resolve_installed_mono_font(&latin_font, cx);
         let sample_line = |is_tx: bool, ts: &'static str, body: &'static str| {
             let badge_label = match (full_dir, is_tx) {
                 (true, true) => "发送",
@@ -1314,12 +1311,7 @@ impl SettingsDialog {
                                     .child(self.selects["/ui/log_font_latin"].clone()),
                             )
                             .child(div().flex_1())
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .text_size(px(13.))
-                                    .child("中文字体"),
-                            )
+                            .child(div().flex_shrink_0().text_size(px(13.)).child("中文字体"))
                             .child(
                                 div()
                                     .w(px(130.))
@@ -1531,11 +1523,7 @@ impl SettingsDialog {
                 .unwrap_or(p.primary);
             let off_border = p.border;
             let on_border = p.primary;
-            let hover_border = if selected {
-                p.primary
-            } else {
-                p.border_strong
-            };
+            let hover_border = if selected { p.primary } else { p.border_strong };
             div()
                 .id(SharedString::from(format!("theme-card-{key}")))
                 .flex_1()
@@ -1600,7 +1588,11 @@ impl SettingsDialog {
                 .with_spring(
                     SharedString::from(format!("theme-card-border-{key}")),
                     crate::components::motion::state_spring(selected),
-                    move |el, t| el.border_color(crate::components::motion::lerp_hsla(off_border, on_border, t)),
+                    move |el, t| {
+                        el.border_color(crate::components::motion::lerp_hsla(
+                            off_border, on_border, t,
+                        ))
+                    },
                 )
                 .into_any_element()
         };
@@ -1610,7 +1602,10 @@ impl SettingsDialog {
             .flex_col()
             .gap(px(12.))
             .when(self.hub.read(cx).settings.presets.theme == "custom", |el| {
-                el.child(hint("已保留旧版自定义配色。应用新预设后，无法在此切回旧配色。", cx))
+                el.child(hint(
+                    "已保留旧版自定义配色。应用新预设后，无法在此切回旧配色。",
+                    cx,
+                ))
             })
             .children(ThemePreset::ALL.chunks(2).map(|pair| {
                 div()

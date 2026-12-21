@@ -13,9 +13,9 @@
 
 use gpui_kit::component::{Icon, IconName, Sizable as _, TitleBar};
 use gpui_kit::gpui::{
-    AnyElement, App, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce,
-    StatefulInteractiveElement as _, Styled as _, TitlebarOptions, Window, WindowControlArea,
-    WindowOptions, div, prelude::FluentBuilder as _, px, white,
+    div, prelude::FluentBuilder as _, px, white, AnyElement, App, InteractiveElement as _,
+    IntoElement, ParentElement as _, Pixels, RenderOnce, StatefulInteractiveElement as _,
+    Styled as _, TitlebarOptions, Window, WindowControlArea, WindowOptions,
 };
 
 use crate::theme::NeoThemeState;
@@ -103,27 +103,25 @@ impl RenderOnce for NeoTitleBar {
         let has_right_actions = !self.right_actions.is_empty();
         let h = self.height;
 
-        let make_win_btn = |id: &'static str,
-                            icon: IconName,
-                            area: WindowControlArea,
-                            is_close: bool| {
-            let hbg = if is_close { close_hover_bg } else { hover_bg };
-            let abg = if is_close { close_active_bg } else { active_bg };
-            let hfg = if is_close { white() } else { fg };
-            div()
-                .id(id)
-                .flex()
-                .items_center()
-                .justify_center()
-                .w(px(ctrl_w))
-                .h_full()
-                .flex_shrink_0()
-                .text_color(muted)
-                .hover(move |s| s.bg(hbg).text_color(hfg))
-                .active(move |s| s.bg(abg).text_color(hfg))
-                .when(is_windows, |el| el.window_control_area(area))
-                .child(Icon::new(icon).small())
-        };
+        let make_win_btn =
+            |id: &'static str, icon: IconName, area: WindowControlArea, is_close: bool| {
+                let hbg = if is_close { close_hover_bg } else { hover_bg };
+                let abg = if is_close { close_active_bg } else { active_bg };
+                let hfg = if is_close { white() } else { fg };
+                div()
+                    .id(id)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .w(px(ctrl_w))
+                    .h_full()
+                    .flex_shrink_0()
+                    .text_color(muted)
+                    .hover(move |s| s.bg(hbg).text_color(hfg))
+                    .active(move |s| s.bg(abg).text_color(hfg))
+                    .when(is_windows, |el| el.window_control_area(area))
+                    .child(Icon::new(icon).small())
+            };
 
         div()
             .id("neo-title-bar")

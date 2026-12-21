@@ -103,7 +103,11 @@ mod tests {
     fn test_file_format_trailing_crlf_trimmed() {
         // 行尾 CR/LF 去掉(存盘线程每行统一补 \n),不应转义也不应留下空行
         let l = rx_line("08:00:01.123", b"OK\r\n");
-        let cfg = DisplayConfig { show_timestamp: true, log_send: true, dir_label: DirLabel::Full };
+        let cfg = DisplayConfig {
+            show_timestamp: true,
+            log_send: true,
+            dir_label: DirLabel::Full,
+        };
         let s = format_line_for_file(&l, &cfg, false);
         assert_eq!(s, "[接收] 08:00:01.123 | OK");
         assert!(!s.contains("\\x0D"));
@@ -114,22 +118,40 @@ mod tests {
         // 发送 raw 自带行尾(AT\r\n);存盘线程再补 \n,格式化时必须先去掉行尾,
         // 否则文件里每条发送记录后面都会多一个空行。
         let l = tx_line("08:00:01.000", b"AT\r\n");
-        let cfg = DisplayConfig { show_timestamp: true, log_send: true, dir_label: DirLabel::Full };
-        assert_eq!(format_line_for_file(&l, &cfg, false), "[发送] 08:00:01.000 | AT");
+        let cfg = DisplayConfig {
+            show_timestamp: true,
+            log_send: true,
+            dir_label: DirLabel::Full,
+        };
+        assert_eq!(
+            format_line_for_file(&l, &cfg, false),
+            "[发送] 08:00:01.000 | AT"
+        );
     }
 
     #[test]
     fn test_file_format_index_then_direction_then_timestamp() {
         // 字段顺序与日志区一致:行号 → 方向 → 时间 → 内容
         let l = LogLine::new("08:00:01.000".into(), Dir::Tx, b"AT\r\n".to_vec(), &[], 5);
-        let cfg = DisplayConfig { show_timestamp: true, log_send: true, dir_label: DirLabel::Full };
-        assert_eq!(format_line_for_file(&l, &cfg, false), "#5 [发送] 08:00:01.000 | AT");
+        let cfg = DisplayConfig {
+            show_timestamp: true,
+            log_send: true,
+            dir_label: DirLabel::Full,
+        };
+        assert_eq!(
+            format_line_for_file(&l, &cfg, false),
+            "#5 [发送] 08:00:01.000 | AT"
+        );
     }
 
     #[test]
     fn test_file_format_no_timestamp() {
         let l = rx_line("08:00:01.123", b"OK");
-        let cfg = DisplayConfig { show_timestamp: false, log_send: true, dir_label: DirLabel::Full };
+        let cfg = DisplayConfig {
+            show_timestamp: false,
+            log_send: true,
+            dir_label: DirLabel::Full,
+        };
         let s = format_line_for_file(&l, &cfg, false);
         assert_eq!(s, "[接收] | OK");
     }
@@ -138,28 +160,47 @@ mod tests {
     fn test_file_format_empty_content_has_no_separator() {
         // 空行(只有行尾)不应留下孤立的 " | "
         let l = rx_line("08:00:01.123", b"\r\n");
-        let cfg = DisplayConfig { show_timestamp: true, log_send: true, dir_label: DirLabel::Full };
+        let cfg = DisplayConfig {
+            show_timestamp: true,
+            log_send: true,
+            dir_label: DirLabel::Full,
+        };
         assert_eq!(format_line_for_file(&l, &cfg, false), "[接收] 08:00:01.123");
     }
 
     #[test]
     fn test_file_format_log_send_false_drops_tx() {
         let l = tx_line("08:00:01.000", b"AT");
-        let cfg = DisplayConfig { show_timestamp: true, log_send: false, dir_label: DirLabel::Full };
+        let cfg = DisplayConfig {
+            show_timestamp: true,
+            log_send: false,
+            dir_label: DirLabel::Full,
+        };
         assert_eq!(format_line_for_file(&l, &cfg, false), "");
     }
 
     #[test]
     fn test_file_format_log_send_false_keeps_rx() {
         let l = rx_line("08:00:01.123", b"OK");
-        let cfg = DisplayConfig { show_timestamp: true, log_send: false, dir_label: DirLabel::Full };
-        assert_eq!(format_line_for_file(&l, &cfg, false), "[接收] 08:00:01.123 | OK");
+        let cfg = DisplayConfig {
+            show_timestamp: true,
+            log_send: false,
+            dir_label: DirLabel::Full,
+        };
+        assert_eq!(
+            format_line_for_file(&l, &cfg, false),
+            "[接收] 08:00:01.123 | OK"
+        );
     }
 
     #[test]
     fn test_file_format_hex_mode() {
         let l = rx_line("08:00:01.123", b"AT");
-        let cfg = DisplayConfig { show_timestamp: false, log_send: true, dir_label: DirLabel::Full };
+        let cfg = DisplayConfig {
+            show_timestamp: false,
+            log_send: true,
+            dir_label: DirLabel::Full,
+        };
         let s = format_line_for_file(&l, &cfg, true);
         assert!(s.starts_with("[接收] | "));
         assert!(s.contains("41 54"));
@@ -169,7 +210,11 @@ mod tests {
     fn test_file_format_mixed_printable_and_control() {
         // 0x01, 0x09(TAB), 0x7F 转 \xHH;行内 CR/LF 原样保留
         let l = rx_line("08:00:01.123", b"A\x01\x09\x0A\x0D\x7FB");
-        let cfg = DisplayConfig { show_timestamp: false, log_send: true, dir_label: DirLabel::Full };
+        let cfg = DisplayConfig {
+            show_timestamp: false,
+            log_send: true,
+            dir_label: DirLabel::Full,
+        };
         let s = format_line_for_file(&l, &cfg, false);
         // 行内 CR/LF 原样输出(0x0A/0x0D 不转义),其余控制字符转 \xHH
         assert!(s.contains("A\\x01\\x09"));

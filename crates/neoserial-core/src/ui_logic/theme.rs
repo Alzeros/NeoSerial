@@ -376,7 +376,7 @@ pub fn derive_theme(p: &CustomThemePalette) -> ResolvedNeoTheme {
         must_hex("#FFFFFF")
     };
     let r = p.radius as f32;
-    let r_sm = ((r * 0.6).round() as f32).max(3.0);
+    let r_sm = (r * 0.6).round().max(3.0);
 
     ResolvedNeoTheme {
         is_dark,

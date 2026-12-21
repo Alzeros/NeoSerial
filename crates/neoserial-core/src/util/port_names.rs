@@ -13,17 +13,17 @@ use std::collections::HashMap;
 use std::ptr;
 
 #[cfg(windows)]
+use windows_sys::core::GUID;
+#[cfg(windows)]
 use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
     SetupDiClassGuidsFromNameW, SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo,
-    SetupDiGetClassDevsW, SetupDiGetDeviceRegistryPropertyW, SetupDiOpenDevRegKey, DICS_FLAG_GLOBAL,
-    DIGCF_PRESENT, DIREG_DEV, HDEVINFO, SPDRP_FRIENDLYNAME, SP_DEVINFO_DATA,
+    SetupDiGetClassDevsW, SetupDiGetDeviceRegistryPropertyW, SetupDiOpenDevRegKey,
+    DICS_FLAG_GLOBAL, DIGCF_PRESENT, DIREG_DEV, HDEVINFO, SPDRP_FRIENDLYNAME, SP_DEVINFO_DATA,
 };
 #[cfg(windows)]
 use windows_sys::Win32::Foundation::{FALSE, INVALID_HANDLE_VALUE, MAX_PATH};
 #[cfg(windows)]
 use windows_sys::Win32::System::Registry::{RegCloseKey, RegQueryValueExW, KEY_READ, REG_SZ};
-#[cfg(windows)]
-use windows_sys::core::GUID;
 
 /// 端口号 → 设备友好名。枚举失败或非 Windows 返回空表,调用方退回
 /// serialport 自带的 USB 信息(product/manufacturer)。
@@ -60,7 +60,9 @@ fn class_guids(class_name: &str) -> Vec<GUID> {
     // (与 serialport 的 SetupDiClassGuidsFromNameW 用法一致)。
     let mut guids = vec![GUID::from_u128(0)];
     let mut required = 0u32;
-    if unsafe { SetupDiClassGuidsFromNameW(name.as_ptr(), guids.as_mut_ptr(), 1, &mut required) } == FALSE {
+    if unsafe { SetupDiClassGuidsFromNameW(name.as_ptr(), guids.as_mut_ptr(), 1, &mut required) }
+        == FALSE
+    {
         return Vec::new();
     }
     if required as usize > guids.len() {
@@ -137,7 +139,7 @@ fn device_port_name(hdi: HDEVINFO, data: &SP_DEVINFO_DATA) -> Option<String> {
         )
     };
     unsafe { RegCloseKey(hkey) };
-    if err != 0 || value_type != REG_SZ || byte_len % 2 != 0 {
+    if err != 0 || value_type != REG_SZ || !byte_len.is_multiple_of(2) {
         return None;
     }
     let name = from_utf16_lossy_trimmed(&buf[..(byte_len / 2) as usize]);
@@ -153,7 +155,8 @@ fn windows_friendly_names() -> Option<HashMap<String, String>> {
     let mut names = HashMap::new();
     for guid in class_guids("Ports").into_iter().chain(class_guids("Modem")) {
         // HDEVINFO 是 isize;失败返回 INVALID_HANDLE_VALUE(-1)。hwndparent 传空指针。
-        let hdi = unsafe { SetupDiGetClassDevsW(&guid, ptr::null(), ptr::null_mut(), DIGCF_PRESENT) };
+        let hdi =
+            unsafe { SetupDiGetClassDevsW(&guid, ptr::null(), ptr::null_mut(), DIGCF_PRESENT) };
         if hdi == INVALID_HANDLE_VALUE as isize {
             continue;
         }
@@ -192,7 +195,10 @@ mod tests {
         assert_eq!(from_utf16_lossy_trimmed(&[]), "");
         assert_eq!(from_utf16_lossy_trimmed(&[0]), "");
         // 设备友好名常见形态:全字符串 + 尾随零
-        let w: Vec<u16> = "Communications Port (COM1)".encode_utf16().chain([0, 0]).collect();
+        let w: Vec<u16> = "Communications Port (COM1)"
+            .encode_utf16()
+            .chain([0, 0])
+            .collect();
         assert_eq!(from_utf16_lossy_trimmed(&w), "Communications Port (COM1)");
     }
 

@@ -122,4 +122,3 @@ mod tests {
         assert_eq!(log.snapshot().len(), 1);
     }
 }
-

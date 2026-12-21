@@ -32,7 +32,11 @@ pub struct ManualDocument {
     /// 接口还带归组键 manual_name,我们直接用这里的分组名,不保留。
     #[serde(default)]
     pub group_names: Vec<String>,
-    #[serde(flatten, default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[serde(
+        flatten,
+        default,
+        skip_serializing_if = "std::collections::BTreeMap::is_empty"
+    )]
     pub extra: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
@@ -44,7 +48,11 @@ pub struct CommandParameter {
     pub required: bool,
     #[serde(default)]
     pub description: String,
-    #[serde(flatten, default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[serde(
+        flatten,
+        default,
+        skip_serializing_if = "std::collections::BTreeMap::is_empty"
+    )]
     pub extra: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
@@ -66,7 +74,11 @@ pub struct ManualCommand {
     pub page_no: Option<i64>,
     #[serde(default)]
     pub summary: String,
-    #[serde(flatten, default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[serde(
+        flatten,
+        default,
+        skip_serializing_if = "std::collections::BTreeMap::is_empty"
+    )]
     pub extra: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
@@ -81,7 +93,11 @@ pub struct CommandIndexCache {
     pub documents: Vec<ManualDocument>,
     #[serde(default)]
     pub commands: Vec<ManualCommand>,
-    #[serde(flatten, default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[serde(
+        flatten,
+        default,
+        skip_serializing_if = "std::collections::BTreeMap::is_empty"
+    )]
     pub extra: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
@@ -106,8 +122,7 @@ impl CommandIndexCache {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        let text = serde_json::to_string_pretty(self)
-            .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+        let text = serde_json::to_string_pretty(self).map_err(io::Error::other)?;
         let tmp = path.with_extension("json.tmp");
         fs::write(&tmp, text)?;
         fs::rename(&tmp, path)
@@ -123,7 +138,7 @@ impl CommandIndexCache {
 ///   要么把它放进 `keep_old_ids`——漏了就等于清空这本。注意别为省配额跳过 disabled_doc_ids 里的:
 ///   那是前端显示层过滤,不是拉取过滤(跳过也要放进 keep_old_ids)。
 /// - `fetched_at`:全量刷新传 Some(现在);单本刷新传旧值原样,免得"上次更新"变成谎话。
-/// 不在 `documents` 里的旧指令一律丢弃(手册已删)。
+///   不在 `documents` 里的旧指令一律丢弃(手册已删)。
 pub fn merge_fetched(
     documents: Vec<ManualDocument>,
     mut fetched: HashMap<i64, Vec<ManualCommand>>,
@@ -137,7 +152,12 @@ pub fn merge_fetched(
         if let Some(items) = fetched.remove(&d.id) {
             commands.extend(items);
         } else if keep_old_ids.contains(&d.id) {
-            commands.extend(old.commands.iter().filter(|c| c.document_id == d.id).cloned());
+            commands.extend(
+                old.commands
+                    .iter()
+                    .filter(|c| c.document_id == d.id)
+                    .cloned(),
+            );
         }
     }
     CommandIndexCache {
@@ -185,7 +205,9 @@ pub fn reusable_doc_ids(
             if d.cmd_status != "done" || d.updated_at.is_empty() {
                 return false;
             }
-            let Some(prev) = old_docs.get(&d.id) else { return false };
+            let Some(prev) = old_docs.get(&d.id) else {
+                return false;
+            };
             prev.updated_at == d.updated_at
                 && counts.get(&d.id).copied().unwrap_or(0) as i64 == d.cmd_count
         })
@@ -236,7 +258,11 @@ pub fn merged_entries(cache: &CommandIndexCache) -> Vec<MergedEntry<'_>> {
             // 手册列表里排前面那本作 primary;同本手册内按记录 id
             recs.sort_by_key(|c| (*order.get(&c.document_id).unwrap_or(&usize::MAX), c.id));
             let primary = recs[0];
-            MergedEntry { key, primary, also_in: recs[1..].to_vec() }
+            MergedEntry {
+                key,
+                primary,
+                also_in: recs[1..].to_vec(),
+            }
         })
         .collect();
     entries.sort_by(|a, b| a.key.cmp(&b.key));
@@ -286,7 +312,10 @@ pub fn search_entries<'a>(entries: &'a [MergedEntry<'a>], query: &str) -> Vec<&'
 }
 
 /// 精确取一条:指令名去首尾空格、大小写无关。输入不带 AT 前缀时不做补全(那是联想的事)。
-pub fn find_entry<'a>(entries: &'a [MergedEntry<'a>], command: &str) -> Option<&'a MergedEntry<'a>> {
+pub fn find_entry<'a>(
+    entries: &'a [MergedEntry<'a>],
+    command: &str,
+) -> Option<&'a MergedEntry<'a>> {
     let key = command.trim().to_uppercase();
     entries.iter().find(|e| e.key == key)
 }
@@ -346,7 +375,8 @@ mod tests {
 
     /// 每个测试独立目录,互不干扰;返回缓存文件路径
     fn temp_path(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("neoserial_cidx_{}_{}", std::process::id(), name));
+        let dir =
+            std::env::temp_dir().join(format!("neoserial_cidx_{}_{}", std::process::id(), name));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir.join("command-index.json")
@@ -384,7 +414,10 @@ mod tests {
         assert_eq!(d.group_names, vec!["网络类手册", "常用"]);
 
         let old: ManualDocument = serde_json::from_str(r#"{"id":1,"title":"A"}"#).unwrap();
-        assert!(old.group_names.is_empty(), "缺 group_names 取空表,不是解析失败");
+        assert!(
+            old.group_names.is_empty(),
+            "缺 group_names 取空表,不是解析失败"
+        );
     }
 
     #[test]
@@ -393,14 +426,29 @@ mod tests {
             fetched_at: None,
             base_url: String::new(),
             documents: vec![doc(3, "MQTT", "done")],
-            commands: vec![cmd(1, 3, "AT+MQTTCFG"), cmd(2, 3, "AT+MQTTCONN"), cmd(9, 99, "AT+GONE")],
+            commands: vec![
+                cmd(1, 3, "AT+MQTTCFG"),
+                cmd(2, 3, "AT+MQTTCONN"),
+                cmd(9, 99, "AT+GONE"),
+            ],
             ..Default::default()
         };
-        let docs = vec![doc(4, "LwM2M", "done"), doc(3, "MQTT", "done"), doc(2, "SSL", "running")];
+        let docs = vec![
+            doc(4, "LwM2M", "done"),
+            doc(3, "MQTT", "done"),
+            doc(2, "SSL", "running"),
+        ];
         let mut fetched = HashMap::new();
         fetched.insert(4, vec![cmd(17, 4, "AT+MIPLCREATE")]);
 
-        let merged = merge_fetched(docs, fetched, &[3], &old, "http://h:8200", Some("2026-09-03T10:00:00+08:00".into()));
+        let merged = merge_fetched(
+            docs,
+            fetched,
+            &[3],
+            &old,
+            "http://h:8200",
+            Some("2026-09-03T10:00:00+08:00".into()),
+        );
 
         let names: Vec<&str> = merged.commands.iter().map(|c| c.command.as_str()).collect();
         assert_eq!(
@@ -409,7 +457,10 @@ mod tests {
             "按手册顺序排;沿用旧缓存的手册(3)保留旧指令;旧缓存里已不存在的手册(99)丢弃;running 的手册没有指令"
         );
         assert_eq!(merged.documents.len(), 3);
-        assert_eq!(merged.fetched_at.as_deref(), Some("2026-09-03T10:00:00+08:00"));
+        assert_eq!(
+            merged.fetched_at.as_deref(),
+            Some("2026-09-03T10:00:00+08:00")
+        );
         assert_eq!(merged.base_url, "http://h:8200");
     }
 
@@ -448,8 +499,16 @@ mod tests {
             old.fetched_at.clone(),
         );
         let names: Vec<&str> = merged.commands.iter().map(|c| c.command.as_str()).collect();
-        assert_eq!(names, vec!["AT+A1", "AT+B1NEW"], "1 沿用旧指令,2 换成新拉的");
-        assert_eq!(merged.fetched_at.as_deref(), Some("2026-09-01T00:00:00+08:00"), "单本刷新不动全量刷新时间");
+        assert_eq!(
+            names,
+            vec!["AT+A1", "AT+B1NEW"],
+            "1 沿用旧指令,2 换成新拉的"
+        );
+        assert_eq!(
+            merged.fetched_at.as_deref(),
+            Some("2026-09-01T00:00:00+08:00"),
+            "单本刷新不动全量刷新时间"
+        );
     }
 
     /// 增量刷新:updated_at 与条数都对得上才跳过重拉。
@@ -482,7 +541,10 @@ mod tests {
         no_ts.documents[0].updated_at = String::new();
         assert!(!reusable_doc_ids(&[doc_at(1, "", 2)], &no_ts, "http://h:8200").contains(&1));
         // 非 done 状态没有指令可拉,也不算"可沿用"(由调用方放进 keep_old)
-        let running = vec![ManualDocument { cmd_status: "running".into(), ..doc_at(1, "2026-09-07T08:00:00", 2) }];
+        let running = vec![ManualDocument {
+            cmd_status: "running".into(),
+            ..doc_at(1, "2026-09-07T08:00:00", 2)
+        }];
         assert!(reusable_doc_ids(&running, &old, "http://h:8200").is_empty());
     }
 
@@ -503,7 +565,11 @@ mod tests {
     fn test_merged_entries_dedups_by_command_and_prefers_first_doc() {
         let cache = CommandIndexCache {
             // 文档顺序即优先级:4 在前,3 在后
-            documents: vec![doc(4, "LwM2M", "done"), doc(3, "MQTT", "done"), doc(2, "SSL", "running")],
+            documents: vec![
+                doc(4, "LwM2M", "done"),
+                doc(3, "MQTT", "done"),
+                doc(2, "SSL", "running"),
+            ],
             commands: vec![
                 cmd(1, 3, "at+csq "), // 脏数据:小写 + 尾随空格
                 cmd(2, 4, "AT+CSQ"),
@@ -530,8 +596,14 @@ mod tests {
         let cache = CommandIndexCache {
             documents: vec![doc(1, "MQTT", "done")],
             commands: vec![
-                ManualCommand { name: "配置或查询MQTT参数".into(), ..cmd(1, 1, "AT+MQTTCFG") },
-                ManualCommand { name: "连接至MQTT服务器".into(), ..cmd(2, 1, "AT+MQTTCONN") },
+                ManualCommand {
+                    name: "配置或查询MQTT参数".into(),
+                    ..cmd(1, 1, "AT+MQTTCFG")
+                },
+                ManualCommand {
+                    name: "连接至MQTT服务器".into(),
+                    ..cmd(2, 1, "AT+MQTTCONN")
+                },
                 ManualCommand {
                     name: "查询信号质量".into(),
                     summary: "该命令用于查询信号强度,MQTT 场景常用".into(),
@@ -570,7 +642,10 @@ mod tests {
         let entries = merged_entries(&cache);
         assert!(find_entry(&entries, " at+csq ").is_some());
         assert!(find_entry(&entries, "AT+CSQ").is_some());
-        assert!(find_entry(&entries, "CSQ").is_none(), "不带 AT 前缀不补全(那是联想的事)");
+        assert!(
+            find_entry(&entries, "CSQ").is_none(),
+            "不带 AT 前缀不补全(那是联想的事)"
+        );
         assert!(find_entry(&entries, "AT+CS").is_none(), "不做前缀匹配");
     }
 
@@ -578,7 +653,11 @@ mod tests {
     fn test_doc_title_falls_back_for_unknown_id() {
         let docs = vec![doc(7, "HTTP-HTTPS用户手册", "done")];
         assert_eq!(doc_title(&docs, 7), "HTTP-HTTPS用户手册");
-        assert_eq!(doc_title(&docs, 99), "手册 99", "缓存里没这本时给占位,不返回空串");
+        assert_eq!(
+            doc_title(&docs, 99),
+            "手册 99",
+            "缓存里没这本时给占位,不返回空串"
+        );
     }
 
     #[test]
@@ -592,7 +671,10 @@ mod tests {
             ..Default::default()
         };
         cache.save_to(&path).unwrap();
-        assert!(!path.with_extension("json.tmp").exists(), "临时文件应已改名为正式文件");
+        assert!(
+            !path.with_extension("json.tmp").exists(),
+            "临时文件应已改名为正式文件"
+        );
         let loaded = CommandIndexCache::load_from(&path);
         assert_eq!(loaded, cache);
 
@@ -607,7 +689,10 @@ mod tests {
             ..Default::default()
         };
         second.save_to(&path).unwrap();
-        assert!(!path.with_extension("json.tmp").exists(), "残留的旧 .tmp 应被新一次 save_to 覆盖掉");
+        assert!(
+            !path.with_extension("json.tmp").exists(),
+            "残留的旧 .tmp 应被新一次 save_to 覆盖掉"
+        );
         assert_eq!(CommandIndexCache::load_from(&path), second);
 
         let _ = fs::remove_dir_all(path.parent().unwrap());
@@ -616,7 +701,10 @@ mod tests {
     #[test]
     fn test_load_missing_returns_empty() {
         let path = temp_path("missing");
-        assert_eq!(CommandIndexCache::load_from(&path), CommandIndexCache::default());
+        assert_eq!(
+            CommandIndexCache::load_from(&path),
+            CommandIndexCache::default()
+        );
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 
@@ -624,7 +712,10 @@ mod tests {
     fn test_load_corrupt_renames_bad_and_returns_empty() {
         let path = temp_path("corrupt");
         fs::write(&path, b"{not json").unwrap();
-        assert_eq!(CommandIndexCache::load_from(&path), CommandIndexCache::default());
+        assert_eq!(
+            CommandIndexCache::load_from(&path),
+            CommandIndexCache::default()
+        );
         assert!(!path.exists(), "损坏文件应被改名");
         let bad_path = path.with_extension("json.bad");
         assert!(bad_path.exists());

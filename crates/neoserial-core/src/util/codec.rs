@@ -78,15 +78,17 @@ fn halfwidth_char(ch: char) -> char {
 /// 允许任意空白分隔。非法输入返回 Err(message)。
 pub fn hex_to_bytes(s: &str) -> Result<Vec<u8>, String> {
     let cleaned: String = s.chars().filter(|c| !c.is_whitespace()).collect();
-    if cleaned.len() % 2 != 0 {
+    if !cleaned.len().is_multiple_of(2) {
         return Err("hex 长度必须为偶数".to_string());
     }
     let mut out = Vec::with_capacity(cleaned.len() / 2);
     let bytes = cleaned.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
-        let hi = hex_digit(bytes[i]).ok_or_else(|| format!("非法 hex 字符: '{}'", bytes[i] as char))?;
-        let lo = hex_digit(bytes[i + 1]).ok_or_else(|| format!("非法 hex 字符: '{}'", bytes[i + 1] as char))?;
+        let hi =
+            hex_digit(bytes[i]).ok_or_else(|| format!("非法 hex 字符: '{}'", bytes[i] as char))?;
+        let lo = hex_digit(bytes[i + 1])
+            .ok_or_else(|| format!("非法 hex 字符: '{}'", bytes[i + 1] as char))?;
         out.push(hi * 16 + lo);
         i += 2;
     }
@@ -153,7 +155,10 @@ mod tests {
 
     #[test]
     fn test_gbk_known_bytes_and_controls() {
-        assert_eq!(text_to_gbk("你好€").unwrap(), vec![0xC4, 0xE3, 0xBA, 0xC3, 0x80]);
+        assert_eq!(
+            text_to_gbk("你好€").unwrap(),
+            vec![0xC4, 0xE3, 0xBA, 0xC3, 0x80]
+        );
         assert_eq!(text_to_gbk("AT\r\n\0\\").unwrap(), b"AT\r\n\0\\");
         assert!(text_to_gbk("").unwrap().is_empty());
     }
@@ -182,7 +187,10 @@ mod tests {
     #[test]
     fn test_hex_basic() {
         assert_eq!(hex_to_bytes("41 54").unwrap(), b"AT");
-        assert_eq!(hex_to_bytes("5A A5 01 02").unwrap(), vec![0x5a, 0xa5, 0x01, 0x02]);
+        assert_eq!(
+            hex_to_bytes("5A A5 01 02").unwrap(),
+            vec![0x5a, 0xa5, 0x01, 0x02]
+        );
     }
 
     #[test]
@@ -236,7 +244,10 @@ mod tests {
         // 全角空格、句号、顿号
         assert_eq!(punct_to_halfwidth("AT　A。B、C"), "AT A.B,C");
         // 纯半角原样通过
-        assert_eq!(punct_to_halfwidth("AT+QMTCONN=1,\"cli\""), "AT+QMTCONN=1,\"cli\"");
+        assert_eq!(
+            punct_to_halfwidth("AT+QMTCONN=1,\"cli\""),
+            "AT+QMTCONN=1,\"cli\""
+        );
     }
 
     /// 引号里是要发出去的正文,中文标点属于内容,不能动。

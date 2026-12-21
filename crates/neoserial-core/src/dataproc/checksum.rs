@@ -22,11 +22,26 @@ pub enum ChecksumAlgo {
 pub fn compute_checksum(algo: ChecksumAlgo, data: &[u8]) -> Vec<u8> {
     match algo {
         ChecksumAlgo::None => Vec::new(),
-        ChecksumAlgo::Crc16Modbus => crc::Crc::<u16>::new(&crc::CRC_16_MODBUS).checksum(data).to_be_bytes().to_vec(),
-        ChecksumAlgo::Crc16CcittFalse => crc::Crc::<u16>::new(&crc::CRC_16_IBM_3740).checksum(data).to_be_bytes().to_vec(),
-        ChecksumAlgo::Crc16Xmodem => crc::Crc::<u16>::new(&crc::CRC_16_XMODEM).checksum(data).to_be_bytes().to_vec(),
-        ChecksumAlgo::Crc16Arc => crc::Crc::<u16>::new(&crc::CRC_16_ARC).checksum(data).to_be_bytes().to_vec(),
-        ChecksumAlgo::Crc32 => crc::Crc::<u32>::new(&crc::CRC_32_ISO_HDLC).checksum(data).to_be_bytes().to_vec(),
+        ChecksumAlgo::Crc16Modbus => crc::Crc::<u16>::new(&crc::CRC_16_MODBUS)
+            .checksum(data)
+            .to_be_bytes()
+            .to_vec(),
+        ChecksumAlgo::Crc16CcittFalse => crc::Crc::<u16>::new(&crc::CRC_16_IBM_3740)
+            .checksum(data)
+            .to_be_bytes()
+            .to_vec(),
+        ChecksumAlgo::Crc16Xmodem => crc::Crc::<u16>::new(&crc::CRC_16_XMODEM)
+            .checksum(data)
+            .to_be_bytes()
+            .to_vec(),
+        ChecksumAlgo::Crc16Arc => crc::Crc::<u16>::new(&crc::CRC_16_ARC)
+            .checksum(data)
+            .to_be_bytes()
+            .to_vec(),
+        ChecksumAlgo::Crc32 => crc::Crc::<u32>::new(&crc::CRC_32_ISO_HDLC)
+            .checksum(data)
+            .to_be_bytes()
+            .to_vec(),
         ChecksumAlgo::Sum8 => vec![data.iter().fold(0u8, |a, &b| a.wrapping_add(b))],
         ChecksumAlgo::Xor8 => vec![data.iter().fold(0u8, |a, &b| a ^ b)],
     }
@@ -40,17 +55,38 @@ mod tests {
     #[test]
     fn crc_vectors() {
         // crc-catalog check 值
-        assert_eq!(compute_checksum(ChecksumAlgo::Crc16Modbus, V), vec![0x4B, 0x37]);
-        assert_eq!(compute_checksum(ChecksumAlgo::Crc16CcittFalse, V), vec![0x29, 0xB1]);
-        assert_eq!(compute_checksum(ChecksumAlgo::Crc16Xmodem, V), vec![0x31, 0xC3]);
-        assert_eq!(compute_checksum(ChecksumAlgo::Crc16Arc, V), vec![0xBB, 0x3D]);
-        assert_eq!(compute_checksum(ChecksumAlgo::Crc32, V), vec![0xCB, 0xF4, 0x39, 0x26]);
+        assert_eq!(
+            compute_checksum(ChecksumAlgo::Crc16Modbus, V),
+            vec![0x4B, 0x37]
+        );
+        assert_eq!(
+            compute_checksum(ChecksumAlgo::Crc16CcittFalse, V),
+            vec![0x29, 0xB1]
+        );
+        assert_eq!(
+            compute_checksum(ChecksumAlgo::Crc16Xmodem, V),
+            vec![0x31, 0xC3]
+        );
+        assert_eq!(
+            compute_checksum(ChecksumAlgo::Crc16Arc, V),
+            vec![0xBB, 0x3D]
+        );
+        assert_eq!(
+            compute_checksum(ChecksumAlgo::Crc32, V),
+            vec![0xCB, 0xF4, 0x39, 0x26]
+        );
     }
 
     #[test]
     fn sum8_xor8() {
-        assert_eq!(compute_checksum(ChecksumAlgo::Sum8, &[0x01, 0x02, 0xFF]), vec![0x02]); // 0x102 -> 0x02
-        assert_eq!(compute_checksum(ChecksumAlgo::Xor8, &[0x01, 0x02, 0xFF]), vec![0xFC]); // 01^02=03 ^FF=FC
+        assert_eq!(
+            compute_checksum(ChecksumAlgo::Sum8, &[0x01, 0x02, 0xFF]),
+            vec![0x02]
+        ); // 0x102 -> 0x02
+        assert_eq!(
+            compute_checksum(ChecksumAlgo::Xor8, &[0x01, 0x02, 0xFF]),
+            vec![0xFC]
+        ); // 01^02=03 ^FF=FC
     }
 
     #[test]

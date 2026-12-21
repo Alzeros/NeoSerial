@@ -5,9 +5,9 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui_kit::gpui::{
-    Animation, AnimationExt as _, Context, CursorStyle, EventEmitter, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement as _, Render, SharedString, Styled as _, Task, Window,
-    div, prelude::FluentBuilder as _, pulsating_between, px,
+    div, prelude::FluentBuilder as _, pulsating_between, px, Animation, AnimationExt as _, Context,
+    CursorStyle, EventEmitter, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, Render, SharedString, Styled as _, Task, Window,
 };
 use neoserial_core::mcp::activity::{McpActivitySnapshot, McpActivityState};
 use neoserial_core::ui_logic::mcp_activity::{
@@ -15,7 +15,7 @@ use neoserial_core::ui_logic::mcp_activity::{
 };
 
 use crate::app_hub::GlobalAppHub;
-use crate::components::motion::{DUR_STATUS_PULSE, lerp_hsla, state_spring};
+use crate::components::motion::{lerp_hsla, state_spring, DUR_STATUS_PULSE};
 use crate::theme::NeoThemeState;
 
 #[derive(Clone, Copy, Debug)]
@@ -353,19 +353,11 @@ impl Render for StatusBar {
                                 .gap_1()
                                 .font_family("Consolas")
                                 .text_color(muted)
-                                .child(
-                                    div()
-                                        .w(px(7.0))
-                                        .h(px(7.0))
-                                        .rounded(px(4.0))
-                                        .with_spring(
-                                            "sb-cts-dot",
-                                            state_spring(cts_hi),
-                                            move |el, t| {
-                                                el.bg(lerp_hsla(muted.alpha(0.35), rx_color, t))
-                                            },
-                                        ),
-                                )
+                                .child(div().w(px(7.0)).h(px(7.0)).rounded(px(4.0)).with_spring(
+                                    "sb-cts-dot",
+                                    state_spring(cts_hi),
+                                    move |el, t| el.bg(lerp_hsla(muted.alpha(0.35), rx_color, t)),
+                                ))
                                 .child("CTS"),
                         )
                         .child(
@@ -377,19 +369,11 @@ impl Render for StatusBar {
                                 .gap_1()
                                 .font_family("Consolas")
                                 .text_color(muted)
-                                .child(
-                                    div()
-                                        .w(px(7.0))
-                                        .h(px(7.0))
-                                        .rounded(px(4.0))
-                                        .with_spring(
-                                            "sb-dsr-dot",
-                                            state_spring(dsr_hi),
-                                            move |el, t| {
-                                                el.bg(lerp_hsla(muted.alpha(0.35), rx_color, t))
-                                            },
-                                        ),
-                                )
+                                .child(div().w(px(7.0)).h(px(7.0)).rounded(px(4.0)).with_spring(
+                                    "sb-dsr-dot",
+                                    state_spring(dsr_hi),
+                                    move |el, t| el.bg(lerp_hsla(muted.alpha(0.35), rx_color, t)),
+                                ))
                                 .child("DSR"),
                         )
                     })

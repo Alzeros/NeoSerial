@@ -83,11 +83,7 @@ pub fn notice_version(settings: &UpdaterSettings, current: &str, now: u64) -> Op
 }
 
 /// 构造自动检查发起前的时间戳防抖补丁（即使网络失败也抑制 24h 内重复请求）。
-pub fn automatic_attempt_patch(
-    settings: &UpdaterSettings,
-    current: &str,
-    now: u64,
-) -> Value {
+pub fn automatic_attempt_patch(settings: &UpdaterSettings, current: &str, now: u64) -> Value {
     let mut obj = serde_json::Map::new();
     obj.insert("last_check_at".into(), json!(now));
     obj.insert("checked_version".into(), json!(current));
@@ -288,9 +284,7 @@ fn validate_transport_url(
             Ok(())
         }
         "http" if allow_loopback_http && is_loopback_host(url.host_str()) => Ok(()),
-        other => Err(format!(
-            "{label}仅允许 HTTPS 协议（当前为 {other}）"
-        )),
+        other => Err(format!("{label}仅允许 HTTPS 协议（当前为 {other}）")),
     }
 }
 
@@ -397,7 +391,10 @@ pub fn validate_manifest_and_select_asset(
         url: download_url.to_string(),
         filename,
         signature: asset.signature.clone(),
-        sha256: asset.sha256.as_deref().map(|s| s.trim().to_ascii_lowercase()),
+        sha256: asset
+            .sha256
+            .as_deref()
+            .map(|s| s.trim().to_ascii_lowercase()),
         kind: asset.kind,
     }))
 }
@@ -587,9 +584,9 @@ pub fn verify_minisign_signature(
         }
         MinisignAlgorithm::PrehashedEd => {
             let digest = blake2b_512(payload);
-            verifier
-                .verify(&digest, &sig.signature)
-                .map_err(|_| "更新包 Minisign 预哈希签名校验失败（内容可能被篡改或损坏）".to_string())?;
+            verifier.verify(&digest, &sig.signature).map_err(|_| {
+                "更新包 Minisign 预哈希签名校验失败（内容可能被篡改或损坏）".to_string()
+            })?;
         }
     }
 
@@ -655,8 +652,8 @@ pub fn blake2b_512(input: &[u8]) -> [u8; 64] {
 
     fn compress(h: &mut [u64; 8], block: &[u8; 128], t: u128, last: bool) {
         let mut m = [0u64; 16];
-        for (i, chunk) in block.chunks_exact(8).enumerate() {
-            m[i] = u64::from_le_bytes(chunk.try_into().unwrap());
+        for (i, chunk) in block.as_chunks::<8>().0.iter().enumerate() {
+            m[i] = u64::from_le_bytes(*chunk);
         }
         let mut v = [0u64; 16];
         v[0..8].copy_from_slice(h);
@@ -952,7 +949,10 @@ where
     F: FnOnce(&Path, &Path) -> std::io::Result<()>,
 {
     if !current_exe.is_file() {
-        return Err(format!("当前程序文件不存在或不是常规文件: {}", current_exe.display()));
+        return Err(format!(
+            "当前程序文件不存在或不是常规文件: {}",
+            current_exe.display()
+        ));
     }
     if !verified_new_exe.is_file() {
         return Err(format!(
@@ -1054,9 +1054,8 @@ mod tests {
 
     #[test]
     fn blake2b_512_matches_rfc7693_vectors() {
-        let hex = |bytes: [u8; 64]| -> String {
-            bytes.iter().map(|b| format!("{b:02x}")).collect()
-        };
+        let hex =
+            |bytes: [u8; 64]| -> String { bytes.iter().map(|b| format!("{b:02x}")).collect() };
         assert_eq!(
             hex(blake2b_512(b"")),
             "786a02f742015903c6c6fd852552d272912f4740e15847618a86e217f71f5419d25e1031afee585313896444934eb04b903a685b1448b755d56f701afe9be2ce"
@@ -1092,8 +1091,8 @@ mod tests {
                 prehashed,
                 "timestamp:1760000000\tfile:neoserial-gpui.exe",
             );
-            let comment = verify_minisign_signature(&pk, &sig, payload)
-                .expect("合法签名应通过校验");
+            let comment =
+                verify_minisign_signature(&pk, &sig, payload).expect("合法签名应通过校验");
             assert!(comment.contains("neoserial-gpui.exe"));
 
             // 篡改载荷字节必须被拒绝
@@ -1136,7 +1135,10 @@ mod tests {
         assert!(check_due(&cached(), "0.3.8", now));
         assert!(check_due(&cached(), "0.3.7", now - 1));
 
-        assert_eq!(notice_version(&cached(), "0.3.7", now).as_deref(), Some("0.3.8"));
+        assert_eq!(
+            notice_version(&cached(), "0.3.7", now).as_deref(),
+            Some("0.3.8")
+        );
         assert_eq!(notice_version(&disabled, "0.3.7", now), None);
 
         let mut ignored = cached();
@@ -1152,7 +1154,10 @@ mod tests {
             Some("0.3.8")
         );
         snoozed.available_version = "0.3.9".into();
-        assert_eq!(notice_version(&snoozed, "0.3.7", now).as_deref(), Some("0.3.9"));
+        assert_eq!(
+            notice_version(&snoozed, "0.3.7", now).as_deref(),
+            Some("0.3.9")
+        );
         assert_eq!(notice_version(&cached(), "0.3.8", now), None);
     }
 
@@ -1377,7 +1382,9 @@ mod tests {
         .unwrap();
         assert!(progress_events >= 2);
         assert_eq!(fs::read(&verified.path).unwrap(), payload);
-        assert!(verified.trusted_comment.contains("neoserial-gpui-0.2.0.exe"));
+        assert!(verified
+            .trusted_comment
+            .contains("neoserial-gpui-0.2.0.exe"));
 
         // 2. 篡改二进制链路：签名校验失败且不残留 .part / .exe
         let bad_cfg = UpdateChannelConfig::for_local_test(

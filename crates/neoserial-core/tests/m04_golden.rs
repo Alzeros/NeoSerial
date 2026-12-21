@@ -6,7 +6,7 @@ use neoserial_core::mcp::activity::McpActivity;
 use neoserial_core::ui_logic::ai_log_ref::*;
 use neoserial_core::ui_logic::log_diagnostics::*;
 use neoserial_core::ui_logic::log_retention::RetainedLogLine;
-use neoserial_core::ui_logic::mcp_activity::{ActivityTone, activity_summary};
+use neoserial_core::ui_logic::mcp_activity::{activity_summary, ActivityTone};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;

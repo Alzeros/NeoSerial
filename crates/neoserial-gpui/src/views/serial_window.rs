@@ -9,11 +9,11 @@ use std::time::Duration;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::Sizable as _;
 use gpui_kit::gpui::{
-    Animation, AnimationExt as _, App, AppContext as _, Bounds, Context, CursorStyle, Entity,
-    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, TaskExt as _, Window, WindowBounds, WindowOptions, deferred, div,
-    prelude::FluentBuilder as _, px, size,
+    deferred, div, prelude::FluentBuilder as _, px, size, Animation, AnimationExt as _, App,
+    AppContext as _, Bounds, Context, CursorStyle, Entity, InteractiveElement as _, IntoElement,
+    KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement as _, Render,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, TaskExt as _,
+    Window, WindowBounds, WindowOptions,
 };
 use gpui_kit::open_window;
 use neoserial_core::buffer::log_line::Dir;
@@ -26,8 +26,8 @@ use neoserial_core::{GlobalEvent, WindowEvent};
 
 use crate::app_hub::{GlobalAppHub, HubNotification};
 use crate::components::motion::{
-    DUR_COLLAPSE, DUR_TOAST, PopoverAnchor, ease_out_quad, lerp_f32, lerp_hsla, state_spring,
-    with_page_enter, with_popover_enter,
+    ease_out_quad, lerp_f32, lerp_hsla, state_spring, with_page_enter, with_popover_enter,
+    PopoverAnchor, DUR_COLLAPSE, DUR_TOAST,
 };
 use crate::components::neo_ui::neo_icon;
 use crate::components::NeoTitleBar;
@@ -58,12 +58,12 @@ struct OwnedToggles {
 impl OwnedToggles {
     fn from_settings(s: &Settings) -> Self {
         Self {
-            display_mode: s.ui.display_mode.clone(),
-            line_ending: s.ui.line_ending.clone(),
+            display_mode: s.ui.display_mode,
+            line_ending: s.ui.line_ending,
             show_timestamp: s.ui.show_timestamp,
             show_line_index: s.ui.show_line_index,
             log_send: s.ui.log_send,
-            text_encoding: s.ui.text_encoding.clone(),
+            text_encoding: s.ui.text_encoding,
         }
     }
 
@@ -72,13 +72,13 @@ impl OwnedToggles {
         if self.display_mode != base.display_mode {
             ui.insert(
                 "display_mode".into(),
-                serde_json::to_value(&self.display_mode).unwrap_or_default(),
+                serde_json::to_value(self.display_mode).unwrap_or_default(),
             );
         }
         if self.line_ending != base.line_ending {
             ui.insert(
                 "line_ending".into(),
-                serde_json::to_value(&self.line_ending).unwrap_or_default(),
+                serde_json::to_value(self.line_ending).unwrap_or_default(),
             );
         }
         if self.show_timestamp != base.show_timestamp {
@@ -99,7 +99,7 @@ impl OwnedToggles {
         if self.text_encoding != base.text_encoding {
             ui.insert(
                 "text_encoding".into(),
-                serde_json::to_value(&self.text_encoding).unwrap_or_default(),
+                serde_json::to_value(self.text_encoding).unwrap_or_default(),
             );
         }
         if ui.is_empty() {
@@ -238,7 +238,7 @@ impl SerialWindow {
         let bottom_panel = cx.new(|cx| BottomPanel::new(&settings.ui, &logging_status, window, cx));
         let status_bar = cx.new(|cx| StatusBar::new(settings.ui.log_dir_label == "full", cx));
         let notifications = cx.new(|_| NotificationOverlay::new());
-        let mcp_call_log = cx.new(|cx| McpCallLogView::new(cx));
+        let mcp_call_log = cx.new(McpCallLogView::new);
         let quick = cx.new(|cx| QuickCommands::new(window_label.clone(), window, cx));
         let manual = cx.new(|cx| CommandDetail::new(window, cx));
 
@@ -356,7 +356,7 @@ impl SerialWindow {
                     this.log_view.update(cx, |v, cx| v.toggle_tools(cx));
                 }
                 BottomPanelEvent::ToggleDisplayMode(mode) => {
-                    this.toggles.display_mode = mode.clone();
+                    this.toggles.display_mode = *mode;
                     this.sync_log_options_from_toggles(cx);
                     this.schedule_toggles_flush(cx);
                 }
@@ -376,11 +376,11 @@ impl SerialWindow {
                     this.schedule_toggles_flush(cx);
                 }
                 BottomPanelEvent::ToggleLineEnding(le) => {
-                    this.toggles.line_ending = le.clone();
+                    this.toggles.line_ending = *le;
                     this.schedule_toggles_flush(cx);
                 }
                 BottomPanelEvent::CycleTextEncoding(enc) => {
-                    this.toggles.text_encoding = enc.clone();
+                    this.toggles.text_encoding = *enc;
                     this.sync_log_options_from_toggles(cx);
                     this.schedule_toggles_flush(cx);
                 }
@@ -803,15 +803,13 @@ impl SerialWindow {
                     self.last_persisted.log_send = s.ui.log_send;
                 }
                 if s.ui.text_encoding != self.last_persisted.text_encoding {
-                    self.toggles.text_encoding = s.ui.text_encoding.clone();
-                    self.last_persisted.text_encoding = s.ui.text_encoding.clone();
+                    self.toggles.text_encoding = s.ui.text_encoding;
+                    self.last_persisted.text_encoding = s.ui.text_encoding;
                 }
 
                 self.connection_bar
                     .update(cx, |cb, cx| cb.sync_baud_presets(&s.presets.baud_rates, cx));
-                if self.sidebar_tab == SidebarTab::Mcp
-                    && !(s.mcp.auto_start && s.ui.show_mcp_tab)
-                {
+                if self.sidebar_tab == SidebarTab::Mcp && !(s.mcp.auto_start && s.ui.show_mcp_tab) {
                     self.sidebar_tab = SidebarTab::Quick;
                 }
                 self.sync_appearance(cx);
@@ -964,7 +962,7 @@ impl SerialWindow {
 
     fn sync_log_options_from_toggles(&mut self, cx: &mut Context<Self>) {
         let mut opts = self.log_view.read(cx).options.clone();
-        opts.display_mode = self.toggles.display_mode.clone();
+        opts.display_mode = self.toggles.display_mode;
         opts.show_timestamp = self.toggles.show_timestamp;
         opts.show_line_index = self.toggles.show_line_index;
         opts.show_dir_tag = self.toggles.log_send;

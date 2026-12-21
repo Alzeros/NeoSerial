@@ -11,6 +11,8 @@ pub mod diagnostics;
 pub mod events;
 pub mod host;
 pub mod logging;
+#[cfg(test)]
+mod m05_runtime;
 pub mod mcp;
 pub mod paths;
 pub mod policy;
@@ -18,8 +20,6 @@ pub mod services;
 pub mod state;
 pub mod ui_logic;
 pub mod util;
-#[cfg(test)]
-mod m05_runtime;
 
 use std::sync::Arc;
 

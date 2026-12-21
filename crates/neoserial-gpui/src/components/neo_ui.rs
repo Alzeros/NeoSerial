@@ -2,13 +2,13 @@
 
 use gpui_kit::component::Icon;
 use gpui_kit::gpui::{
-    Animation, AnimationExt as _, App, CursorStyle, ElementId, Hsla, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement as _, SharedString, SpringAnimation,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    div, prelude::FluentBuilder as _, px, Animation, AnimationExt as _, App, CursorStyle,
+    ElementId, Hsla, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+    SharedString, SpringAnimation, StatefulInteractiveElement as _, Styled as _, Window,
 };
 
 use super::motion::{
-    DUR_FAST, SPRING_SWITCH, child_motion_id, ease_out_cubic, lerp_f32, lerp_hsla, state_spring,
+    child_motion_id, ease_out_cubic, lerp_f32, lerp_hsla, state_spring, DUR_FAST, SPRING_SWITCH,
 };
 use crate::theme::NeoPalette;
 
@@ -66,10 +66,7 @@ gpui_kit::assets::icon_assets!(
 pub struct NeoAppAssets;
 
 impl gpui_kit::gpui::AssetSource for NeoAppAssets {
-    fn load(
-        &self,
-        path: &str,
-    ) -> gpui_kit::gpui::Result<Option<std::borrow::Cow<'static, [u8]>>> {
+    fn load(&self, path: &str) -> gpui_kit::gpui::Result<Option<std::borrow::Cow<'static, [u8]>>> {
         if let Some(data) = ExtraIcons.load(path)? {
             return Ok(Some(data));
         }

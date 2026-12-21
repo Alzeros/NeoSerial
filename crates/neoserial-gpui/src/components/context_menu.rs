@@ -2,9 +2,9 @@
 
 use gpui_kit::component::input::{Copy, Cut, InputState, Paste, SelectAll, TextareaState};
 use gpui_kit::gpui::{
-    App, CursorStyle, Entity, Focusable as _, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, Pixels, Point, SharedString, Styled as _, Window, anchored, deferred, div,
-    prelude::FluentBuilder as _, px,
+    anchored, deferred, div, prelude::FluentBuilder as _, px, App, CursorStyle, Entity,
+    Focusable as _, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels,
+    Point, SharedString, Styled as _, Window,
 };
 
 use crate::theme::NeoThemeState;
@@ -258,10 +258,13 @@ pub fn render_context_menu(
                                     .when(!disabled, |row| {
                                         row.cursor(CursorStyle::PointingHand)
                                             .hover(move |s| s.bg(hover_bg))
-                                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                                cx.stop_propagation();
-                                                on_select(id.clone(), window, cx);
-                                            })
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                move |_, window, cx| {
+                                                    cx.stop_propagation();
+                                                    on_select(id.clone(), window, cx);
+                                                },
+                                            )
                                     })
                                     .child(SharedString::from(label))
                                     .when_some(shortcut, |row, sc| {

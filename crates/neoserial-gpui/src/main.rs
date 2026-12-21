@@ -10,8 +10,8 @@
 use std::sync::{Arc, Mutex};
 
 use gpui_kit::component::TitleBar;
-use gpui_kit::gpui::{Bounds, QuitMode, TaskExt as _, WindowBounds, WindowOptions, px, size};
-use gpui_kit::{AppContext as _, init as kit_init, open_window};
+use gpui_kit::gpui::{px, size, Bounds, QuitMode, TaskExt as _, WindowBounds, WindowOptions};
+use gpui_kit::{init as kit_init, open_window, AppContext as _};
 use neoserial_core::ui_logic::updater::{cleanup_stale_update_backup, UpdateChannelConfig};
 
 use neoserial_gpui::app_hub::AppHub;
@@ -69,23 +69,20 @@ fn main() {
         dev.instance_id
     };
 
-    let (single_guard, wake_rx) = match single_instance::acquire(
-        instance_scope,
-        &dev.data_dir,
-        raw_args,
-    ) {
-        Ok(AcquireOutcome::Primary { guard, rx }) => (Some(guard), Some(rx)),
-        Ok(AcquireOutcome::SecondaryNotified { woken }) => {
-            println!(
-                "[neoserial-gpui-dev] secondary instance notified primary (woken={woken})"
-            );
-            std::process::exit(0);
-        }
-        Err(e) => {
-            eprintln!("[neoserial-gpui-dev] 单实例初始化失败，降级继续运行: {e}");
-            (None, None)
-        }
-    };
+    let (single_guard, wake_rx) =
+        match single_instance::acquire(instance_scope, &dev.data_dir, raw_args) {
+            Ok(AcquireOutcome::Primary { guard, rx }) => (Some(guard), Some(rx)),
+            Ok(AcquireOutcome::SecondaryNotified { woken }) => {
+                println!(
+                    "[neoserial-gpui-dev] secondary instance notified primary (woken={woken})"
+                );
+                std::process::exit(0);
+            }
+            Err(e) => {
+                eprintln!("[neoserial-gpui-dev] 单实例初始化失败，降级继续运行: {e}");
+                (None, None)
+            }
+        };
 
     println!(
         "[neoserial-gpui-dev] instance={} data_dir={}",

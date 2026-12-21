@@ -29,8 +29,9 @@ impl Read for PortReader {
                 }
             }
             PortReader::Shared(arc) => {
-                let mut guard = arc.lock()
-                    .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, format!("端口锁错误: {}", e)))?;
+                let mut guard = arc
+                    .lock()
+                    .map_err(|e| std::io::Error::other(format!("端口锁错误: {}", e)))?;
                 guard.read(buf)
             }
         }
@@ -57,8 +58,9 @@ impl PortWriter {
             #[cfg(target_os = "windows")]
             PortWriter::Win(port) => port.write_overlapped(data, port.write_timeout_ms(data.len())),
             PortWriter::Shared(arc) => {
-                let mut guard = arc.lock()
-                    .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, format!("端口锁错误: {}", e)))?;
+                let mut guard = arc
+                    .lock()
+                    .map_err(|e| std::io::Error::other(format!("端口锁错误: {}", e)))?;
                 guard.write(data)
             }
         }

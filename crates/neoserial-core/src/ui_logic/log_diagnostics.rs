@@ -395,7 +395,7 @@ mod tests {
         assert_eq!(elapsed_milliseconds(&r2, &r1), Some(250));
         assert_eq!(elapsed_milliseconds(&r0, &r1), None);
 
-        let lines = vec![
+        let lines = [
             row(1, "AT", Dir::Tx, false, 1001),
             row(2, "OK", Dir::Rx, false, 1002),
         ];

@@ -158,7 +158,8 @@ fn acquire_windows(
         })
         .to_string()
             + "\n";
-        let woken = wake_pipe_with_retry(&pipe_name, payload.as_bytes(), Duration::from_millis(1500));
+        let woken =
+            wake_pipe_with_retry(&pipe_name, payload.as_bytes(), Duration::from_millis(1500));
         return Ok(AcquireOutcome::SecondaryNotified { woken });
     }
 
@@ -201,8 +202,7 @@ fn create_pipe_instance(pipe_name: &str) -> Result<windows::Win32::Foundation::H
     use windows::Win32::Foundation::INVALID_HANDLE_VALUE;
     use windows::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
     use windows::Win32::System::Pipes::{
-        CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
-        PIPE_WAIT,
+        CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
     };
 
     let wide = HSTRING::from(pipe_name);
@@ -360,10 +360,8 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn secondary_acquire_wakes_primary_and_releases_cleanly() {
-        let dir = std::env::temp_dir().join(format!(
-            "neoserial-single-inst-test-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("neoserial-single-inst-test-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
 
         let (mut primary, rx) = match acquire("neoserial-gpui-unit", &dir, vec![]).unwrap() {

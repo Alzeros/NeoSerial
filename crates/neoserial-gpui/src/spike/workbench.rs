@@ -6,20 +6,20 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::{ActiveTheme, Sizable as _};
 use gpui_kit::gpui::{
-    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
-    MouseDownEvent, ParentElement as _, Render, Styled as _, Subscription, Task, Window, div,
-    prelude::FluentBuilder as _, px,
+    div, prelude::FluentBuilder as _, px, AppContext as _, Context, Entity,
+    InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Render,
+    Styled as _, Subscription, Task, Window,
 };
 use neoserial_core::ui_logic::theme::ThemePreset;
 
 use crate::components::{
-    CollapsibleSection, ConnectionButton, ConnectionButtonAction, ConnectionVisualState,
-    ContextMenuItem, ContextMenuState, CopyButton, HelpPopover, NeoSelect, NeoSelectEvent,
-    NeoSelectOption, NeoTitleBar, SettingsGroup, render_context_menu,
+    render_context_menu, CollapsibleSection, ConnectionButton, ConnectionButtonAction,
+    ConnectionVisualState, ContextMenuItem, ContextMenuState, CopyButton, HelpPopover, NeoSelect,
+    NeoSelectEvent, NeoSelectOption, NeoTitleBar, SettingsGroup,
 };
-use crate::theme::{NeoThemeState, apply_preset};
+use crate::theme::{apply_preset, NeoThemeState};
 
-use super::bridge::{CoalesceStats, StreamRate, TokioBridge, drain_coalesced};
+use super::bridge::{drain_coalesced, CoalesceStats, StreamRate, TokioBridge};
 use super::ime_input::{ImeSuggestBar, SpikeSendEvent};
 use super::log_viewport::{DisplayMode, LogViewport};
 
@@ -92,40 +92,41 @@ impl SpikeWorkbench {
                 "本抽屉用于实时预览 NeoSerial 自定义控件在 4 套预设主题下的视觉与交互表现（悬停 COM 选项可查看设备名提示，日志区右键可弹出防越界菜单）。",
             )
         });
-        let copy_button = cx.new(|_| {
-            CopyButton::new("m02-copy-btn", "复制示例", "AT+CSQ\r\n")
-                .min_width(px(84.0))
-        });
+        let copy_button = cx
+            .new(|_| CopyButton::new("m02-copy-btn", "复制示例", "AT+CSQ\r\n").min_width(px(84.0)));
 
         let mut subs = Vec::new();
         let send_bridge = Arc::clone(&bridge);
-        subs.push(cx.subscribe(
-            &ime_bar,
-            move |_this, _bar, ev: &SpikeSendEvent, _cx| {
+        subs.push(
+            cx.subscribe(&ime_bar, move |_this, _bar, ev: &SpikeSendEvent, _cx| {
                 let prefix = if ev.hex_mode { "[HEX] " } else { "" };
                 let suffix = if ev.crlf { " \\r\\n" } else { "" };
                 if let Ok(guard) = send_bridge.lock() {
                     guard.push_tx_line(format!("{prefix}{}{suffix}", ev.text));
                 }
-            },
-        ));
-        subs.push(cx.subscribe(&port_select, |this, _, ev: &NeoSelectEvent, cx| {
-            if let NeoSelectEvent::Selected(port) = ev {
-                this.control_event_status = format!("选择端口: {port}");
+            }),
+        );
+        subs.push(
+            cx.subscribe(&port_select, |this, _, ev: &NeoSelectEvent, cx| {
+                if let NeoSelectEvent::Selected(port) = ev {
+                    this.control_event_status = format!("选择端口: {port}");
+                    cx.notify();
+                }
+            }),
+        );
+        subs.push(
+            cx.subscribe(&baud_select, |this, _, ev: &NeoSelectEvent, cx| {
+                match ev {
+                    NeoSelectEvent::Selected(baud) => {
+                        this.control_event_status = format!("选择波特率: {baud}");
+                    }
+                    NeoSelectEvent::FooterClicked => {
+                        this.control_event_status = "触发波特率页脚动作 (+ 添加…)".to_string();
+                    }
+                }
                 cx.notify();
-            }
-        }));
-        subs.push(cx.subscribe(&baud_select, |this, _, ev: &NeoSelectEvent, cx| {
-            match ev {
-                NeoSelectEvent::Selected(baud) => {
-                    this.control_event_status = format!("选择波特率: {baud}");
-                }
-                NeoSelectEvent::FooterClicked => {
-                    this.control_event_status = "触发波特率页脚动作 (+ 添加…)".to_string();
-                }
-            }
-            cx.notify();
-        }));
+            }),
+        );
         subs.push(cx.subscribe(
             &conn_button,
             |this, btn, act: &ConnectionButtonAction, cx| {
@@ -153,10 +154,8 @@ impl SpikeWorkbench {
                         this.control_event_status = format!("分裂按钮主操作 → {next:?}");
                     }
                     ConnectionButtonAction::ToggleAutoReconnect(enabled) => {
-                        this.control_event_status = format!(
-                            "自动重连开关 → {}",
-                            if enabled { "开启" } else { "关闭" }
-                        );
+                        this.control_event_status =
+                            format!("自动重连开关 → {}", if enabled { "开启" } else { "关闭" });
                     }
                 }
                 cx.notify();

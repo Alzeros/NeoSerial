@@ -19,7 +19,10 @@ pub fn now_local_ts_pair() -> (String, u64) {
     let dur = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock moved backwards");
-    (format_ts(dur.as_secs() as i64, dur.subsec_millis()), dur.as_millis() as u64)
+    (
+        format_ts(dur.as_secs() as i64, dur.subsec_millis()),
+        dur.as_millis() as u64,
+    )
 }
 
 /// 返回当前本地时间的 "YYYYMMDD_HHMMSS" 字符串（文件名友好，无冒号/点）。
@@ -118,11 +121,7 @@ mod tests {
         let s = format_compact(0);
         // 无冒号、无点、无空格等 Windows 文件名非法字符
         for c in s.chars() {
-            assert!(
-                c.is_ascii_digit() || c == '_',
-                "文件名含非法字符: {}",
-                c
-            );
+            assert!(c.is_ascii_digit() || c == '_', "文件名含非法字符: {}", c);
         }
         assert_eq!(s.len(), 15); // YYYYMMDD_HHMMSS
     }

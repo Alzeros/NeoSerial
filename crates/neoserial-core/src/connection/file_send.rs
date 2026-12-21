@@ -126,7 +126,11 @@ pub fn send_file_tracked_with_cancel(
     let file = std::fs::File::open(path).map_err(|e| format!("打开文件失败: {}", e))?;
     let total = file.metadata().map_err(|e| e.to_string())?.len() as usize;
     if total == 0 {
-        return Ok(FileSendOutcome { written: 0, total: 0, cancelled: false });
+        return Ok(FileSendOutcome {
+            written: 0,
+            total: 0,
+            cancelled: false,
+        });
     }
 
     let tracker = Arc::new(FileSendTracker::default());
@@ -140,7 +144,9 @@ pub fn send_file_tracked_with_cancel(
             tracker.cancel();
             return Ok(cancelled_outcome(&tracker, total));
         }
-        let n = reader.read(&mut buf).map_err(|e| format!("读取文件失败: {}", e))?;
+        let n = reader
+            .read(&mut buf)
+            .map_err(|e| format!("读取文件失败: {}", e))?;
         if n == 0 {
             break;
         }
@@ -182,7 +188,11 @@ pub fn send_file_tracked_with_cancel(
         let written = tracker.written();
         if written >= total {
             on_progress(total, total);
-            return Ok(FileSendOutcome { written: total, total, cancelled: false });
+            return Ok(FileSendOutcome {
+                written: total,
+                total,
+                cancelled: false,
+            });
         }
         if tracker.failed() {
             return Err(failure_message(&tracker, total));
@@ -236,7 +246,11 @@ fn failure_message(tracker: &FileSendTracker, total: usize) -> String {
 }
 
 fn disconnected_message(tracker: &FileSendTracker, total: usize) -> String {
-    format!("连接已断开 (已写出 {}/{} 字节)", tracker.written().min(total), total)
+    format!(
+        "连接已断开 (已写出 {}/{} 字节)",
+        tracker.written().min(total),
+        total
+    )
 }
 
 #[cfg(test)]
@@ -266,7 +280,9 @@ mod tests {
             let mut n = 0usize;
             let mut written = 0usize;
             while let Ok(cmd) = rx.recv() {
-                let WriteCommand::FileChunk(data, tracker) = cmd else { continue };
+                let WriteCommand::FileChunk(data, tracker) = cmd else {
+                    continue;
+                };
                 n += 1;
                 if tracker.failed() {
                     continue; // 与真实写线程一致:失败后的块直接丢弃
@@ -309,7 +325,9 @@ mod tests {
         let p = temp_file("empty", 0);
         let (tx, rx) = bounded::<WriteCommand>(64);
         let running = AtomicBool::new(true);
-        let r = send_file_tracked(&tx, &running, p.to_str().unwrap(), |_, _| panic!("空文件不应报进度"));
+        let r = send_file_tracked(&tx, &running, p.to_str().unwrap(), |_, _| {
+            panic!("空文件不应报进度")
+        });
         assert_eq!(r, Ok(0));
         assert!(rx.is_empty());
         let _ = std::fs::remove_file(p);
@@ -324,12 +342,22 @@ mod tests {
         let running = Arc::new(AtomicBool::new(true));
         let writer = fake_writer(rx, running.clone(), None, None, Duration::from_millis(1));
         let mut progress: Vec<(usize, usize)> = Vec::new();
-        let r = send_file_tracked(&tx, &running, p.to_str().unwrap(), |w, t| progress.push((w, t)));
+        let r = send_file_tracked(&tx, &running, p.to_str().unwrap(), |w, t| {
+            progress.push((w, t))
+        });
         assert_eq!(r, Ok(total));
         drop(tx);
         assert_eq!(writer.join().unwrap().0, 201, "应收到全部 201 块");
-        assert_eq!(progress.last(), Some(&(total, total)), "成功时最后一次进度必为 (total, total)");
-        assert!(progress.windows(2).all(|w| w[0].0 <= w[1].0), "进度单调不减: {:?}", progress);
+        assert_eq!(
+            progress.last(),
+            Some(&(total, total)),
+            "成功时最后一次进度必为 (total, total)"
+        );
+        assert!(
+            progress.windows(2).all(|w| w[0].0 <= w[1].0),
+            "进度单调不减: {:?}",
+            progress
+        );
         assert!(progress.iter().all(|(w, t)| *t == total && *w <= total));
         let _ = std::fs::remove_file(p);
     }
@@ -344,7 +372,15 @@ mod tests {
         let r = send_file_tracked(&tx, &running, p.to_str().unwrap(), |_, _| {});
         let err = r.expect_err("第 3 块写错必须返回 Err");
         assert!(err.contains("写超时"), "应带写线程记下的错误: {}", err);
-        assert!(err.contains(&format!("已写出 {}/{} 字节", 2 * CHUNK_SIZE + CHUNK_SIZE / 2, total)), "{}", err);
+        assert!(
+            err.contains(&format!(
+                "已写出 {}/{} 字节",
+                2 * CHUNK_SIZE + CHUNK_SIZE / 2,
+                total
+            )),
+            "{}",
+            err
+        );
         drop(tx);
         let (received, _written) = writer.join().unwrap();
         assert!(received < 300, "写错后应停止入队,实际入队 {} 块", received);
@@ -362,7 +398,11 @@ mod tests {
         let r = send_file_tracked(&tx, &running, p.to_str().unwrap(), |_, _| {});
         let err = r.expect_err("断开必须返回 Err");
         assert!(err.contains("连接已断开"), "{}", err);
-        assert!(err.contains(&format!("已写出 {}/{} 字节", 5 * CHUNK_SIZE, total)), "{}", err);
+        assert!(
+            err.contains(&format!("已写出 {}/{} 字节", 5 * CHUNK_SIZE, total)),
+            "{}",
+            err
+        );
         writer.join().unwrap();
         let _ = std::fs::remove_file(p);
     }
@@ -385,7 +425,11 @@ mod tests {
         drop(tx);
         writer.join().unwrap();
         let first = first.expect("应有进度回调");
-        assert!(first < 32 * CHUNK_SIZE, "首个进度 {} 字节:按入队算会是 64KB 起跳,按写出算只有几 KB", first);
+        assert!(
+            first < 32 * CHUNK_SIZE,
+            "首个进度 {} 字节:按入队算会是 64KB 起跳,按写出算只有几 KB",
+            first
+        );
         let _ = std::fs::remove_file(p);
     }
 
@@ -442,12 +486,25 @@ mod tests {
         let outcome = sender.join().unwrap().expect("取消应返回 Ok(部分结果)");
         assert!(outcome.cancelled, "应报告被取消");
         assert_eq!(outcome.total, total);
-        assert!(outcome.written < total, "取消时不该报完整,已写 {}", outcome.written);
-        assert_eq!(outcome.written % CHUNK_SIZE, 0, "已写字节数应按块计,实际 {}", outcome.written);
+        assert!(
+            outcome.written < total,
+            "取消时不该报完整,已写 {}",
+            outcome.written
+        );
+        assert_eq!(
+            outcome.written % CHUNK_SIZE,
+            0,
+            "已写字节数应按块计,实际 {}",
+            outcome.written
+        );
         assert!(running.load(Ordering::SeqCst), "取消文件不能把串口置为断开");
         // 写线程继续跑完队列,但被取消的块直接丢弃:实际写出的块数少于总数
         let (_received, written) = writer.join().unwrap();
-        assert!(written < 10, "取消后不该再写出剩余块,实际写出 {} 块", written);
+        assert!(
+            written < 10,
+            "取消后不该再写出剩余块,实际写出 {} 块",
+            written
+        );
         let _ = std::fs::remove_file(p);
     }
 
@@ -472,7 +529,11 @@ mod tests {
         assert!(outcome.cancelled);
         let (_received, written) = writer.join().unwrap();
         // 总共只发了 20 块:没有"取消后从头再来"导致写出超过 20 块
-        assert!(written <= 20, "写出块数 {} 超过文件总块数,说明重发了", written);
+        assert!(
+            written <= 20,
+            "写出块数 {} 超过文件总块数,说明重发了",
+            written
+        );
         let _ = std::fs::remove_file(p);
     }
 

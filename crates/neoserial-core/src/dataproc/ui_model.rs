@@ -236,9 +236,8 @@ impl ProcessError {
 }
 
 pub fn process_detailed(kind: Tool, config: Value) -> Result<ResultData, ProcessError> {
-    let invalid = |err: serde_json::Error| {
-        ProcessError::plain(format!("{}配置无效：{err}", kind.title()))
-    };
+    let invalid =
+        |err: serde_json::Error| ProcessError::plain(format!("{}配置无效：{err}", kind.title()));
     match kind {
         Tool::Frame => {
             let frame: FrameConfig = serde_json::from_value(config).map_err(invalid)?;

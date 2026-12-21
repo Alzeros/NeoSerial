@@ -101,7 +101,12 @@ impl RegistryHandle {
         all.retain(|e| e.pid != pid);
         all.push(entry);
         write_all(&path, &all)?;
-        Ok(RegistryHandle { pid, port, path, started_at: now })
+        Ok(RegistryHandle {
+            pid,
+            port,
+            path,
+            started_at: now,
+        })
     }
 
     /// 读-改-写本实例条目;条目不存在时**补登记**再改(自愈)。
@@ -175,11 +180,16 @@ fn sweep_stale_tmp(path: &Path) {
     };
     // with_extension("json.tmp.<pid>") 产出的是 mcp-registry.json.tmp.<pid>
     let prefix = format!("{}.tmp.", file);
-    let Ok(entries) = fs::read_dir(dir) else { return };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
     for entry in entries.flatten() {
         let name = entry.file_name();
         let Some(name) = name.to_str() else { continue };
-        let Some(pid) = name.strip_prefix(&prefix).and_then(|p| p.parse::<u32>().ok()) else {
+        let Some(pid) = name
+            .strip_prefix(&prefix)
+            .and_then(|p| p.parse::<u32>().ok())
+        else {
             continue;
         };
         if !is_pid_alive(pid) {
@@ -235,11 +245,13 @@ mod tests {
         let path = tmp_path();
         // 临时替换 registry_path:用独立函数测试 read_all/write_all
         let entry = RegistryEntry {
-            pid: 99991, port: 23333,
+            pid: 99991,
+            port: 23333,
             connections: vec![],
-            started_at: 1, heartbeat_at: 1,
+            started_at: 1,
+            heartbeat_at: 1,
         };
-        write_all(&path, &[entry.clone()]).unwrap();
+        write_all(&path, std::slice::from_ref(&entry)).unwrap();
         let all = read_all(&path);
         assert_eq!(all.len(), 1);
         assert_eq!(all[0].pid, 99991);
@@ -259,16 +271,31 @@ mod tests {
     #[test]
     fn test_write_replaces_not_appends() {
         let path = tmp_path();
-        write_all(&path, &[RegistryEntry {
-            pid: 1, port: 23333,
-            connections: vec![],
-            started_at: 1, heartbeat_at: 1,
-        }]).unwrap();
-        write_all(&path, &[RegistryEntry {
-            pid: 2, port: 23334,
-            connections: vec![ConnInfo { com: "COM5".into(), baud: 9600 }],
-            started_at: 2, heartbeat_at: 2,
-        }]).unwrap();
+        write_all(
+            &path,
+            &[RegistryEntry {
+                pid: 1,
+                port: 23333,
+                connections: vec![],
+                started_at: 1,
+                heartbeat_at: 1,
+            }],
+        )
+        .unwrap();
+        write_all(
+            &path,
+            &[RegistryEntry {
+                pid: 2,
+                port: 23334,
+                connections: vec![ConnInfo {
+                    com: "COM5".into(),
+                    baud: 9600,
+                }],
+                started_at: 2,
+                heartbeat_at: 2,
+            }],
+        )
+        .unwrap();
         let all = read_all(&path);
         assert_eq!(all.len(), 1); // 第二次写覆盖了第一次
         assert_eq!(all[0].pid, 2);
@@ -303,12 +330,20 @@ mod tests {
     fn test_write_read_connections_list() {
         let path = tmp_path();
         let entry = RegistryEntry {
-            pid: 100, port: 20000,
+            pid: 100,
+            port: 20000,
             connections: vec![
-                ConnInfo { com: "COM5".into(), baud: 9600 },
-                ConnInfo { com: "COM7".into(), baud: 115200 },
+                ConnInfo {
+                    com: "COM5".into(),
+                    baud: 9600,
+                },
+                ConnInfo {
+                    com: "COM7".into(),
+                    baud: 115200,
+                },
             ],
-            started_at: 1, heartbeat_at: 1,
+            started_at: 1,
+            heartbeat_at: 1,
         };
         write_all(&path, &[entry]).unwrap();
         let all = read_all(&path);
@@ -327,18 +362,33 @@ mod tests {
         let path = tmp_path();
         // 先写一条空 connections 的 entry
         let entry = RegistryEntry {
-            pid: 200, port: 30000,
+            pid: 200,
+            port: 30000,
             connections: vec![],
-            started_at: 1, heartbeat_at: 1,
+            started_at: 1,
+            heartbeat_at: 1,
         };
         write_all(&path, &[entry]).unwrap();
         // 构造 handle 指向同一临时文件(测试模块可访问私有字段)
-        let handle = RegistryHandle { pid: 200, port: 30000, path: path.clone(), started_at: 1 };
+        let handle = RegistryHandle {
+            pid: 200,
+            port: 30000,
+            path: path.clone(),
+            started_at: 1,
+        };
         // 调 update_connections 写入两个连接快照
-        handle.update_connections(vec![
-            ConnInfo { com: "COM3".into(), baud: 115200 },
-            ConnInfo { com: "COM9".into(), baud: 9600 },
-        ]).unwrap();
+        handle
+            .update_connections(vec![
+                ConnInfo {
+                    com: "COM3".into(),
+                    baud: 115200,
+                },
+                ConnInfo {
+                    com: "COM9".into(),
+                    baud: 9600,
+                },
+            ])
+            .unwrap();
         // 读回验证:connections 被整体替换为快照
         let all = read_all(&path);
         assert_eq!(all.len(), 1);
@@ -357,12 +407,22 @@ mod tests {
     fn test_update_connections_empty_clears() {
         let path = tmp_path();
         let entry = RegistryEntry {
-            pid: 300, port: 40000,
-            connections: vec![ConnInfo { com: "COM3".into(), baud: 115200 }],
-            started_at: 1, heartbeat_at: 1,
+            pid: 300,
+            port: 40000,
+            connections: vec![ConnInfo {
+                com: "COM3".into(),
+                baud: 115200,
+            }],
+            started_at: 1,
+            heartbeat_at: 1,
         };
         write_all(&path, &[entry]).unwrap();
-        let handle = RegistryHandle { pid: 300, port: 40000, path: path.clone(), started_at: 1 };
+        let handle = RegistryHandle {
+            pid: 300,
+            port: 40000,
+            path: path.clone(),
+            started_at: 1,
+        };
         handle.update_connections(vec![]).unwrap();
         let all = read_all(&path);
         assert_eq!(all[0].connections.len(), 0);
@@ -379,16 +439,35 @@ mod tests {
     fn test_update_connections_reregisters_missing_entry() {
         let path = tmp_path();
         // registry 里只有别的实例,没有本实例条目(模拟被并发写覆盖)
-        write_all(&path, &[RegistryEntry {
-            pid: 1, port: 11111,
-            connections: vec![],
-            started_at: 5, heartbeat_at: 5,
-        }]).unwrap();
-        let handle = RegistryHandle { pid: 400, port: 50000, path: path.clone(), started_at: 42 };
-        handle.update_connections(vec![ConnInfo { com: "COM3".into(), baud: 115200 }]).unwrap();
+        write_all(
+            &path,
+            &[RegistryEntry {
+                pid: 1,
+                port: 11111,
+                connections: vec![],
+                started_at: 5,
+                heartbeat_at: 5,
+            }],
+        )
+        .unwrap();
+        let handle = RegistryHandle {
+            pid: 400,
+            port: 50000,
+            path: path.clone(),
+            started_at: 42,
+        };
+        handle
+            .update_connections(vec![ConnInfo {
+                com: "COM3".into(),
+                baud: 115200,
+            }])
+            .unwrap();
         let all = read_all(&path);
         assert_eq!(all.len(), 2, "应补登记本实例且保留别的实例");
-        let mine = all.iter().find(|e| e.pid == 400).expect("本实例条目应被补回");
+        let mine = all
+            .iter()
+            .find(|e| e.pid == 400)
+            .expect("本实例条目应被补回");
         assert_eq!(mine.port, 50000);
         assert_eq!(mine.started_at, 42, "补登记应保留原 started_at,不漂移");
         assert_eq!(mine.connections.len(), 1);
@@ -402,7 +481,12 @@ mod tests {
     fn test_heartbeat_reregisters_after_file_loss() {
         let path = tmp_path();
         let _ = fs::remove_file(&path); // 文件不存在:read_all 返回空
-        let handle = RegistryHandle { pid: 500, port: 60000, path: path.clone(), started_at: 7 };
+        let handle = RegistryHandle {
+            pid: 500,
+            port: 60000,
+            path: path.clone(),
+            started_at: 7,
+        };
         handle.heartbeat().unwrap();
         let all = read_all(&path);
         assert_eq!(all.len(), 1);

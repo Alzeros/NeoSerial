@@ -9,18 +9,15 @@ use windows_sys::Win32::Devices::Communication::{
     SETDTR, SETRTS,
 };
 use windows_sys::Win32::Foundation::{
-    CloseHandle, DuplicateHandle, HANDLE, INVALID_HANDLE_VALUE, DUPLICATE_SAME_ACCESS, TRUE,
+    CloseHandle, DuplicateHandle, DUPLICATE_SAME_ACCESS, HANDLE, INVALID_HANDLE_VALUE, TRUE,
     WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    CreateFileW, ReadFile, WriteFile,
-    FILE_ATTRIBUTE_NORMAL, FILE_FLAG_OVERLAPPED, FILE_SHARE_READ, FILE_SHARE_WRITE,
-    OPEN_EXISTING,
+    CreateFileW, ReadFile, WriteFile, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_OVERLAPPED, FILE_SHARE_READ,
+    FILE_SHARE_WRITE, OPEN_EXISTING,
 };
+use windows_sys::Win32::System::Threading::{CreateEventW, GetCurrentProcess, WaitForSingleObject};
 use windows_sys::Win32::System::IO::{CancelIo, CancelIoEx, GetOverlappedResult, OVERLAPPED};
-use windows_sys::Win32::System::Threading::{
-    CreateEventW, GetCurrentProcess, WaitForSingleObject,
-};
 
 // DCB 位域:windows-sys 把 winbase.h 里 fBinary..fAbortOnError 这组 1/2 bit 字段打包进
 // `_bitfield`,按声明序从 bit0 起——bit0 fBinary、bit2 fOutxCtsFlow、bit4-5 fDtrControl、
@@ -80,11 +77,11 @@ impl WinPort {
                 std::ptr::null(),
                 OPEN_EXISTING,
                 FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED,
-                0 as *mut core::ffi::c_void,
+                std::ptr::null_mut::<core::ffi::c_void>(),
             )
         };
 
-        if handle == INVALID_HANDLE_VALUE as HANDLE {
+        if std::ptr::eq(handle, INVALID_HANDLE_VALUE) {
             return Err(io::Error::last_os_error());
         }
 
@@ -159,7 +156,11 @@ impl WinPort {
         // fBinary 同样显式置 1:Windows 不支持非二进制模式,SetCommState 要求它为 TRUE。
         // 硬件流控(RTS/CTS 握手):fOutxCtsFlow=1(对端 CTS 拉低即停发)+
         // fRtsControl=HANDSHAKE(接收缓冲快满时驱动自动拉低 RTS);否则 RTS 常高。
-        let rts_control = if hardware_flow { RTS_CONTROL_HANDSHAKE } else { RTS_CONTROL_ENABLE };
+        let rts_control = if hardware_flow {
+            RTS_CONTROL_HANDSHAKE
+        } else {
+            RTS_CONTROL_ENABLE
+        };
         dcb._bitfield &= !(DCB_F_DTR_CONTROL_MASK | DCB_F_RTS_CONTROL_MASK | DCB_F_OUTX_CTS_FLOW);
         dcb._bitfield |= DCB_F_BINARY
             | (DTR_CONTROL_ENABLE << DCB_F_DTR_CONTROL_SHIFT)
@@ -242,12 +243,16 @@ impl WinPort {
         let outcome = self.finish_overlapped(&overlapped, event, timeout_ms);
         match outcome {
             // 完成(含取消发出后恰好完成的)
-            OverlappedOutcome { error: None, transferred, .. } => Ok(transferred),
+            OverlappedOutcome {
+                error: None,
+                transferred,
+                ..
+            } => Ok(transferred),
             // 取消前已写出一部分:按部分写入返回,调用方补写余下;一字节没出去才算超时
             OverlappedOutcome { transferred, .. } if transferred > 0 => Ok(transferred),
-            OverlappedOutcome { timed_out: true, .. } => {
-                Err(io::Error::new(io::ErrorKind::TimedOut, "write 超时"))
-            }
+            OverlappedOutcome {
+                timed_out: true, ..
+            } => Err(io::Error::new(io::ErrorKind::TimedOut, "write 超时")),
             OverlappedOutcome { error: Some(e), .. } => Err(e),
         }
     }
@@ -259,7 +264,12 @@ impl WinPort {
     /// 完成取消可能远超几十 ms。I/O 完成前 `overlapped` 和数据缓冲区都还归内核所有,
     /// 提前返回让它们出作用域,驱动稍后完成时会往已被复用的栈帧里写 Internal/InternalHigh,
     /// 表现为随机崩溃或静默的内存损坏。这里宁可阻塞等取消完成。
-    fn finish_overlapped(&self, overlapped: &OVERLAPPED, event: HANDLE, timeout_ms: u32) -> OverlappedOutcome {
+    fn finish_overlapped(
+        &self,
+        overlapped: &OVERLAPPED,
+        event: HANDLE,
+        timeout_ms: u32,
+    ) -> OverlappedOutcome {
         let wait = unsafe { WaitForSingleObject(event, timeout_ms) };
         if wait != WAIT_OBJECT_0 {
             // 只取消本线程在该句柄上的在途 I/O;reader/writer 各持独立句柄,互不影响
@@ -268,7 +278,11 @@ impl WinPort {
         let mut transferred: u32 = 0;
         let ok = unsafe { GetOverlappedResult(self.handle, overlapped, &mut transferred, TRUE) };
         // 取消后的失败通常是 ERROR_OPERATION_ABORTED(995),此时 transferred 是取消前已完成的字节数
-        let error = if ok == 0 { Some(io::Error::last_os_error()) } else { None };
+        let error = if ok == 0 {
+            Some(io::Error::last_os_error())
+        } else {
+            None
+        };
         unsafe { CloseHandle(event) };
         OverlappedOutcome {
             transferred: transferred as usize,
@@ -311,9 +325,17 @@ impl WinPort {
 
         let outcome = self.finish_overlapped(&overlapped, event, timeout_ms);
         match outcome {
-            OverlappedOutcome { error: None, transferred, .. } => Ok(transferred),
+            OverlappedOutcome {
+                error: None,
+                transferred,
+                ..
+            } => Ok(transferred),
             // 读超时是常态(设备静默),不报错:取消前读到多少算多少(通常 0)
-            OverlappedOutcome { timed_out: true, transferred, .. } => Ok(transferred),
+            OverlappedOutcome {
+                timed_out: true,
+                transferred,
+                ..
+            } => Ok(transferred),
             // 非超时的完成失败(拔线等):上抛,reader 据此退出
             OverlappedOutcome { error: Some(e), .. } => Err(e),
         }
@@ -323,12 +345,23 @@ impl WinPort {
         let proc = unsafe { GetCurrentProcess() };
         let mut cloned: HANDLE = std::ptr::null_mut();
         let ok = unsafe {
-            DuplicateHandle(proc, self.handle, proc, &mut cloned, 0, 1, DUPLICATE_SAME_ACCESS)
+            DuplicateHandle(
+                proc,
+                self.handle,
+                proc,
+                &mut cloned,
+                0,
+                1,
+                DUPLICATE_SAME_ACCESS,
+            )
         };
         if ok == 0 {
             Err(io::Error::last_os_error())
         } else {
-            Ok(WinPort { handle: cloned, baud_rate: self.baud_rate })
+            Ok(WinPort {
+                handle: cloned,
+                baud_rate: self.baud_rate,
+            })
         }
     }
 
@@ -459,7 +492,10 @@ mod tests {
     #[ignore]
     fn test_watch_modem_status_reports_initial() {
         let Some(name) = test_port() else { return };
-        let wait_ms: u64 = std::env::var("NEOSERIAL_TEST_WAIT_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(1500);
+        let wait_ms: u64 = std::env::var("NEOSERIAL_TEST_WAIT_MS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1500);
         let port = WinPort::open(&name, 115200, 8, "none", 1, &test_flow())
             .unwrap_or_else(|e| panic!("打开 {}: {}", name, e));
         let running = std::sync::Arc::new(AtomicBool::new(true));
@@ -521,22 +557,42 @@ mod tests {
         });
         std::thread::sleep(std::time::Duration::from_millis(300));
         for i in 0..6u32 {
-            let (r, d) = if i % 2 == 0 { (CLRRTS, CLRDTR) } else { (SETRTS, SETDTR) };
-            unsafe { EscapeCommFunction(ctl.handle, r); EscapeCommFunction(ctl.handle, d); }
-            println!("t={}us 置 RTS/DTR {}", t0.elapsed().as_micros(), if i % 2 == 0 { "低" } else { "高" });
+            let (r, d) = if i % 2 == 0 {
+                (CLRRTS, CLRDTR)
+            } else {
+                (SETRTS, SETDTR)
+            };
+            unsafe {
+                EscapeCommFunction(ctl.handle, r);
+                EscapeCommFunction(ctl.handle, d);
+            }
+            println!(
+                "t={}us 置 RTS/DTR {}",
+                t0.elapsed().as_micros(),
+                if i % 2 == 0 { "低" } else { "高" }
+            );
             std::thread::sleep(std::time::Duration::from_millis(150));
         }
         running.store(false, Ordering::SeqCst);
         let res = watcher.join().unwrap();
         let reads = reader.join().unwrap();
-        println!("watcher 退出: {:?}; reader 期间读了 {} 次; 直接查询 = {:?}", res, reads, ctl.modem_status());
+        println!(
+            "watcher 退出: {:?}; reader 期间读了 {} 次; 直接查询 = {:?}",
+            res,
+            reads,
+            ctl.modem_status()
+        );
         let got = states.lock().unwrap();
         for (t, c, d) in got.iter() {
             println!("  t={}us cts={} dsr={}", t, c, d);
         }
         assert!(res.is_ok(), "监视不应报错退出: {:?}", res.err());
         // 20ms 读超时,1.2s 里若被监视线程卡住读次数会远低于此
-        assert!(reads >= 20, "reader 与监视并存时读被卡住了: 只读了 {} 次", reads);
+        assert!(
+            reads >= 20,
+            "reader 与监视并存时读被卡住了: 只读了 {} 次",
+            reads
+        );
         assert!(!got.is_empty(), "应至少上报一次初始状态");
         if got.len() > 1 {
             println!("检测到 {} 次电平变化(板子有回环)", got.len() - 1);

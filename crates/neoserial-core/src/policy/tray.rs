@@ -192,7 +192,11 @@ mod tests {
         let texts: Vec<&str> = entries.iter().map(|e| e.text.as_str()).collect();
         assert_eq!(
             texts,
-            ["打开 COM5 · 115200", "切到 COM7 · 921600", "切到 COM13 · 9600"]
+            [
+                "打开 COM5 · 115200",
+                "切到 COM7 · 921600",
+                "切到 COM13 · 9600"
+            ]
         );
         let ids: Vec<&str> = entries.iter().map(|e| e.id.as_str()).collect();
         assert_eq!(ids, ["tray-port:COM5", "tray-port:COM7", "tray-port:COM13"]);

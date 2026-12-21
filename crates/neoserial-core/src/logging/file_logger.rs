@@ -1,4 +1,4 @@
-use crossbeam_channel::{RecvTimeoutError, Receiver, Sender, unbounded};
+use crossbeam_channel::{unbounded, Receiver, RecvTimeoutError, Sender};
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::PathBuf;
@@ -109,7 +109,9 @@ impl FileLogger {
 
     /// 返回 tx 的 clone，供读线程直接 send 行文本。
     pub fn line_sender(&self) -> Sender<String> {
-        self.tx.clone().expect("tx 只在 stop() 里被取走,而 stop 消费 self")
+        self.tx
+            .clone()
+            .expect("tx 只在 stop() 里被取走,而 stop 消费 self")
     }
 
     /// 当前存盘文件路径。
@@ -133,7 +135,11 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     fn tmp(name: &str) -> PathBuf {
-        std::env::temp_dir().join(format!("neoserial_test_{}_{}.log", std::process::id(), name))
+        std::env::temp_dir().join(format!(
+            "neoserial_test_{}_{}.log",
+            std::process::id(),
+            name
+        ))
     }
 
     #[test]
@@ -141,7 +147,10 @@ mod tests {
         let path = tmp("writes");
         let failed = Arc::new(Mutex::new(None::<String>));
         let f2 = failed.clone();
-        let logger = FileLogger::start(path.clone(), false, move |_, m| { *f2.lock().unwrap() = Some(m); }).unwrap();
+        let logger = FileLogger::start(path.clone(), false, move |_, m| {
+            *f2.lock().unwrap() = Some(m);
+        })
+        .unwrap();
         let tx = logger.line_sender();
         let _ = tx.send("08:00:01.000 [发送] AT".to_string());
         let _ = tx.send("08:00:01.123 [接收] OK".to_string());
@@ -166,8 +175,14 @@ mod tests {
         let path = tmp("tx_crlf");
         let logger = FileLogger::start(path.clone(), false, |_, _| {}).unwrap();
         let line = LogLine::new("08:00:01.000".into(), Dir::Tx, b"AT\r\n".to_vec(), &[], 5);
-        let cfg = DisplayConfig { show_timestamp: true, log_send: true, dir_label: DirLabel::Full };
-        let _ = logger.line_sender().send(format_line_for_file(&line, &cfg, false));
+        let cfg = DisplayConfig {
+            show_timestamp: true,
+            log_send: true,
+            dir_label: DirLabel::Full,
+        };
+        let _ = logger
+            .line_sender()
+            .send(format_line_for_file(&line, &cfg, false));
         logger.stop();
 
         let content = std::fs::read_to_string(&path).unwrap();
@@ -208,6 +223,9 @@ mod tests {
     fn test_start_on_directory_path_errors() {
         let dir = std::env::temp_dir();
         let err = FileLogger::start(dir, false, |_, _| {});
-        assert!(err.is_err(), "把目录当文件打开应返回 Err,而不是起一个必然失败的线程");
+        assert!(
+            err.is_err(),
+            "把目录当文件打开应返回 Err,而不是起一个必然失败的线程"
+        );
     }
 }

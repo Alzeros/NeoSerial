@@ -75,8 +75,7 @@ fn formal_directory_modes_and_priority_match_tauri_v0313() {
 
     // 2. 便携模式：exe 同目录存在 neoserial.portable 时全部落在 exe\data 与 exe\data\cache
     fs::write(exe_dir.join(PORTABLE_MARKER), b"").unwrap();
-    let portable =
-        StoragePaths::resolve_formal(Some(&roaming), Some(&local), None, Some(&exe_dir));
+    let portable = StoragePaths::resolve_formal(Some(&roaming), Some(&local), None, Some(&exe_dir));
     assert_eq!(portable.mode, DirMode::Portable);
     assert_eq!(portable.config_dir, exe_dir.join("data"));
     assert_eq!(portable.local_dir, exe_dir.join("data").join("cache"));
@@ -87,12 +86,8 @@ fn formal_directory_modes_and_priority_match_tauri_v0313() {
     );
 
     // 3. NEOSERIAL_DATA_DIR 优先级最高（覆盖便携标记与标准模式）
-    let custom_paths = StoragePaths::resolve_formal(
-        Some(&roaming),
-        Some(&local),
-        Some(&custom),
-        Some(&exe_dir),
-    );
+    let custom_paths =
+        StoragePaths::resolve_formal(Some(&roaming), Some(&local), Some(&custom), Some(&exe_dir));
     assert_eq!(custom_paths.mode, DirMode::Custom);
     assert_eq!(custom_paths.config_dir, custom);
     assert_eq!(custom_paths.local_dir, custom.join("cache"));
@@ -156,9 +151,15 @@ fn settings_json_preserves_top_level_and_nested_unknown_fields_across_patch_and_
     assert_eq!(after_patch["future_tauri_flag"], true);
     assert_eq!(after_patch["plugin_meta"]["tags"][1], "v0313");
     assert_eq!(after_patch["ui"]["future_sidebar_pin"], "left");
-    assert_eq!(after_patch["presets"]["future_palette_v2"]["accent"], "#112233");
+    assert_eq!(
+        after_patch["presets"]["future_palette_v2"]["accent"],
+        "#112233"
+    );
     assert_eq!(after_patch["mcp"]["future_transport"], "streamable-http-v2");
-    assert_eq!(after_patch["command_index"]["future_kb_region"], "cn-shanghai");
+    assert_eq!(
+        after_patch["command_index"]["future_kb_region"],
+        "cn-shanghai"
+    );
     assert_eq!(after_patch["updater"]["future_mirror_priority"], 2);
     assert_eq!(after_patch["window"]["future_monitor_id"], "DISPLAY1");
     assert_eq!(after_patch["serial_defaults"]["future_dtr"], true);
@@ -174,7 +175,10 @@ fn settings_json_preserves_top_level_and_nested_unknown_fields_across_patch_and_
     assert_eq!(after_save["ui"]["log_font_size"], 16);
     assert_eq!(after_save["future_tauri_flag"], true);
     assert_eq!(after_save["ui"]["future_sidebar_pin"], "left");
-    assert_eq!(after_save["command_index"]["future_kb_region"], "cn-shanghai");
+    assert_eq!(
+        after_save["command_index"]["future_kb_region"],
+        "cn-shanghai"
+    );
 }
 
 #[test]
@@ -213,12 +217,19 @@ fn settings_json_corrupt_backup_and_legacy_quick_commands_migration() {
         "error_keywords": ["ERROR"],
         "legacy_top_extra": 42
     });
-    fs::write(&legacy_path, serde_json::to_string_pretty(&legacy_json).unwrap()).unwrap();
+    fs::write(
+        &legacy_path,
+        serde_json::to_string_pretty(&legacy_json).unwrap(),
+    )
+    .unwrap();
     let migrated = Settings::load_from(&legacy_path);
     assert_eq!(migrated.last_port, "COM6");
     assert_eq!(migrated.command_groups[0].items[0].content, "AT+CSQ");
     assert_eq!(migrated.extra.get("legacy_top_extra"), Some(&json!(42)));
-    assert_eq!(migrated.ui.extra.get("legacy_ui_extra"), Some(&json!("keep-me")));
+    assert_eq!(
+        migrated.ui.extra.get("legacy_ui_extra"),
+        Some(&json!("keep-me"))
+    );
 }
 
 #[test]
@@ -291,9 +302,9 @@ fn sequence_json_preserves_data_processing_and_unknown_modules_and_loads_legacy_
                 && m["tools"].as_array().is_some_and(|tools| {
                     tools.iter().any(|t| {
                         t["kind"] == "frame_builder"
-                            && t["templates"].as_array().is_some_and(|ts| {
-                                ts.iter().any(|tpl| tpl["name"] == "工业帧模板")
-                            })
+                            && t["templates"]
+                                .as_array()
+                                .is_some_and(|ts| ts.iter().any(|tpl| tpl["name"] == "工业帧模板"))
                     })
                 })
         }),
@@ -372,7 +383,11 @@ fn send_history_and_command_index_compatibility_and_unknown_field_retention() {
             }
         ]
     });
-    fs::write(&old_cidx, serde_json::to_string_pretty(&cidx_fixture).unwrap()).unwrap();
+    fs::write(
+        &old_cidx,
+        serde_json::to_string_pretty(&cidx_fixture).unwrap(),
+    )
+    .unwrap();
     migrate_data_dirs(&config_dir, &local_dir);
     let moved_cidx = local_dir.join("command-index.json");
     assert!(moved_cidx.exists() && !old_cidx.exists());
@@ -390,7 +405,10 @@ fn send_history_and_command_index_compatibility_and_unknown_field_retention() {
     let raw_after: Value = serde_json::from_str(&fs::read_to_string(&moved_cidx).unwrap()).unwrap();
     assert_eq!(raw_after["cache_vendor"], "v0.3.13-extra");
     assert_eq!(raw_after["documents"][0]["manual_name"], "AT_Manual_V2");
-    assert_eq!(raw_after["commands"][0]["created_at"], "2026-09-01T00:00:00");
+    assert_eq!(
+        raw_after["commands"][0]["created_at"],
+        "2026-09-01T00:00:00"
+    );
     assert_eq!(raw_after["commands"][0]["parameters"][0]["unit"], "dBm");
 }
 
@@ -454,7 +472,11 @@ fn mcp_registry_json_matches_v0313_schema_and_cleans_dead_pids() {
             "connections": [{ "com": "COM3", "baud": 115200 }]
         }
     ]);
-    fs::write(&reg_path, serde_json::to_string_pretty(&stale_fixture).unwrap()).unwrap();
+    fs::write(
+        &reg_path,
+        serde_json::to_string_pretty(&stale_fixture).unwrap(),
+    )
+    .unwrap();
 
     cleanup_dead_at(&reg_path);
     let after_clean: Value = serde_json::from_str(&fs::read_to_string(&reg_path).unwrap()).unwrap();
@@ -485,12 +507,10 @@ fn mcp_registry_json_matches_v0313_schema_and_cleans_dead_pids() {
 
     handle.unregister().unwrap();
     let after_unreg: Value = serde_json::from_str(&fs::read_to_string(&reg_path).unwrap()).unwrap();
-    assert!(
-        !after_unreg
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|e| e["pid"] == json!(std::process::id()))
-    );
+    assert!(!after_unreg
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["pid"] == json!(std::process::id())));
     let _ = Path::new(&reg_path);
 }

@@ -89,9 +89,7 @@ impl StoragePaths {
             }
         }
 
-        let config_dir = appdata
-            .unwrap_or_else(|| Path::new("."))
-            .join("neoserial");
+        let config_dir = appdata.unwrap_or_else(|| Path::new(".")).join("neoserial");
         let local_dir = local_appdata
             .map(|p| p.join("neoserial"))
             .unwrap_or_else(|| config_dir.clone());

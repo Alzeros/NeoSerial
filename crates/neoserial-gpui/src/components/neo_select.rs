@@ -4,10 +4,10 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::gpui::{
-    Anchor, Bounds, Context, CursorStyle, ElementId, EventEmitter, FocusHandle, FontWeight,
+    anchored, canvas, deferred, div, point, prelude::FluentBuilder as _, px, Anchor, Bounds,
+    Context, CursorStyle, ElementId, EventEmitter, FocusHandle, FontWeight,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Pixels,
     Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    anchored, canvas, deferred, div, point, prelude::FluentBuilder as _, px,
 };
 
 use crate::theme::NeoThemeState;
@@ -187,13 +187,20 @@ impl Render for NeoSelect {
         let disabled = self.disabled;
         let open = self.open && !disabled;
         let open_upward = self.open_upward;
-        let hovered_tip = self
-            .hovered_idx
-            .and_then(|i| self.options.get(i).and_then(|o| o.hint.clone()).map(|h| (i, h)));
+        let hovered_tip = self.hovered_idx.and_then(|i| {
+            self.options
+                .get(i)
+                .and_then(|o| o.hint.clone())
+                .map(|h| (i, h))
+        });
         let vp_w = f32::from(window.viewport_size().width);
         let vp_h = f32::from(window.viewport_size().height);
         let est_menu_h = ((self.options.len().max(1) as f32) * 30.0
-            + if self.footer_action.is_some() { 39.0 } else { 0.0 }
+            + if self.footer_action.is_some() {
+                39.0
+            } else {
+                0.0
+            }
             + 8.0)
             .min(f32::from(self.max_menu_height));
         let fh = self
@@ -305,46 +312,49 @@ impl Render for NeoSelect {
                     })
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(move |this: &mut Self, ev: &gpui_kit::gpui::MouseDownEvent, w, cx| {
-                            if this.disabled {
-                                return;
-                            }
-                            if std::mem::take(&mut this.dismissed_in_capture) {
+                        cx.listener(
+                            move |this: &mut Self, ev: &gpui_kit::gpui::MouseDownEvent, w, cx| {
+                                if this.disabled {
+                                    return;
+                                }
+                                if std::mem::take(&mut this.dismissed_in_capture) {
+                                    cx.stop_propagation();
+                                    return;
+                                }
+                                w.focus(&fh_click, cx);
+                                this.open = !this.open;
+                                if this.open {
+                                    this.open_upward = should_flip_upward(
+                                        f32::from(ev.position.y) + 16.0,
+                                        vp_h,
+                                        est_menu_h,
+                                    );
+                                    this.hovered_idx =
+                                        this.options.iter().position(|o| o.value == this.selected);
+                                } else {
+                                    this.hovered_idx = None;
+                                }
                                 cx.stop_propagation();
-                                return;
-                            }
-                            w.focus(&fh_click, cx);
-                            this.open = !this.open;
-                            if this.open {
-                                this.open_upward = should_flip_upward(
-                                    f32::from(ev.position.y) + 16.0,
-                                    vp_h,
-                                    est_menu_h,
-                                );
-                                this.hovered_idx =
-                                    this.options.iter().position(|o| o.value == this.selected);
-                            } else {
-                                this.hovered_idx = None;
-                            }
-                            cx.stop_propagation();
-                            cx.notify();
-                        }),
+                                cx.notify();
+                            },
+                        ),
                     )
-                    .child(div().flex_1().text_center().truncate().child(SharedString::from(label)))
                     .child(
                         div()
-                            .absolute()
-                            .right(px(8.0))
-                            .flex()
-                            .items_center()
-                            .child(crate::components::motion::animated_chevron(
-                                crate::components::motion::child_motion_id(&self.id, "sel-chev"),
-                                "icons/chevron-down.svg",
-                                12.0,
-                                muted,
-                                if open { 180.0 } else { 0.0 },
-                            )),
-                    ),
+                            .flex_1()
+                            .text_center()
+                            .truncate()
+                            .child(SharedString::from(label)),
+                    )
+                    .child(div().absolute().right(px(8.0)).flex().items_center().child(
+                        crate::components::motion::animated_chevron(
+                            crate::components::motion::child_motion_id(&self.id, "sel-chev"),
+                            "icons/chevron-down.svg",
+                            12.0,
+                            muted,
+                            if open { 180.0 } else { 0.0 },
+                        ),
+                    )),
             )
             .when(open, |el| {
                 let options = self.options.clone();
@@ -439,14 +449,16 @@ impl Render for NeoSelect {
                                             FontWeight::NORMAL
                                         })
                                         .text_color(if is_sel { primary } else { fg })
-                                        .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                                            if *hovered {
-                                                this.hovered_idx = Some(idx);
-                                            } else if this.hovered_idx == Some(idx) {
-                                                this.hovered_idx = None;
-                                            }
-                                            cx.notify();
-                                        }))
+                                        .on_hover(cx.listener(
+                                            move |this, hovered: &bool, _, cx| {
+                                                if *hovered {
+                                                    this.hovered_idx = Some(idx);
+                                                } else if this.hovered_idx == Some(idx) {
+                                                    this.hovered_idx = None;
+                                                }
+                                                cx.notify();
+                                            },
+                                        ))
                                         .on_mouse_down(
                                             MouseButton::Left,
                                             cx.listener(move |this, _, _, cx| {
@@ -454,43 +466,44 @@ impl Render for NeoSelect {
                                                 this.selected = val_clone.clone();
                                                 this.open = false;
                                                 this.hovered_idx = None;
-                                                cx.emit(NeoSelectEvent::Selected(val_clone.clone()));
+                                                cx.emit(NeoSelectEvent::Selected(
+                                                    val_clone.clone(),
+                                                ));
                                                 cx.notify();
                                             }),
                                         )
                                         .child(
-                                            div()
-                                                .truncate()
-                                                .child(SharedString::from(opt.label)),
+                                            div().truncate().child(SharedString::from(opt.label)),
                                         )
                                 })),
                         )
                         // 可选页脚动作（如波特率 "+ 添加…"）
                         .when_some(footer, |menu, action_label| {
                             let footer_hov = hovered_idx == Some(self.options.len());
-                            menu.child(div().my_1().h(px(1.0)).w_full().bg(border)).child(
-                                div()
-                                    .id("neo-select-footer")
-                                    .h(px(30.0))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .px_2()
-                                    .when(footer_hov, |r| r.bg(accent))
-                                    .cursor(CursorStyle::PointingHand)
-                                    .text_size(px(13.0))
-                                    .text_color(primary)
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(|this, _, _, cx| {
-                                            cx.stop_propagation();
-                                            this.open = false;
-                                            cx.emit(NeoSelectEvent::FooterClicked);
-                                            cx.notify();
-                                        }),
-                                    )
-                                    .child(SharedString::from(action_label)),
-                            )
+                            menu.child(div().my_1().h(px(1.0)).w_full().bg(border))
+                                .child(
+                                    div()
+                                        .id("neo-select-footer")
+                                        .h(px(30.0))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .px_2()
+                                        .when(footer_hov, |r| r.bg(accent))
+                                        .cursor(CursorStyle::PointingHand)
+                                        .text_size(px(13.0))
+                                        .text_color(primary)
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(|this, _, _, cx| {
+                                                cx.stop_propagation();
+                                                this.open = false;
+                                                cx.emit(NeoSelectEvent::FooterClicked);
+                                                cx.notify();
+                                            }),
+                                        )
+                                        .child(SharedString::from(action_label)),
+                                )
                         }),
                     menu_anim_id,
                     menu_anchor,

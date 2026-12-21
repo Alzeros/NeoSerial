@@ -89,7 +89,7 @@ fn move_plaintext_api_key(settings_path: &Path, cred_path: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::secret::{UserKey, read_user_key_at};
+    use crate::config::secret::{read_user_key_at, UserKey};
 
     fn tmp_dir(name: &str) -> std::path::PathBuf {
         let d = std::env::temp_dir().join(format!(

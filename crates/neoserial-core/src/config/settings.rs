@@ -12,13 +12,19 @@ const MIN_LOG_LINES: usize = 1000;
 const MAX_LOG_LINES: usize = 10000;
 const LOG_MIB: usize = 1024 * 1024;
 
-fn default_log_buffer_max_bytes() -> usize { 4 * LOG_MIB }
+fn default_log_buffer_max_bytes() -> usize {
+    4 * LOG_MIB
+}
 
-fn deserialize_log_lines<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<usize, D::Error> {
+fn deserialize_log_lines<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<usize, D::Error> {
     usize::deserialize(deserializer).map(|n| n.clamp(MIN_LOG_LINES, MAX_LOG_LINES))
 }
 
-fn deserialize_log_buffer_bytes<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<usize, D::Error> {
+fn deserialize_log_buffer_bytes<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<usize, D::Error> {
     usize::deserialize(deserializer).map(|n| n.clamp(LOG_MIB, 16 * LOG_MIB))
 }
 
@@ -95,7 +101,11 @@ pub struct WindowSettings {
     pub height: u32,
     pub x: i32,
     pub y: i32,
-    #[serde(flatten, default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[serde(
+        flatten,
+        default,
+        skip_serializing_if = "std::collections::BTreeMap::is_empty"
+    )]
     pub extra: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
@@ -106,7 +116,11 @@ pub struct SerialDefaults {
     pub parity: Parity,
     pub stop_bits: StopBits,
     pub flow_control: FlowControl,
-    #[serde(flatten, default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[serde(
+        flatten,
+        default,
+        skip_serializing_if = "std::collections::BTreeMap::is_empty"
+    )]
     pub extra: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
@@ -120,7 +134,10 @@ pub struct UiSettings {
     #[serde(deserialize_with = "deserialize_log_lines")]
     pub ring_buffer_capacity: usize,
     /// 界面缓存原始数据量上限，不包含浏览器对象与 DOM 的额外占用。
-    #[serde(default = "default_log_buffer_max_bytes", deserialize_with = "deserialize_log_buffer_bytes")]
+    #[serde(
+        default = "default_log_buffer_max_bytes",
+        deserialize_with = "deserialize_log_buffer_bytes"
+    )]
     pub log_buffer_max_bytes: usize,
     pub show_timestamp: bool,
     /// 日志区最左侧行号(本次连接期间 index)开关,旧配置无此字段时默认 false
@@ -202,7 +219,11 @@ pub struct UiSettings {
     #[serde(default)]
     pub tray_hint_shown: bool,
     /// 未知扩展字段无损保留（跨版本升级/共存兼容）。
-    #[serde(flatten, default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[serde(
+        flatten,
+        default,
+        skip_serializing_if = "std::collections::BTreeMap::is_empty"
+    )]
     pub extra: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
@@ -291,7 +312,11 @@ pub struct PresetSettings {
     /// 兼容旧版自定义色板。切换预设时保留原值，避免覆盖已有配色。
     #[serde(default)]
     pub custom_theme: std::collections::BTreeMap<String, String>,
-    #[serde(flatten, default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[serde(
+        flatten,
+        default,
+        skip_serializing_if = "std::collections::BTreeMap::is_empty"
+    )]
     pub extra: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
@@ -327,7 +352,11 @@ pub struct McpSettings {
     /// 客户端的固定 URL 需与实际端口一致；端口变化后需更新客户端配置。
     #[serde(default = "default_mcp_port")]
     pub port: u16,
-    #[serde(flatten, default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[serde(
+        flatten,
+        default,
+        skip_serializing_if = "std::collections::BTreeMap::is_empty"
+    )]
     pub extra: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
@@ -389,7 +418,11 @@ pub struct CommandIndexSettings {
     /// 注意与 suggest_max_history 的区别:那个管"联想里显示几条",这个管"总共留几条"。
     #[serde(default = "default_history_limit")]
     pub history_limit: u32,
-    #[serde(flatten, default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[serde(
+        flatten,
+        default,
+        skip_serializing_if = "std::collections::BTreeMap::is_empty"
+    )]
     pub extra: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
@@ -492,7 +525,11 @@ pub struct UpdaterSettings {
     pub ignored_version: String,
     pub snoozed_version: String,
     pub snooze_until: u64,
-    #[serde(flatten, default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[serde(
+        flatten,
+        default,
+        skip_serializing_if = "std::collections::BTreeMap::is_empty"
+    )]
     pub extra: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
@@ -533,7 +570,11 @@ pub struct Settings {
     #[serde(default)]
     pub command_index: CommandIndexSettings,
     /// 顶层未知扩展字段无损保留（计划第 3.4 节）。
-    #[serde(flatten, default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[serde(
+        flatten,
+        default,
+        skip_serializing_if = "std::collections::BTreeMap::is_empty"
+    )]
     pub extra: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
@@ -696,8 +737,7 @@ impl Settings {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        let text = serde_json::to_string_pretty(self)
-            .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+        let text = serde_json::to_string_pretty(self).map_err(io::Error::other)?;
         let tmp = path.with_extension("json.tmp");
         fs::write(&tmp, text)?;
         fs::rename(&tmp, path)
@@ -714,11 +754,17 @@ impl Settings {
         }
         let mut merged = serde_json::to_value(self).map_err(|e| e.to_string())?;
         deep_merge(&mut merged, patch);
-        let mut next: Settings = serde_json::from_value(merged).map_err(|e| format!("设置值无效: {}", e))?;
+        let mut next: Settings =
+            serde_json::from_value(merged).map_err(|e| format!("设置值无效: {}", e))?;
         next.ui.sms_default_smsc = next.ui.sms_default_smsc.trim().to_string();
         if !next.ui.sms_default_smsc.is_empty() {
-            let digits = next.ui.sms_default_smsc.strip_prefix('+').unwrap_or(&next.ui.sms_default_smsc);
-            if digits.is_empty() || digits.len() > 20 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            let digits = next
+                .ui
+                .sms_default_smsc
+                .strip_prefix('+')
+                .unwrap_or(&next.ui.sms_default_smsc);
+            if digits.is_empty() || digits.len() > 20 || !digits.bytes().all(|b| b.is_ascii_digit())
+            {
                 return Err("默认短信中心号码需为 1–20 位数字，可带 +，或留空使用模组设置".into());
             }
         }
@@ -784,7 +830,10 @@ impl LegacySettings {
                 line_ending: self.ui.line_ending,
                 auto_scroll: self.ui.auto_scroll,
                 pause_follow_on_scroll: false,
-                ring_buffer_capacity: self.ui.ring_buffer_capacity.clamp(MIN_LOG_LINES, MAX_LOG_LINES),
+                ring_buffer_capacity: self
+                    .ui
+                    .ring_buffer_capacity
+                    .clamp(MIN_LOG_LINES, MAX_LOG_LINES),
                 log_buffer_max_bytes: def.ui.log_buffer_max_bytes,
                 show_timestamp: def.ui.show_timestamp,
                 show_line_index: false,
@@ -819,13 +868,17 @@ impl LegacySettings {
             },
             command_groups: vec![CommandGroup {
                 name: "默认".into(),
-                items: self.quick_commands.into_iter().map(|q| crate::config::command_group::CommandItem {
-                    label: q.label,
-                    content: q.content,
-                    mode: q.mode,
-                    line_ending: q.line_ending,
-                    enabled: true,
-                }).collect(),
+                items: self
+                    .quick_commands
+                    .into_iter()
+                    .map(|q| crate::config::command_group::CommandItem {
+                        label: q.label,
+                        content: q.content,
+                        mode: q.mode,
+                        line_ending: q.line_ending,
+                        enabled: true,
+                    })
+                    .collect(),
             }],
             error_keywords: self.error_keywords,
             presets: PresetSettings::default(),
@@ -855,26 +908,37 @@ mod tests {
         old.as_object_mut().unwrap().remove("updater");
         let restored: Settings = serde_json::from_value(old).unwrap();
         assert!(restored.updater.auto_check);
-        let changed = restored.apply_patch(&serde_json::json!({ "updater": {
-            "auto_check": false, "last_check_at": 12345,
-            "checked_version": "0.3.7", "available_version": "0.3.8",
-            "ignored_version": "0.3.8", "snoozed_version": "0.3.8",
-            "snooze_until": 604800000
-        }})).unwrap();
-        let reloaded: Settings = serde_json::from_str(&serde_json::to_string(&changed).unwrap()).unwrap();
+        let changed = restored
+            .apply_patch(&serde_json::json!({ "updater": {
+                "auto_check": false, "last_check_at": 12345,
+                "checked_version": "0.3.7", "available_version": "0.3.8",
+                "ignored_version": "0.3.8", "snoozed_version": "0.3.8",
+                "snooze_until": 604800000
+            }}))
+            .unwrap();
+        let reloaded: Settings =
+            serde_json::from_str(&serde_json::to_string(&changed).unwrap()).unwrap();
         assert!(!reloaded.updater.auto_check);
         assert_eq!(reloaded.updater.ignored_version, "0.3.8");
         assert_eq!(reloaded.updater.snooze_until, 604800000);
-        let partial = reloaded.apply_patch(&serde_json::json!({ "updater": { "auto_check": true } })).unwrap();
+        let partial = reloaded
+            .apply_patch(&serde_json::json!({ "updater": { "auto_check": true } }))
+            .unwrap();
         assert!(partial.updater.auto_check);
         assert_eq!(partial.updater.available_version, "0.3.8");
-        assert_eq!(partial.ui.ring_buffer_capacity, restored.ui.ring_buffer_capacity);
+        assert_eq!(
+            partial.ui.ring_buffer_capacity,
+            restored.ui.ring_buffer_capacity
+        );
     }
 
     #[test]
     fn test_log_retention_defaults_and_old_capacity() {
         let mut old = serde_json::to_value(Settings::default_settings()).unwrap();
-        old["ui"].as_object_mut().unwrap().remove("log_buffer_max_bytes");
+        old["ui"]
+            .as_object_mut()
+            .unwrap()
+            .remove("log_buffer_max_bytes");
         old["ui"]["ring_buffer_capacity"] = serde_json::json!(100000);
         let restored: Settings = serde_json::from_value(old).unwrap();
         assert_eq!(restored.ui.ring_buffer_capacity, 10000);
@@ -885,21 +949,31 @@ mod tests {
     #[test]
     fn test_log_retention_patch_ranges_and_persistence() {
         let base = Settings::default_settings();
-        let next = base.apply_patch(&serde_json::json!({"ui": {
-            "ring_buffer_capacity": 100000,
-            "log_buffer_max_bytes": 100 * 1024 * 1024,
-        }})).unwrap();
+        let next = base
+            .apply_patch(&serde_json::json!({"ui": {
+                "ring_buffer_capacity": 100000,
+                "log_buffer_max_bytes": 100 * 1024 * 1024,
+            }}))
+            .unwrap();
         let saved = serde_json::to_value(&next).unwrap();
         assert_eq!(saved["ui"]["ring_buffer_capacity"], 10000);
         assert_eq!(saved["ui"]["log_buffer_max_bytes"], 16 * 1024 * 1024);
-        let low = next.apply_patch(&serde_json::json!({"ui": {
-            "ring_buffer_capacity": 0, "log_buffer_max_bytes": 0,
-        }})).unwrap();
+        let low = next
+            .apply_patch(&serde_json::json!({"ui": {
+                "ring_buffer_capacity": 0, "log_buffer_max_bytes": 0,
+            }}))
+            .unwrap();
         let serialized = serde_json::to_value(low).unwrap();
         assert_eq!(serialized["ui"]["ring_buffer_capacity"], 1000);
         assert_eq!(serialized["ui"]["log_buffer_max_bytes"], 1024 * 1024);
-        for invalid in [serde_json::Value::Null, serde_json::json!("4 MiB"), serde_json::json!(-1)] {
-            assert!(base.apply_patch(&serde_json::json!({"ui":{"log_buffer_max_bytes":invalid}})).is_err());
+        for invalid in [
+            serde_json::Value::Null,
+            serde_json::json!("4 MiB"),
+            serde_json::json!(-1),
+        ] {
+            assert!(base
+                .apply_patch(&serde_json::json!({"ui":{"log_buffer_max_bytes":invalid}}))
+                .is_err());
         }
     }
 
@@ -935,25 +1009,24 @@ mod tests {
     #[test]
     fn test_load_missing_file_returns_default() {
         // 用 temp 目录隔离，不碰真实 APPDATA
-        let dir = std::env::temp_dir().join(format!(
-            "neoserial_test_{}_missing",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("neoserial_test_{}_missing", std::process::id()));
         let path = dir.join("settings.json");
         // 不创建文件 → load_from 应返回 default
         let loaded = Settings::load_from(&path);
         let def = Settings::default_settings();
         assert_eq!(loaded.version, def.version);
-        assert_eq!(loaded.serial_defaults.baud_rate, def.serial_defaults.baud_rate);
+        assert_eq!(
+            loaded.serial_defaults.baud_rate,
+            def.serial_defaults.baud_rate
+        );
         assert_eq!(loaded.command_groups.len(), def.command_groups.len());
     }
 
     #[test]
     fn test_load_corrupt_file_backed_up_and_default() {
-        let dir = std::env::temp_dir().join(format!(
-            "neoserial_test_{}_corrupt",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("neoserial_test_{}_corrupt", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("settings.json");
@@ -982,10 +1055,8 @@ mod tests {
 
     #[test]
     fn test_save_then_load_roundtrip() {
-        let dir = std::env::temp_dir().join(format!(
-            "neoserial_test_{}_roundtrip",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("neoserial_test_{}_roundtrip", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("settings.json");
@@ -1030,7 +1101,10 @@ mod tests {
     fn test_pause_follow_on_scroll_defaults_and_old_settings() {
         let mut serialized = serde_json::to_value(Settings::default_settings()).unwrap();
         assert_eq!(serialized["ui"]["pause_follow_on_scroll"], false);
-        serialized["ui"].as_object_mut().unwrap().remove("pause_follow_on_scroll");
+        serialized["ui"]
+            .as_object_mut()
+            .unwrap()
+            .remove("pause_follow_on_scroll");
         let restored: Settings = serde_json::from_value(serialized).unwrap();
         assert!(!restored.ui.pause_follow_on_scroll);
     }
@@ -1039,9 +1113,11 @@ mod tests {
     fn test_pause_follow_on_scroll_patches_and_roundtrip() {
         let mut settings = Settings::default_settings();
         for enabled in [true, false] {
-            settings = settings.apply_patch(&serde_json::json!({
-                "ui": { "pause_follow_on_scroll": enabled }
-            })).unwrap();
+            settings = settings
+                .apply_patch(&serde_json::json!({
+                    "ui": { "pause_follow_on_scroll": enabled }
+                }))
+                .unwrap();
             settings = serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
             assert_eq!(settings.ui.pause_follow_on_scroll, enabled);
             assert!(settings.ui.auto_scroll);
@@ -1066,12 +1142,16 @@ mod tests {
     #[test]
     fn test_main_panel_visibility_patches_and_roundtrip() {
         let base = Settings::default_settings();
-        for (show_tools, show_files) in [(false, true), (true, false), (false, false), (true, true)] {
-            let next = base.apply_patch(&serde_json::json!({ "ui": {
+        for (show_tools, show_files) in [(false, true), (true, false), (false, false), (true, true)]
+        {
+            let next = base
+                .apply_patch(&serde_json::json!({ "ui": {
                 "show_log_tools": show_tools,
                 "show_file_log_panel": show_files,
-            } })).unwrap();
-            let restored: Settings = serde_json::from_str(&serde_json::to_string(&next).unwrap()).unwrap();
+            } }))
+                .unwrap();
+            let restored: Settings =
+                serde_json::from_str(&serde_json::to_string(&next).unwrap()).unwrap();
             let serialized = serde_json::to_value(restored).unwrap();
             assert_eq!(serialized["ui"]["show_log_tools"], show_tools);
             assert_eq!(serialized["ui"]["show_file_log_panel"], show_files);
@@ -1108,21 +1188,33 @@ mod tests {
     #[test]
     fn test_data_tool_visibility_defaults_and_roundtrip() {
         let mut old = serde_json::to_value(Settings::default_settings()).unwrap();
-        old["ui"].as_object_mut().unwrap().remove("hidden_data_tools");
+        old["ui"]
+            .as_object_mut()
+            .unwrap()
+            .remove("hidden_data_tools");
         let restored: Settings = serde_json::from_value(old).unwrap();
         let serialized = serde_json::to_value(&restored).unwrap();
         assert_eq!(serialized["ui"]["hidden_data_tools"], serde_json::json!([]));
-        let next = restored.apply_patch(&serde_json::json!({
-            "ui": { "hidden_data_tools": ["codec", "frame_builder"] }
-        })).unwrap();
+        let next = restored
+            .apply_patch(&serde_json::json!({
+                "ui": { "hidden_data_tools": ["codec", "frame_builder"] }
+            }))
+            .unwrap();
         let serialized = serde_json::to_value(next).unwrap();
-        assert_eq!(serialized["ui"]["hidden_data_tools"], serde_json::json!(["codec", "frame_builder"]));
+        assert_eq!(
+            serialized["ui"]["hidden_data_tools"],
+            serde_json::json!(["codec", "frame_builder"])
+        );
     }
 
     #[test]
     fn test_sms_defaults_compatibility_patch_and_clear() {
         let mut old = serde_json::to_value(Settings::default_settings()).unwrap();
-        for key in ["sms_default_smsc", "sms_default_encoding", "sms_default_validity_period"] {
+        for key in [
+            "sms_default_smsc",
+            "sms_default_encoding",
+            "sms_default_validity_period",
+        ] {
             old["ui"].as_object_mut().unwrap().remove(key);
         }
         let restored: Settings = serde_json::from_value(old).unwrap();
@@ -1133,7 +1225,8 @@ mod tests {
         let next = restored.apply_patch(&serde_json::json!({"ui": {
             "sms_default_smsc": " +8613800210500 ", "sms_default_encoding": "ucs2", "sms_default_validity_period": 170
         }})).unwrap();
-        let roundtrip: Settings = serde_json::from_value(serde_json::to_value(&next).unwrap()).unwrap();
+        let roundtrip: Settings =
+            serde_json::from_value(serde_json::to_value(&next).unwrap()).unwrap();
         let json = serde_json::to_value(&roundtrip).unwrap();
         assert_eq!(json["ui"]["sms_default_smsc"], "+8613800210500");
         assert_eq!(json["ui"]["sms_default_encoding"], "ucs2");
@@ -1156,17 +1249,27 @@ mod tests {
         assert_eq!(json["ui"]["codec_default_encoding"], "utf8");
         assert_eq!(json["ui"]["hidden_codec_operations"], serde_json::json!([]));
         for encoding in ["utf8", "gbk", "utf16le", "utf16be"] {
-            let next = restored.apply_patch(&serde_json::json!({"ui": {
-                "codec_default_encoding": encoding,
-                "hidden_codec_operations": ["base64_encode", "base64_decode"]
-            }})).unwrap();
-            let roundtrip: Settings = serde_json::from_str(&serde_json::to_string(&next).unwrap()).unwrap();
+            let next = restored
+                .apply_patch(&serde_json::json!({"ui": {
+                    "codec_default_encoding": encoding,
+                    "hidden_codec_operations": ["base64_encode", "base64_decode"]
+                }}))
+                .unwrap();
+            let roundtrip: Settings =
+                serde_json::from_str(&serde_json::to_string(&next).unwrap()).unwrap();
             let json = serde_json::to_value(roundtrip).unwrap();
             assert_eq!(json["ui"]["codec_default_encoding"], encoding);
-            assert_eq!(json["ui"]["hidden_codec_operations"], serde_json::json!(["base64_encode", "base64_decode"]));
+            assert_eq!(
+                json["ui"]["hidden_codec_operations"],
+                serde_json::json!(["base64_encode", "base64_decode"])
+            );
         }
-        assert!(restored.apply_patch(&serde_json::json!({"ui":{"codec_default_encoding":"unknown"}})).is_err());
-        assert!(restored.apply_patch(&serde_json::json!({"ui":{"codec_default_encoding":null}})).is_err());
+        assert!(restored
+            .apply_patch(&serde_json::json!({"ui":{"codec_default_encoding":"unknown"}}))
+            .is_err());
+        assert!(restored
+            .apply_patch(&serde_json::json!({"ui":{"codec_default_encoding":null}}))
+            .is_err());
     }
 
     #[test]
@@ -1255,7 +1358,11 @@ mod tests {
         incoming.ui.background_mode = !default_background_mode();
         incoming.merge_backend_owned(&current);
         assert!(incoming.ui.tray_hint_shown, "后端持有字段以内存态为准");
-        assert_ne!(incoming.ui.background_mode, default_background_mode(), "用户可改字段照回写值");
+        assert_ne!(
+            incoming.ui.background_mode,
+            default_background_mode(),
+            "用户可改字段照回写值"
+        );
     }
 
     /// apply_patch:只改补丁里给的键,嵌套对象递归合并,其余字段(含同一段里没提到的键)原样保留。
@@ -1267,14 +1374,19 @@ mod tests {
         base.presets.theme = "preset-3".into();
         base.command_index.base_url = "http://h:8200".into();
         let next = base
-            .apply_patch(&serde_json::json!({ "ui": { "show_timestamp": false, "qc_font_size": 15 } }))
+            .apply_patch(
+                &serde_json::json!({ "ui": { "show_timestamp": false, "qc_font_size": 15 } }),
+            )
             .unwrap();
         assert!(!next.ui.show_timestamp);
         assert_eq!(next.ui.qc_font_size, 15);
         assert!(next.ui.background_mode, "同段未提到的键不能被冲掉");
         assert_eq!(next.ui.log_font_size, 16);
         assert_eq!(next.presets.theme, "preset-3");
-        assert_eq!(next.command_index.base_url, "http://h:8200", "skip_serializing_if 的字段也要能穿过补丁往返");
+        assert_eq!(
+            next.command_index.base_url, "http://h:8200",
+            "skip_serializing_if 的字段也要能穿过补丁往返"
+        );
     }
 
     /// 前端/agent 若还按老 schema 传 command_index.api_key:静默忽略(本结构没有 deny_unknown_fields),
@@ -1296,7 +1408,10 @@ mod tests {
     /// 存量配置里物化的内置地址在加载时归一化掉:effective 值不变,但不再落盘、不再显示。
     #[test]
     fn test_normalize_clears_base_url_equal_to_builtin() {
-        let mut ci = CommandIndexSettings { base_url: "http://user:9000".into(), ..Default::default() };
+        let mut ci = CommandIndexSettings {
+            base_url: "http://user:9000".into(),
+            ..Default::default()
+        };
         ci.normalize();
         assert_eq!(ci.base_url, "http://user:9000", "用户自己填的不动");
         assert_eq!(ci.effective_base_url(), "http://user:9000");
@@ -1308,7 +1423,10 @@ mod tests {
             empty.normalize();
             assert!(empty.effective_base_url().is_empty());
         } else {
-            let mut same = CommandIndexSettings { base_url: builtin.clone(), ..Default::default() };
+            let mut same = CommandIndexSettings {
+                base_url: builtin.clone(),
+                ..Default::default()
+            };
             same.normalize();
             assert!(same.base_url.is_empty(), "与内置值相同 → 清空");
             assert_eq!(same.effective_base_url(), builtin, "生效值仍是内置值");
@@ -1324,10 +1442,19 @@ mod tests {
             .unwrap();
         assert_eq!(next.presets.baud_rates, vec![9600, 460800]);
 
-        assert!(base.apply_patch(&serde_json::json!({ "mcp": { "port": 70000 } })).is_err());
-        assert!(base.apply_patch(&serde_json::json!({ "mcp": { "port": null } })).is_err());
-        assert!(base.apply_patch(&serde_json::json!({ "ui": { "log_font_size": "14" } })).is_err());
-        assert!(base.apply_patch(&serde_json::json!([1, 2])).is_err(), "补丁须是对象");
+        assert!(base
+            .apply_patch(&serde_json::json!({ "mcp": { "port": 70000 } }))
+            .is_err());
+        assert!(base
+            .apply_patch(&serde_json::json!({ "mcp": { "port": null } }))
+            .is_err());
+        assert!(base
+            .apply_patch(&serde_json::json!({ "ui": { "log_font_size": "14" } }))
+            .is_err());
+        assert!(
+            base.apply_patch(&serde_json::json!([1, 2])).is_err(),
+            "补丁须是对象"
+        );
     }
 
     /// 后端持有字段(tray_hint_shown)与 version 不由补丁改。
@@ -1345,7 +1472,8 @@ mod tests {
     /// save_to 落盘后不留临时文件,且内容可读回。
     #[test]
     fn test_save_to_is_atomic_no_tmp_left() {
-        let dir = std::env::temp_dir().join(format!("neoserial_test_{}_atomic", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("neoserial_test_{}_atomic", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("settings.json");
         let mut s = Settings::default_settings();
@@ -1383,9 +1511,8 @@ mod tests {
 
     #[test]
     fn test_migrate_legacy_quick_commands() {
-        let dir = std::env::temp_dir().join(format!(
-            "neoserial_test_{}_legacy", std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("neoserial_test_{}_legacy", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("settings.json");
@@ -1455,7 +1582,8 @@ mod tests {
     #[test]
     fn test_command_index_partial_keys_take_default() {
         let mut v = serde_json::to_value(Settings::default_settings()).unwrap();
-        v["command_index"] = serde_json::json!({ "base_url": "http://h:8200/", "disabled_doc_ids": [3] });
+        v["command_index"] =
+            serde_json::json!({ "base_url": "http://h:8200/", "disabled_doc_ids": [3] });
         let s: Settings = serde_json::from_value(v).unwrap();
         assert_eq!(s.command_index.base_url, "http://h:8200/");
         assert_eq!(s.command_index.disabled_doc_ids, vec![3]);

@@ -1,14 +1,14 @@
 pub mod file_send;
 pub mod line_assembler;
-pub mod reader;
-pub mod writer;
 pub mod port_wrapper;
+pub mod reader;
 #[cfg(target_os = "windows")]
 pub mod win_port;
+pub mod writer;
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicU64};
+use std::sync::{Arc, Mutex};
 
 use crossbeam_channel::{bounded, Sender};
 use serde::Serialize;
@@ -27,7 +27,11 @@ const DETACHED_LABEL_PREFIX: &str = "mcp-";
 pub(crate) fn new_connection_id() -> String {
     static INSTANCE: std::sync::LazyLock<u128> = std::sync::LazyLock::new(rand::random);
     static NEXT: AtomicU64 = AtomicU64::new(1);
-    format!("{:032x}.{}", *INSTANCE, NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    format!(
+        "{:032x}.{}",
+        *INSTANCE,
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    )
 }
 
 /// 无窗口连接的 label:`COM3` → `mcp-COM3`。
@@ -203,12 +207,18 @@ pub struct EventThrottle {
 
 impl EventThrottle {
     pub fn new(min_interval: std::time::Duration) -> Self {
-        EventThrottle { min_interval, last_emit: None, pending: false }
+        EventThrottle {
+            min_interval,
+            last_emit: None,
+            pending: false,
+        }
     }
 
     /// 有新数据时调用。返回 true = 到点,应立即 emit;false = 已记 pending。
     pub fn on_activity(&mut self) -> bool {
-        let due = self.last_emit.map_or(true, |t| t.elapsed() >= self.min_interval);
+        let due = self
+            .last_emit
+            .is_none_or(|t| t.elapsed() >= self.min_interval);
         if due {
             self.last_emit = Some(std::time::Instant::now());
             self.pending = false;
@@ -264,7 +274,10 @@ impl ConnectingGuard {
         if !in_flight.insert(port.to_string()) {
             return None;
         }
-        Some(ConnectingGuard { set: set.clone(), port: port.to_string() })
+        Some(ConnectingGuard {
+            set: set.clone(),
+            port: port.to_string(),
+        })
     }
 }
 
@@ -326,21 +339,41 @@ pub fn spawn_connection(
         let win_port = win_port::WinPort::open(
             &params.port,
             params.baud_rate,
-            match params.data_bits { DataBits::Five => 5, DataBits::Six => 6, DataBits::Seven => 7, DataBits::Eight => 8 },
-            match params.parity { Parity::None => "none", Parity::Odd => "odd", Parity::Even => "even" },
-            match params.stop_bits { StopBits::One => 1, StopBits::Two => 2 },
-            match params.flow_control { FlowControl::None => "none", FlowControl::Software => "software", FlowControl::Hardware => "hardware" },
-        ).map_err(|e| format!("打开串口失败: {}", e))?;
+            match params.data_bits {
+                DataBits::Five => 5,
+                DataBits::Six => 6,
+                DataBits::Seven => 7,
+                DataBits::Eight => 8,
+            },
+            match params.parity {
+                Parity::None => "none",
+                Parity::Odd => "odd",
+                Parity::Even => "even",
+            },
+            match params.stop_bits {
+                StopBits::One => 1,
+                StopBits::Two => 2,
+            },
+            match params.flow_control {
+                FlowControl::None => "none",
+                FlowControl::Software => "software",
+                FlowControl::Hardware => "hardware",
+            },
+        )
+        .map_err(|e| format!("打开串口失败: {}", e))?;
 
-        let writer = win_port.try_clone()
+        let writer = win_port
+            .try_clone()
             .map_err(|e| format!("克隆端口失败: {}", e))?;
         // status:CTS/DSR 查询用;watcher:变化监视线程用。只在硬件流控时才建(接了 RTS/CTS
         // 线电平才有意义),三线用户不多开句柄、不多起线程。
         // reader/writer/查询/监视各持独立句柄(DuplicateHandle 出的句柄独立关闭,互不影响)。
         let (status, watcher) = if params.flow_control == FlowControl::Hardware {
-            let status = win_port.try_clone()
+            let status = win_port
+                .try_clone()
                 .map_err(|e| format!("克隆端口失败: {}", e))?;
-            let watcher = win_port.try_clone()
+            let watcher = win_port
+                .try_clone()
                 .map_err(|e| format!("克隆端口失败: {}", e))?;
             (Some(status), Some(watcher))
         } else {
@@ -370,18 +403,22 @@ pub fn spawn_connection(
         match port.try_clone() {
             Ok(cloned) => {
                 log::info!("[Connection] 使用独立句柄模式");
-                (port_wrapper::PortReader::Owned(cloned),
-                 port_wrapper::PortWriter::Owned(port),
-                 None::<()>,
-                 "independent".to_string())
+                (
+                    port_wrapper::PortReader::Owned(cloned),
+                    port_wrapper::PortWriter::Owned(port),
+                    None::<()>,
+                    "independent".to_string(),
+                )
             }
             Err(e) => {
                 log::warn!("[Connection] try_clone 失败 ({}), 降级为共享端口模式", e);
                 let shared = Arc::new(Mutex::new(port));
-                (port_wrapper::PortReader::Shared(shared.clone()),
-                 port_wrapper::PortWriter::Shared(shared),
-                 None::<()>,
-                 "shared".to_string())
+                (
+                    port_wrapper::PortReader::Shared(shared.clone()),
+                    port_wrapper::PortWriter::Shared(shared),
+                    None::<()>,
+                    "shared".to_string(),
+                )
             }
         }
     };
@@ -482,10 +519,20 @@ pub fn spawn_connection(
         let port_w = params.port.clone();
         let label_w = window_label.clone();
         std::thread::spawn(move || {
-            log::info!("[Connection] CTS/DSR 监视启动 ({}): WaitCommEvent 事件驱动", port_w);
+            log::info!(
+                "[Connection] CTS/DSR 监视启动 ({}): WaitCommEvent 事件驱动",
+                port_w
+            );
             if let Err(e) = watcher_port.watch_modem_status(&running_w, |cts, dsr| {
                 let label = label_w.read().map(|g| g.clone()).unwrap_or_default();
-                core_w.emit_to(&label, WindowEvent::ModemStatus(ModemStatus { port: port_w.clone(), cts, dsr }));
+                core_w.emit_to(
+                    &label,
+                    WindowEvent::ModemStatus(ModemStatus {
+                        port: port_w.clone(),
+                        cts,
+                        dsr,
+                    }),
+                );
             }) {
                 log::info!("[Connection] CTS/DSR 监视退出: {}", e);
             }
@@ -495,7 +542,12 @@ pub fn spawn_connection(
     // 发送连接模式事件
     {
         let wl = window_label.read().map_err(|e| e.to_string())?;
-        core.emit_to(&*wl, WindowEvent::ConnectionMode(ConnectionMode { mode: mode_str.clone() }));
+        core.emit_to(
+            &wl,
+            WindowEvent::ConnectionMode(ConnectionMode {
+                mode: mode_str.clone(),
+            }),
+        );
     }
 
     // 监控线程：等待读/写线程都退出后，清理状态并通知前端
@@ -524,13 +576,20 @@ pub fn spawn_connection(
         }
         let (snapshot, removed_zombie): (Vec<crate::mcp::registry::ConnInfo>, bool) = {
             if let Ok(mut conns) = connections_clone.lock() {
-                let ours = conns.get(&port_name).map(|h| Arc::as_ptr(&h.window_label) as usize);
-                let is_ours = ours.is_some_and(|addr| addr == (Arc::as_ptr(&window_label_clone) as usize));
+                let ours = conns
+                    .get(&port_name)
+                    .map(|h| Arc::as_ptr(&h.window_label) as usize);
+                let is_ours =
+                    ours.is_some_and(|addr| addr == (Arc::as_ptr(&window_label_clone) as usize));
                 if is_ours {
                     conns.remove(&port_name);
                 }
-                let snapshot = conns.values()
-                    .map(|h| crate::mcp::registry::ConnInfo { com: h.port.clone(), baud: h.baud })
+                let snapshot = conns
+                    .values()
+                    .map(|h| crate::mcp::registry::ConnInfo {
+                        com: h.port.clone(),
+                        baud: h.baud,
+                    })
                     .collect();
                 (snapshot, is_ours)
             } else {
@@ -546,11 +605,13 @@ pub fn spawn_connection(
         if let Ok(wl) = window_label_clone.read() {
             if seq_aborted {
                 core_clone.emit_to(
-                    &*wl,
-                    WindowEvent::SequenceDone(crate::services::sequence::SequenceDone { aborted: true }),
+                    &wl,
+                    WindowEvent::SequenceDone(crate::services::sequence::SequenceDone {
+                        aborted: true,
+                    }),
                 );
             }
-            core_clone.emit_to(&*wl, WindowEvent::ConnectionState(disconnect_event));
+            core_clone.emit_to(&wl, WindowEvent::ConnectionState(disconnect_event));
         }
     });
 

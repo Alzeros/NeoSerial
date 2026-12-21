@@ -13,10 +13,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use gpui_kit::gpui::{AppContext as _, AsyncApp, Bounds, WindowBounds, WindowOptions, px, size};
+use gpui_kit::gpui::{px, size, AppContext as _, AsyncApp, Bounds, WindowBounds, WindowOptions};
 use neoserial_core::buffer::log_line::{Dir, LogLine};
 use neoserial_core::config::settings::{DisplayMode, Settings, TextEncoding};
-use neoserial_core::ui_logic::log_diagnostics::{FilterDirection, LogFilter, LogSearch, matches_log, render_log_hex};
+use neoserial_core::ui_logic::log_diagnostics::{
+    matches_log, render_log_hex, FilterDirection, LogFilter, LogSearch,
+};
 use neoserial_core::ui_logic::log_retention::{LogLimits, LogRetentionBuffer, RetainedLogLine};
 use neoserial_core::{CorePolicy, StoragePaths, WindowEvent};
 use neoserial_gpui::app_hub::AppHub;
@@ -137,7 +139,10 @@ fn r02_gpui_internal_benchmarks() {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let root = std::env::temp_dir().join(format!("neoserial-r02-bench-{}-{nonce}", std::process::id()));
+    let root = std::env::temp_dir().join(format!(
+        "neoserial-r02-bench-{}-{nonce}",
+        std::process::id()
+    ));
     fs::create_dir_all(&root).unwrap();
     let paths = StoragePaths::isolated(root.clone());
     let mut settings = Settings::default_settings();

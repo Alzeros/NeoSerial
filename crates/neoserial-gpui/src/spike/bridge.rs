@@ -258,7 +258,10 @@ pub fn make_simulated_line(seq: u64, elapsed_ms: u128) -> SimulatedLine {
     let ts = format_ts(elapsed_ms as u64);
     let (dir, ascii, is_error, raw) = match seq % 7 {
         0 => {
-            let s = format!("+CSQ: {},99  信号强度正常 (模组在线 #{seq})", 18 + (seq % 13));
+            let s = format!(
+                "+CSQ: {},99  信号强度正常 (模组在线 #{seq})",
+                18 + (seq % 13)
+            );
             let b = s.as_bytes().to_vec();
             (LineDir::Rx, s, false, b)
         }
@@ -284,7 +287,10 @@ pub fn make_simulated_line(seq: u64, elapsed_ms: u128) -> SimulatedLine {
             (LineDir::Rx, s, false, raw)
         }
         4 => {
-            let s = format!("中文混排对齐测试: ABCDEF0123456789 温度=26.{}℃ 湿度=54% #{seq}", seq % 10);
+            let s = format!(
+                "中文混排对齐测试: ABCDEF0123456789 温度=26.{}℃ 湿度=54% #{seq}",
+                seq % 10
+            );
             let b = s.as_bytes().to_vec();
             (LineDir::Rx, s, false, b)
         }
@@ -294,7 +300,10 @@ pub fn make_simulated_line(seq: u64, elapsed_ms: u128) -> SimulatedLine {
             (LineDir::Rx, s, false, b)
         }
         _ => {
-            let s = format!("RX_PACKET seq={seq:06} latency={}ms status=OK", 2 + (seq % 19));
+            let s = format!(
+                "RX_PACKET seq={seq:06} latency={}ms status=OK",
+                2 + (seq % 19)
+            );
             let b = s.as_bytes().to_vec();
             (LineDir::Rx, s, false, b)
         }
