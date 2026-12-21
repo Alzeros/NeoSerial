@@ -174,7 +174,7 @@ fn acquire_windows(
     let listener = std::thread::Builder::new()
         .name("neoserial-single-inst".into())
         .spawn(move || {
-            run_pipe_server(initial_raw, pipe_bg, stop_bg, tx);
+            run_pipe_server(initial_raw, || create_pipe_instance(&pipe_bg), stop_bg, tx);
         })
         .map_err(|e| {
             unsafe {
@@ -230,7 +230,7 @@ fn create_pipe_instance(pipe_name: &str) -> Result<windows::Win32::Foundation::H
 #[cfg(windows)]
 fn run_pipe_server(
     initial_raw: isize,
-    pipe_name: String,
+    next_pipe: impl Fn() -> Result<windows::Win32::Foundation::HANDLE, String>,
     stop: Arc<AtomicBool>,
     tx: async_channel::Sender<HostEvent>,
 ) {
@@ -243,7 +243,7 @@ fn run_pipe_server(
     while !stop.load(Ordering::SeqCst) {
         let pipe = match current.take() {
             Some(h) => h,
-            None => match create_pipe_instance(&pipe_name) {
+            None => match next_pipe() {
                 Ok(h) => h,
                 Err(_) => {
                     std::thread::sleep(Duration::from_millis(50));
@@ -252,8 +252,11 @@ fn run_pipe_server(
             },
         };
 
-        let connected = unsafe { ConnectNamedPipe(pipe, None) }.is_ok()
-            || unsafe { GetLastError() } == ERROR_PIPE_CONNECTED;
+        // shutdown() 可能在两次创建管道之间发出了唤醒，此时没有可连接的管道。
+        // 新管道可用后再检查一次停止标志，避免退出时阻塞在 ConnectNamedPipe。
+        let connected = !stop.load(Ordering::SeqCst)
+            && (unsafe { ConnectNamedPipe(pipe, None) }.is_ok()
+                || unsafe { GetLastError() } == ERROR_PIPE_CONNECTED);
 
         if connected && !stop.load(Ordering::SeqCst) {
             let mut buf = [0u8; 4096];
@@ -355,6 +358,38 @@ mod tests {
         assert_eq!(a, b);
         assert_ne!(a, c);
         assert!(a.starts_with("neoserial-gpui-dev."));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn shutdown_during_pipe_recreation_does_not_wait_for_another_client() {
+        let name = format!(r"\\.\pipe\NeoSerial.reopen-test-{}", std::process::id());
+        let initial = create_pipe_instance(&name).unwrap().0 as isize;
+        let (done, finished) = std::sync::mpsc::channel();
+        let worker_name = name.clone();
+        let listener = std::thread::spawn(move || {
+            let stop = Arc::new(AtomicBool::new(false));
+            let (tx, _rx) = async_channel::unbounded();
+            run_pipe_server(
+                initial,
+                || {
+                    // 此刻旧管道已关闭，退出通知没有监听者。
+                    stop.store(true, Ordering::SeqCst);
+                    assert!(!wake_pipe_once(&worker_name, b"shutdown"));
+                    create_pipe_instance(&worker_name)
+                },
+                stop.clone(),
+                tx,
+            );
+            done.send(()).unwrap();
+        });
+        assert!(wake_pipe_once(&name, b"{}"));
+        let timely = finished.recv_timeout(Duration::from_secs(2)).is_ok();
+        if !timely {
+            let _ = wake_pipe_once(&name, b"cleanup");
+        }
+        listener.join().unwrap();
+        assert!(timely, "退出时不应等待新客户端连接");
     }
 
     #[cfg(windows)]
