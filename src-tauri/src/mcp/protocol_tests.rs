@@ -1446,6 +1446,8 @@ async fn argument_errors_and_unknown_tools_return_protocol_errors() {
         .map(|tool| (tool.name.to_string(), json!({})))
         .collect();
     cases.push(("start_logging".to_string(), json!({"path": 123})));
+    cases.push(("start_logging".to_string(), json!({"port": 123})));
+    cases.push(("stop_logging".to_string(), json!({"port": 123})));
     cases.push(("send".to_string(), json!({"port": "COM-not-open", "text": 123})));
     cases.push(("send_and_read".to_string(), json!({"port": "COM-test", "text": "AT", "expect": "OK", "timeout_ms": 50})));
     cases.push(("wait_for".to_string(), json!({"port": "COM-test", "expect": "RDY", "timeout_ms": 50})));
@@ -2495,6 +2497,7 @@ async fn success_shapes_validate_against_output_schema() {
         "start_logging",
         &serde_json::to_value(tools::StartLoggingResp {
             ok: true,
+            port: "COM3".into(),
             path: "C:\\log\\neoserial.txt".into(),
         })
         .unwrap(),

@@ -328,7 +328,7 @@ pub(crate) fn cleanup_and_exit(state: &AppState, app_handle: &tauri::AppHandle) 
     }
     // 断开之后再停日志:reader 退出前最后一次 flush 的行还在存盘通道里,stop 会等它们写进文件。
     // Tauri 的 exit 走 process::exit,托管状态不析构,不在这里停的话 BufWriter 里的尾巴就丢了。
-    let _ = crate::commands::logging::stop_logging_impl(app_handle);
+    let _ = crate::commands::logging::stop_all_logging_impl(app_handle);
     if let Some(reg) = &state.registry {
         let _ = reg.unregister();
     }
@@ -496,6 +496,7 @@ pub fn run() {
                     logging::frontend::native_event(window.label().to_string(), "webview.window_destroyed", serde_json::json!({}));
                     if let Some(state) = window.app_handle().try_state::<AppState>() {
                         let _ = commands::auto_connect::cancel_window(&state, window.app_handle(), window.label());
+                        commands::logging::cleanup_window_unconnected_loggers(&state, window.label());
                     }
                 }
                 _ => {}
@@ -582,7 +583,7 @@ pub fn run() {
             // 没经 cleanup_and_exit 的退出路径(更新器 relaunch 等)也把文件日志写完。
             tauri::RunEvent::Exit => {
                 logging::webview::shutdown();
-                let _ = crate::commands::logging::stop_logging_impl(app);
+                let _ = crate::commands::logging::stop_all_logging_impl(app);
                 if let Some(state) = app.try_state::<AppState>() {
                     if let Some(reg) = &state.registry {
                         let _ = reg.unregister();

@@ -21,11 +21,11 @@ pub fn send(
 ) -> Result<usize, String> {
     // 块内取 handle 字段(clone Arc),出块即释放 connections 锁。
     // 避免 emit_tx_line / write_tx.send 持锁期间阻塞其他操作(disconnect/get_status 等)。
-    let (write_tx, rx_history, window_label, line_index) = {
+    let (resolved, write_tx, rx_history, window_label, line_index) = {
         let conns = state.connections.lock().map_err(|e| e.to_string())?;
         let resolved = resolve_port(&conns, port)?;
         let handle = conns.get(&resolved).ok_or("未连接串口")?;
-        (handle.write_tx.clone(), handle.rx_history.clone(), handle.window_label.clone(), handle.line_index.clone())
+        (resolved, handle.write_tx.clone(), handle.rx_history.clone(), handle.window_label.clone(), handle.line_index.clone())
     };
 
     // 解析数据。文本模式下按设置把中文标点转半角(见 punct_to_halfwidth):
@@ -59,7 +59,7 @@ pub fn send(
     // 乐观回显：入队前先 emit tx-line + 写文件日志。
     // 串口写入受驱动延迟影响（USB 延迟定时器，实测每条 20-60ms 甚至更久），
     // 若等写入完成再回显，界面会显得卡顿。这里发起即回显，写线程静默写。
-    emit_tx_line(&app_handle, &rx_history, &window_label, &line_index, data.clone());
+    emit_tx_line(&app_handle, &resolved, &rx_history, &window_label, &line_index, data.clone());
 
     // 通过 channel 发送给写线程（SendSilent：写线程只写不 emit，避免重复回显）
     write_tx.send(WriteCommand::SendSilent(data))
@@ -71,7 +71,15 @@ pub fn send(
 /// 提交发送行并回显、写文件日志。命令、脚本序列和写完的文件块共用此路径。
 /// - log_send=false 时不回显也不记录（"记录发送"开关）
 /// - tx-line 定向到该连接归属的窗口(emit_to 读 window_label RwLock),多窗口下不串流
-pub fn emit_tx_line(app_handle: &tauri::AppHandle, rx_history: &Arc<RxHistory>, window_label: &Arc<RwLock<String>>, line_index: &Arc<std::sync::atomic::AtomicU64>, data: Vec<u8>) {
+/// - 文件日志按 port 隔离，只写入该端口自己的存盘通道
+pub fn emit_tx_line(
+    app_handle: &tauri::AppHandle,
+    port: &str,
+    rx_history: &Arc<RxHistory>,
+    window_label: &Arc<RwLock<String>>,
+    line_index: &Arc<std::sync::atomic::AtomicU64>,
+    data: Vec<u8>,
+) {
     let (cfg, sender) = match app_handle.try_state::<AppState>() {
         Some(state) => {
             let cfg = state.settings.lock().ok().map(|s| DisplayConfig {
@@ -83,11 +91,7 @@ pub fn emit_tx_line(app_handle: &tauri::AppHandle, rx_history: &Arc<RxHistory>, 
                     crate::util::log_format::DirLabel::Short
                 },
             });
-            let sender = state
-                .line_sender
-                .lock()
-                .ok()
-                .and_then(|ls| ls.as_ref().cloned());
+            let sender = state.port_loggers.line_sender(port);
             (cfg, sender)
         }
         None => (None, None),

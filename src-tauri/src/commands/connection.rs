@@ -145,6 +145,7 @@ fn connect_impl(
                 // 接管成功:发连接成功事件到当前窗口,让 UI 显示已连
                 let _ = app_handle.emit_to(&caller_label, "connection-state", existing.connection_state(true));
                 drop(conns);
+                crate::commands::logging::on_port_attached(app_handle, state, &port, &caller_label);
                 // 接管让一个 mcp-only 连接消失(window_label 从 mcp- 改成 GUI label),
                 // 通知所有窗口刷新 chip。
                 let _ = app_handle.emit("mcp-connections-changed", ());
@@ -193,6 +194,7 @@ fn connect_impl(
     };
     // 先 insert 再放占位:两者之间到来的 connect 会命中 connections 走正常复用/接管路径。
     drop(guard);
+    crate::commands::logging::on_port_attached(app_handle, state, &port, &caller_label);
     // 与 MCP connect 同步:registry 记下 GUI 连的口,agent 按 COM 找实例才找得到;
     // 全局广播连接集合变化(托盘 tooltip 靠它刷新;chip 列表多刷一次无害)。
     if let Some(reg) = state.registry.as_ref() {
@@ -230,21 +232,35 @@ pub async fn disconnect(
     let binding = super::auto_connect::cancel_window(&state, &app_handle, &caller_label)?;
     tauri::async_runtime::spawn_blocking(move || {
         let state = handle.try_state::<AppState>().ok_or("无法访问应用状态")?;
+        let mut unconnected_auto_port: Option<String> = None;
         let resolved = {
             let conns = state.connections.lock().map_err(|e| e.to_string())?;
             if let Some(binding) = &binding {
                 let target = port.as_deref().unwrap_or(&binding.params.port);
                 if !conns.get(target).is_some_and(|connection| connection.window_label.read().map(|owner| owner.as_str() == caller_label).unwrap_or(false)) {
-                    return Ok(());
+                    unconnected_auto_port = Some(target.to_string());
+                    None
+                } else {
+                    Some(resolve_port(&conns, port)?)
                 }
+            } else {
+                let resolved = resolve_port(&conns, port)?;
+                if !conns.get(&resolved).is_some_and(|connection| connection.window_label.read().map(|owner| owner.as_str() == caller_label.as_str()).unwrap_or(false)) {
+                    return Err("该端口不属于当前窗口".to_string());
+                }
+                Some(resolved)
             }
-            let resolved = resolve_port(&conns, port)?;
-            if !conns.get(&resolved).is_some_and(|connection| connection.window_label.read().map(|owner| owner.as_str() == caller_label.as_str()).unwrap_or(false)) {
-                return Err("该端口不属于当前窗口".to_string());
-            }
-            resolved
         };
-        disconnect_port(&state, &handle, &resolved)
+        if let Some(p) = unconnected_auto_port {
+            // 用户在设备拔线/等待自动重连期间手动点断开：一并停止并 flush 该端口日志
+            let _ = crate::commands::logging::stop_logging_port_impl(&handle, &p);
+            return Ok(());
+        }
+        let resolved = resolved.expect("已解析待断开端口");
+        disconnect_port(&state, &handle, &resolved)?;
+        // 手动断开后自动停止并 flush 该端口日志（此时 reader/writer 已退出，尾行不丢），保留路径供下次续写
+        let _ = crate::commands::logging::stop_logging_port_impl(&handle, &resolved);
+        Ok(())
     })
     .await
     .map_err(|e| format!("断开连接任务执行异常: {}", e))?
@@ -289,11 +305,16 @@ pub fn release_window_connections(
         (detached, to_disconnect)
     };
     if !detached.is_empty() {
+        for p in &detached {
+            crate::commands::logging::on_port_detached(state, p, window_label);
+        }
         // 无窗口连接集合变了:所有窗口的 + 号红点、托盘菜单/tooltip 据此刷新
         let _ = app_handle.emit("mcp-connections-changed", ());
     }
     for p in &to_disconnect {
         let _ = disconnect_port(state, app_handle, p);
+        let _ = crate::commands::logging::stop_logging_port_impl(app_handle, p);
+        crate::commands::logging::clear_port_log_owner(state, p, window_label);
     }
 }
 

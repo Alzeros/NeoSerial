@@ -13,7 +13,7 @@ import { presetScriptModules } from '/src/lib/types.ts';
 import { installReadonlyBridge } from './readonly-bridge.mjs';
 
 // All native commands are mocked. This page never reads or writes the user's profile.
-const label = new URL(location.href).searchParams.get('window') === 'settings' ? 'settings' : 'main';
+const label = new URL(location.href).searchParams.get('window') || 'main';
 mockWindows(label);
 const clone = value => JSON.parse(JSON.stringify(value));
 const saved = {

@@ -1,4 +1,5 @@
 pub mod file_logger;
+pub mod port_log_manager;
 pub mod frontend;
 pub mod replay;
 pub mod runtime;

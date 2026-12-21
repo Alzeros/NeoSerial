@@ -230,12 +230,12 @@ export async function importThemeFile(path: string): Promise<unknown> {
 
 // ============ 文件日志 ============
 
-export async function startLogging(path?: string): Promise<string> {
-  return await invoke<string>('start_logging', { path });
+export async function startLogging(port: string, path?: string): Promise<string> {
+  return await invoke<string>('start_logging', { port, path });
 }
 
-export async function stopLogging(): Promise<void> {
-  await invoke('stop_logging');
+export async function stopLogging(port: string): Promise<void> {
+  await invoke('stop_logging', { port });
 }
 
 export async function exportLogSnippet(path: string, text: string): Promise<void> {
@@ -251,19 +251,20 @@ export async function exportFrontendDiagnostics(path: string): Promise<FrontendE
   return await invoke<FrontendExportResult>('export_frontend_diagnostics', { path });
 }
 
-/** 文件日志的全局状态(logger 是进程级单份)。path:记录中是正在写的文件,停止后是上次路径。 */
+/** 单个串口的文件日志状态（按端口隔离）。path:记录中是正在写的文件,停止后是上次路径。 */
 export interface LoggingStatus {
+  port?: string | null;
   active: boolean;
   path: string | null;
   /** 写盘失败原因,只在失败广播里带;此时 logger 已被后端摘掉,active 必为 false */
   error: string | null;
 }
 
-export async function getLoggingStatus(): Promise<LoggingStatus> {
-  return await invoke<LoggingStatus>('get_logging_status');
+export async function getLoggingStatus(port?: string | null): Promise<LoggingStatus> {
+  return await invoke<LoggingStatus>('get_logging_status', { port: port ?? null });
 }
 
-/** logging-changed 全局事件:任一窗口/agent 开始或停止了记录、存盘线程写失败。各窗口据此刷新按钮与路径。 */
+/** logging-changed 定向事件:本窗口归属端口开始或停止了记录、存盘线程写失败。各窗口据此刷新按钮与路径。 */
 export function onLoggingChanged(cb: (status: LoggingStatus) => void) {
   return getCurrentWebview().listen<LoggingStatus>('logging-changed', (e) => cb(e.payload));
 }

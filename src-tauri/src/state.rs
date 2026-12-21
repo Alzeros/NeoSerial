@@ -1,12 +1,11 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use crossbeam_channel::Sender;
 use tauri::AppHandle;
 
 use crate::config::settings::Settings;
 use crate::connection::ConnectionHandle;
-use crate::logging::file_logger::FileLogger;
+use crate::logging::port_log_manager::PortLogManager;
 use crate::mcp::call_log::McpCallLog;
 use crate::mcp::registry::RegistryHandle;
 
@@ -29,12 +28,9 @@ pub struct AppState {
     /// 两边同时 connect 同一 port 时防不住 TOCTOU。见 ConnectingGuard。
     pub connecting: crate::connection::ConnectingSet,
     pub auto_connect_bindings: Mutex<HashMap<String, Arc<crate::commands::auto_connect::AutoConnectBinding>>>,
-    pub file_logger: Mutex<Option<FileLogger>>,
-    /// 文件日志的行文本通道。start_logging 时写入,stop_logging 时置 None。
-    /// reader/writer 线程通过 app_handle.state() 拿到它,把每行格式化后送存盘线程。
-    pub line_sender: Mutex<Option<Sender<String>>>,
-    /// 上次日志保存路径。stop_logging 后保留,再次 start_logging 不传 path 时续写此文件。
-    pub last_log_path: Mutex<Option<String>>,
+    /// 按端口隔离的文件日志管理器：每个串口独立拥有 FileLogger / line_sender / last_log_path，
+    /// 多窗口并发录盘互不串流。
+    pub port_loggers: Arc<PortLogManager>,
     pub settings: Mutex<Settings>,
     /// 输入框发送历史(最近在前,上限 500)。后端持有真相:push/clear 在这里改、落盘、广播,
     /// 前端只镜像事件推来的全量列表,多窗口同时发送不会互相覆盖。
@@ -61,9 +57,7 @@ impl AppState {
             connections: Arc::new(Mutex::new(HashMap::new())),
             connecting: Arc::new(Mutex::new(std::collections::HashSet::new())),
             auto_connect_bindings: Mutex::new(HashMap::new()),
-            file_logger: Mutex::new(None),
-            line_sender: Mutex::new(None),
-            last_log_path: Mutex::new(None),
+            port_loggers: Arc::new(PortLogManager::new()),
             settings: Mutex::new(settings),
             send_history: Mutex::new(crate::config::send_history::SendHistory::load()),
             mcp_port: Mutex::new(None),

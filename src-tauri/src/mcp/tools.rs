@@ -136,6 +136,18 @@ pub fn disconnect(shared: &McpShared, req: DisconnectReq) -> Result<(), String> 
         }
         let _ = app_handle.emit_to(&window_label, "connection-state", handle.connection_state(false));
     }
+    let has_auto_connect = app_handle
+        .try_state::<crate::state::AppState>()
+        .and_then(|s| {
+            s.auto_connect_bindings
+                .lock()
+                .ok()
+                .map(|b| b.values().any(|binding| binding.params.port == req.port))
+        })
+        .unwrap_or(false);
+    if !has_auto_connect {
+        let _ = crate::commands::logging::stop_logging_port_impl(app_handle, &req.port);
+    }
     // 更新 registry:用当前剩余连接的完整快照整体替换(辅助发现机制,失败忽略)。
     if let Some(reg) = shared.registry.as_ref() {
         let _ = reg.update_connections(snapshot);
@@ -451,7 +463,7 @@ fn do_send(shared: &McpShared, port: &str, data: Vec<u8>) -> Result<(Arc<RxHisto
     }
     // 没有 GUI 上下文(协议测试夹具)时跳过 tx 回显,发送本身照常。
     if let Some(app) = shared.app() {
-        emit_tx_line(app, &handle.rx_history, &handle.window_label, &handle.line_index, data.clone());
+        emit_tx_line(app, &handle.port, &handle.rx_history, &handle.window_label, &handle.line_index, data.clone());
     }
     let seq0 = handle.rx_history.latest_seq();
     handle.write_tx.send(WriteCommand::SendSilent(data)).map_err(|e| format!("发送队列写入失败: {}", e))?;
@@ -785,26 +797,36 @@ pub fn send_file(
     })
 }
 
-// ============ logging (全局,不接 port) ============
+// ============ logging (按端口隔离,可选 port) ============
 
 #[derive(Deserialize)]
 pub struct StartLoggingReq {
+    #[serde(default)]
+    pub port: Option<String>,
+    #[serde(default)]
     pub path: Option<String>,
 }
 
 #[derive(Serialize)]
 pub struct StartLoggingResp {
     pub ok: bool,
+    pub port: String,
     pub path: String,
 }
 
-/// 开始存盘(全局,所有连接的收发都进同一文件)。传 path 新建/覆盖,不传用上次路径续写。
-/// 与 GUI 命令共用 start_logging_impl:默认目录创建、写失败回调、logging-changed 广播一处实现。
+/// 开始存盘（按端口隔离）。传 port 按该端口启动（支持连接前预开）；不传则解析当前唯一连接。
+/// 传 path 新建/覆盖，不传用该端口上次路径续写（无上次路径则生成带端口名的默认路径）。
 pub fn start_logging(shared: &McpShared, req: StartLoggingReq) -> Result<StartLoggingResp, ErrorResp> {
     let app = shared.app().ok_or_else(|| ErrorResp::new("无应用上下文,无法启动存盘"))?;
-    let path = crate::commands::logging::start_logging_impl(app, req.path)
+    let (port, path) = crate::commands::logging::mcp_start_logging_impl(app, req.port, req.path)
         .map_err(ErrorResp::new)?;
-    Ok(StartLoggingResp { ok: true, path })
+    Ok(StartLoggingResp { ok: true, port, path })
+}
+
+#[derive(Deserialize)]
+pub struct StopLoggingReq {
+    #[serde(default)]
+    pub port: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -812,10 +834,10 @@ pub struct StopLoggingResp {
     pub ok: bool,
 }
 
-/// 停止存盘(等缓冲写完再返回)。
-pub fn stop_logging(shared: &McpShared) -> Result<StopLoggingResp, ErrorResp> {
+/// 停止存盘（等缓冲写完再返回）。传 port 停该端口；不传时 0 活跃为 no-op，1 活跃停该口，多活跃报错要求指定 port。
+pub fn stop_logging(shared: &McpShared, req: StopLoggingReq) -> Result<StopLoggingResp, ErrorResp> {
     let app = shared.app().ok_or_else(|| ErrorResp::new("无应用上下文,无法停止存盘"))?;
-    crate::commands::logging::stop_logging_impl(app).map_err(ErrorResp::new)?;
+    crate::commands::logging::mcp_stop_logging_impl(app, req.port).map_err(ErrorResp::new)?;
     Ok(StopLoggingResp { ok: true })
 }
 

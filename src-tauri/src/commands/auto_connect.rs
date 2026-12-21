@@ -184,6 +184,7 @@ fn attempt_connection(app_handle: &tauri::AppHandle, label: &str, binding_id: u6
     };
     let _ = app_handle.emit_to(label, "connection-mode", ConnectionMode { mode });
     drop(bindings);
+    crate::commands::logging::on_port_attached(app_handle, &state, &params.port, label);
     if let Some(registry) = &state.registry {
         let _ = registry.update_connections(snapshot);
     }

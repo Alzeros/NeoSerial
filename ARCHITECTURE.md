@@ -15,7 +15,7 @@
 │            ├─ 读线程 / 写线程 / 监控线程             │
 │            ├─ RxHistory（tx+rx，10,000 行）          │
 │            └─ window_label: Arc<RwLock<String>>      │
-│          FileLogger（全局存盘线程）                   │
+│          PortLogManager（按端口隔离存盘）            │
 └──────────────────────────────────────────────────────┘
 ```
 
@@ -67,7 +67,7 @@ TX 回显统一走 `emit_tx_line`：手动发送、脚本序列、文件发送�
   - overlapped write 的等待上限按"数据长度 / 波特率"推算；短写会循环补写；连续没有进展累计 3 秒才判定设备卡住；不合并积压的命令。
   - 文件发送用 `FileChunk` 加 `FileSendTracker`：写线程每写完一块就累加实际写出的字节数，`send_file` 据此报告进度，并等最后一块写完才返回。某块写失败后，同一文件余下的块直接丢弃。
   - 手动发送、脚本序列和 MCP 用 `SendSilent`：发起方已经先回显，避免写阻塞拖慢节奏。
-- **存盘线程**：`FileLogger` 独立线程 + `BufWriter`，全局只有一份。开始、停止、写盘失败都会广播 `logging-changed`，各窗口据此同步状态。停止记录和退出应用都会等缓冲写完；写失败时摘掉 logger，并把原因显示在按钮上。
+- **存盘线程**：`PortLogManager` 按串口端口独立管理 `FileLogger`（独立线程 + `BufWriter`），多窗口可同时将不同串口录到各自日志文件且防同路径冲突。启停和写盘失败都会定向 `emit_to` 到归属窗口 `logging-changed`；支持连接前预开与断线重连无缝续写，手动断开、轻量关窗和退出应用都会等缓冲写完。写失败时仅摘除对应端口的 logger 并把原因显示在按钮上。
 - **监控线程**：等读、写线程都退出后清理状态，通知归属窗口连接已断开，并唤醒在 `disconnect` 里等待的调用方（exit Condvar）。
 - **CTS/DSR 监视线程**：只在 Windows 且硬件流控时创建，用 `WaitCommEvent` 事件驱动，电平变化时 emit `modem-status`。
 

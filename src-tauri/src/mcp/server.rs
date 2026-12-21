@@ -302,6 +302,7 @@ pub(crate) fn output_schema(tool: &str) -> serde_json::Value {
             "description": "开始存盘",
             "properties": {
                 "ok": { "type": "boolean" },
+                "port": { "type": "string", "description": "记录日志的串口名" },
                 "path": { "type": "string", "description": "日志文件绝对路径" },
                 "error": { "type": "string", "description": "失败原因" }
             },
@@ -787,10 +788,11 @@ pub fn build_tools() -> Vec<Tool> {
         with_output(
             Tool::new(
                 START_LOGGING,
-                "开始存盘(全局,所有连接的收发都进同一文件)。参数: path(可选,传则新建/覆盖该文件;不传用上次路径续写,无上次路径则生成默认路径)。返回 { ok, path }。",
+                "开始存盘（按串口端口隔离，不同端口各自写入独立日志文件）。参数: port(可选,如 COM3;多连接或未连接预开时必填,单连接可省略), path(可选,传则新建/覆盖该文件;不传用该端口上次路径续写,无上次路径则生成带端口名的默认路径)。返回 { ok, port, path }。",
                 schema(serde_json::json!({
                     "type": "object",
                     "properties": {
+                        "port": { "type": "string", "description": "串口名,如 COM3,可选(多连接或未连接预开时必填)" },
                         "path": { "type": "string", "description": "日志文件绝对路径,可选" }
                     },
                     "additionalProperties": false
@@ -801,10 +803,12 @@ pub fn build_tools() -> Vec<Tool> {
         with_output(
             Tool::new(
                 STOP_LOGGING,
-                "停止存盘。无参数。返回 { ok }。",
+                "停止存盘（按串口端口隔离）。参数: port(可选,如 COM3;不传时仅有一个端口在录则停该口,多端口同时在录时必填)。返回 { ok }。",
                 schema(serde_json::json!({
                     "type": "object",
-                    "properties": {},
+                    "properties": {
+                        "port": { "type": "string", "description": "串口名,如 COM3,可选(多端口同时在录时必填)" }
+                    },
                     "additionalProperties": false
                 })),
             ),
@@ -1140,11 +1144,11 @@ impl ServerHandler for NeoserialHandler {
                         Err(e) => serde_json::json!({ "ok": false, "error": format!("启动日志任务异常终止: {}", e) }),
                     }
                 }
-                ToolCall::StopLogging => {
+                ToolCall::StopLogging(req) => {
                     // 文件句柄释放等阻塞操作,丢到阻塞线程池执行。
                     let shared_for_tool = shared.clone();
                     let result = tokio::task::spawn_blocking(move || {
-                        tools::stop_logging(&shared_for_tool)
+                        tools::stop_logging(&shared_for_tool, req)
                     })
                     .await;
                     match result {
@@ -1338,7 +1342,7 @@ enum ToolCall {
     ResetStats(tools::ResetStatsReq),
     SendFile(tools::SendFileReq),
     StartLogging(tools::StartLoggingReq),
-    StopLogging,
+    StopLogging(tools::StopLoggingReq),
     SequenceRun(tools::SequenceRunReq),
     SequenceStop(tools::SequenceStopReq),
     SequenceStatus(tools::SequenceStatusReq),
@@ -1367,7 +1371,7 @@ fn parse_tool_call(
         RESET_STATS => parse_tool_args(args, recorder).map(ToolCall::ResetStats),
         SEND_FILE => parse_tool_args(args, recorder).map(ToolCall::SendFile),
         START_LOGGING => parse_tool_args(args, recorder).map(ToolCall::StartLogging),
-        STOP_LOGGING => Ok(ToolCall::StopLogging),
+        STOP_LOGGING => parse_tool_args(args, recorder).map(ToolCall::StopLogging),
         SEQUENCE_RUN => parse_tool_args(args, recorder).map(ToolCall::SequenceRun),
         SEQUENCE_STOP => parse_tool_args(args, recorder).map(ToolCall::SequenceStop),
         GET_SEQUENCE_STATUS => parse_tool_args(args, recorder).map(ToolCall::SequenceStatus),

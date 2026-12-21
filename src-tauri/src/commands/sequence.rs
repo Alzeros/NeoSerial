@@ -253,7 +253,7 @@ pub fn sequence_run_inner(
                     }
                     // 复用 emit_tx_line:emit tx-line + push rx_history(Tx) + 文件日志,
                     // 与 send 命令同一逻辑。log_send=false 时不回显/记录。
-                    emit_tx_line(&app_handle, &rx_history, &window_label, &line_index, data);
+                    emit_tx_line(&app_handle, &port, &rx_history, &window_label, &line_index, data);
                     // 发送后更新 current_index:始终反映"最后发出去的是第几条"(0-based)
                     with_current_run(&port, run_id, |state| state.current_index = i);
                 }

@@ -18,8 +18,13 @@ use crate::util::log_format::{DisplayConfig, format_line_for_file};
 ///
 /// 批量 emit(旧版逐行 rx-line):每行一次 IPC 序列化/跨线程派发,高吞吐下
 /// 前端被事件洪泛。批量化后行内容/顺序/时间戳语义不变,前端一次循环入 store。
-fn emit_lines(app_handle: &tauri::AppHandle, batch: &[&LogLine], window_label: &Arc<RwLock<String>>) {
-    // 一次性从 state 取出文件日志 sender、显示配置（全局共享,不从 connection 取）
+fn emit_lines(
+    app_handle: &tauri::AppHandle,
+    port: &str,
+    batch: &[&LogLine],
+    window_label: &Arc<RwLock<String>>,
+) {
+    // 一次性从 state 取出该端口独立的文件日志 sender、以及显示配置
     let (cfg, sender) = match app_handle.try_state::<AppState>() {
         Some(state) => {
             let cfg = state.settings.lock().ok().map(|s| DisplayConfig {
@@ -31,11 +36,7 @@ fn emit_lines(app_handle: &tauri::AppHandle, batch: &[&LogLine], window_label: &
                     crate::util::log_format::DirLabel::Short
                 },
             });
-            let sender = state
-                .line_sender
-                .lock()
-                .ok()
-                .and_then(|ls| ls.as_ref().cloned());
+            let sender = state.port_loggers.line_sender(port);
             (cfg, sender)
         }
         None => (None, None),
@@ -120,7 +121,7 @@ pub fn spawn_reader(
             |buf| port.read(buf),
             &running, &rx_bytes, &rx_history, &line_index,
             || load_error_keywords(&app_handle),
-            |lines| emit_lines(&app_handle, lines, &window_label),
+            |lines| emit_lines(&app_handle, &port_name, lines, &window_label),
             || emit_rx_update(&app_handle, &window_label, &port_name, &rx_bytes),
             |error| {
                 // 共享端口锁错误可重试；其余错误结束读取。

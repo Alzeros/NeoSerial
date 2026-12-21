@@ -1,8 +1,10 @@
 <script lang="ts">
   import { send, onFileSendProgress } from '$lib/tauri';
   import {
+    autoConnection,
     cachedSettings,
     connected,
+    connectionParams,
     clearLogLines,
     fileSendPath,
     fileSendProgress,
@@ -20,10 +22,17 @@
     windowPort,
   } from '$lib/stores';
   import { openFileDialog, saveFileDialog, sendFile, sendHistoryPush, startLogging, stopLogging, getLoggingStatus, onLoggingChanged, type LoggingStatus } from '$lib/tauri';
-  import { onMount, tick } from 'svelte';
+  import { buildDefaultLogFileName, resolveLoggingPort, shouldApplyLoggingStatus } from '$lib/logging';
+  import { onMount, tick, untrack } from 'svelte';
   import { Pause, Play, Send, SlidersHorizontal, Trash2 } from 'lucide-svelte';
   import SendSuggest from '$components/SendSuggest.svelte';
   import { notifyError } from '$lib/notifications.svelte';
+
+  const targetLogPort = $derived(resolveLoggingPort({
+    windowPort: windowPort.value,
+    autoPort: autoConnection.binding?.params.port ?? null,
+    selectedPort: connectionParams.port,
+  }));
 
   onMount(() => {
     const unlisten = onFileSendProgress((p) => {
@@ -31,13 +40,8 @@
       if (!fileSendBusy) return;
       fileSendProgress.value = p.total > 0 ? Math.round((p.sent / p.total) * 100) : 0;
     });
-    // 文件日志是进程级单份,这里的按钮/路径只是它的视图:挂载时拉一次(后台模式重开窗口、
-    // agent 经 MCP 开的记录都能对上),之后跟着广播走(别的窗口开/停、写盘失败)。
+    // 文件日志按端口隔离:本窗口只订阅并同步自身目标端口的记录状态，多窗口各自独立。
     const unlistenLogging = onLoggingChanged(applyLoggingStatus);
-    getLoggingStatus().then(applyLoggingStatus).catch((e) => {
-      console.error('查询日志状态失败:', e);
-      notifyError('查询日志状态失败', e);
-    });
 
     return () => {
       unlisten.then((f) => f());
@@ -153,13 +157,80 @@
   let logFileStarted = $state(false);
   // 存盘线程写失败的原因(磁盘满、U 盘掉了)。后端已停掉记录,这里把原因挂在按钮上
   let loggingError = $state<string | null>(null);
+  // 本窗口当前已确认激活的日志端口，用于未连接切口时自动释放原预占句柄
+  let activeLoggedPort: string | null = null;
+  let loggingQuerySeq = 0;
+  let previousTargetPort: string | null | undefined = undefined;
+  let wasConnectedForLog = false;
 
-  /** 把后端广播/查询到的全局日志状态镜像到本窗口。
-   *  记录中:路径就是正在写的文件。停止后的广播不改本窗口已有的路径——用户可能刚选了新文件
-   *  还没点开始(换路径时先 stop,那条广播可能晚于新路径赋值到达);只在本窗口还没有路径时
-   *  (挂载首查)显示上次路径,好让"继续记录"可用。 */
+  function resetLocalLoggingState() {
+    loggingPath.value = null;
+    loggingActive.value = false;
+    logFileStarted = false;
+    loggingError = null;
+    activeLoggedPort = null;
+  }
+
+  async function refreshLoggingStatus(port: string | null, resetOnIdle: boolean) {
+    const seq = ++loggingQuerySeq;
+    try {
+      const status = await getLoggingStatus(port);
+      if (seq !== loggingQuerySeq) return;
+      if (port && status.port && status.port !== port) return;
+      if (status.active || status.path || status.error) {
+        applyLoggingStatus(status);
+      } else if (resetOnIdle) {
+        resetLocalLoggingState();
+      }
+    } catch (e) {
+      if (seq !== loggingQuerySeq && port !== null && port !== targetLogPort) return;
+      console.error('查询日志状态失败:', e);
+      notifyError('查询日志状态失败', e);
+    }
+  }
+
+  $effect(() => {
+    const port = targetLogPort;
+    const isConnected = connected.value;
+    const hasAutoBinding = autoConnection.binding !== null;
+    untrack(() => {
+      const prev = previousTargetPort;
+      const justConnected = isConnected && !wasConnectedForLog;
+      wasConnectedForLog = isConnected;
+
+      if (prev === undefined) {
+        previousTargetPort = port;
+        void refreshLoggingStatus(port, false);
+        return;
+      }
+
+      if (port !== prev) {
+        previousTargetPort = port;
+        if (prev !== null) {
+          // 未连接状态下切换下拉端口：释放原预占端口的活跃文件句柄，防止孤儿句柄泄漏
+          if (!isConnected && !hasAutoBinding && activeLoggedPort === prev) {
+            void stopLogging(prev).catch((e) => console.error('停止原端口预占日志失败:', e));
+          }
+          resetLocalLoggingState();
+          if (port) void refreshLoggingStatus(port, true);
+        } else if (port) {
+          void refreshLoggingStatus(port, false);
+        }
+        return;
+      }
+
+      if (justConnected && port) {
+        void refreshLoggingStatus(port, false);
+      }
+    });
+  });
+
+  /** 把后端推送/查询到的端口日志状态镜像到本窗口。
+   *  仅接收匹配本窗口目标端口的事件，防止多窗口互相覆盖路径或录制态。 */
   function applyLoggingStatus(s: LoggingStatus) {
+    if (!shouldApplyLoggingStatus(s, targetLogPort)) return;
     loggingActive.value = s.active;
+    activeLoggedPort = s.active ? (s.port ?? targetLogPort) : null;
     if (s.path && (s.active || !loggingPath.value)) {
       loggingPath.value = s.path;
       logFileStarted = true;
@@ -174,23 +245,21 @@
   // 点路径框：选/换日志文件路径（仅设路径，不自动开始记录）
   async function handleSelectLogPath() {
     try {
-      const now = new Date();
-      const pad = (value: number) => String(value).padStart(2, '0');
-      const date = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}`;
-      const time = `${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
       const selectedPath = await saveFileDialog(
         '保存日志文件',
-        `neoserial_${date}_${time}.log`,
+        buildDefaultLogFileName(targetLogPort),
         [{ name: '日志文件', extensions: ['log'] }, { name: '文本文件', extensions: ['txt'] }]
       );
       if (!selectedPath) return;
-      // 记录中换路径:先停掉,否则后端还在往旧文件写,界面却显示新路径 + "开始记录"
-      if (loggingActive.value) await stopLogging();
+      // 记录中换路径:先停掉当前端口,否则后端还在往旧文件写,界面却显示新路径 + "开始记录"
+      const activePort = activeLoggedPort ?? targetLogPort;
+      if (loggingActive.value && activePort) await stopLogging(activePort);
       // 仅记录路径，等用户点"开始记录"再启动；标记该文件尚未记录过
       loggingPath.value = selectedPath;
       loggingActive.value = false;
       logFileStarted = false;
       loggingError = null;
+      activeLoggedPort = null;
     } catch (e) {
       console.error('选择日志路径失败:', e);
       notifyError('选择日志路径失败', e);
@@ -199,22 +268,31 @@
 
   // 点"开始记录"按钮：
   // - 无路径 → 弹对话框选路径（选完不自动开始）
-  // - 有路径且首次 → 传 path 新建覆盖
-  // - 有路径且曾停止 → 不传 path 续写同一文件
+  // - 有路径但未选定/连接任何串口 → 提示先选择或连接串口
+  // - 有路径且首次 → 传 (port, path) 新建覆盖
+  // - 有路径且曾停止 → 只传 port，后端用该端口 last_log_path 续写
   async function handleStartLogging() {
     if (!loggingPath.value) {
       await handleSelectLogPath();
       return;
     }
+    const port = targetLogPort;
+    if (!port) {
+      const msg = '请先选择或连接串口';
+      loggingError = msg;
+      notifyError('启动日志失败', msg);
+      return;
+    }
     try {
       const path = logFileStarted
-        ? await startLogging()                 // 续写：不传 path，后端用 last_log_path append
-        : await startLogging(loggingPath.value); // 首次：传 path 新建覆盖
-      // 后端会广播 logging-changed,这里先同步一份,不等事件
+        ? await startLogging(port)                      // 续写：不传 path，后端用该端口 last_log_path append
+        : await startLogging(port, loggingPath.value);  // 首次：传 path 新建覆盖
+      // 后端会定向发 logging-changed,这里先同步一份,不等事件
       loggingPath.value = path;
       loggingActive.value = true;
       logFileStarted = true;
       loggingError = null;
+      activeLoggedPort = port;
     } catch (e) {
       console.error('启动日志失败:', e);
       notifyError('启动日志失败', e);
@@ -223,10 +301,13 @@
   }
 
   async function handleStopLogging() {
+    const port = activeLoggedPort ?? targetLogPort;
+    if (!port) return;
     try {
-      await stopLogging();
+      await stopLogging(port);
       // 停止记录但保留路径，再次开始时续写同一文件
       loggingActive.value = false;
+      activeLoggedPort = null;
     } catch (e) {
       console.error('停止日志失败:', e);
       notifyError('停止日志失败', e);
