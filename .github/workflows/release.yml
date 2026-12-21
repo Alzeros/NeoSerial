@@ -5,6 +5,10 @@ on:
     tags:
       - 'v*'
 
+concurrency:
+  group: neoserial-publish
+  cancel-in-progress: false
+
 jobs:
   publish:
     permissions:
@@ -12,6 +16,13 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check the standalone Tauri release tag
+        shell: pwsh
+        run: |
+          python -B scripts/release/versions.py standalone
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -107,7 +118,7 @@ jobs:
         run: |
           $exe = "src-tauri/target/release/neoserial.exe"
           if (-not (Test-Path $exe)) { throw "portable exe 未找到: $exe" }
-          $ver = '${{ github.ref_name }}'.TrimStart('v')
+          $ver = $env:GITHUB_REF_NAME.TrimStart('v')
           Rename-Item $exe "NeoSerial_${ver}_x64-portable.exe"
           Write-Host "Renamed to NeoSerial_${ver}_x64-portable.exe"
 

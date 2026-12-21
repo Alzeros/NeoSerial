@@ -1,0 +1,227 @@
+name: NeoSerial dual release
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "both 同版正式发布，gpui 单独发布原生版"
+        type: choice
+        options: [gpui, both]
+        default: gpui
+        required: true
+      version:
+        description: "版本号不含 v，例 0.4.0-beta.1 或 0.4.0"
+        type: string
+        required: true
+      notes:
+        description: "本次更新说明"
+        required: true
+        type: string
+      publish:
+        description: "公开发布并更新清单（默认只生成 Actions 附件）"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: neoserial-publish
+  cancel-in-progress: false
+
+env:
+  MODE: ${{ inputs.mode }}
+  VERSION: ${{ inputs.version }}
+  RELEASE_NOTES: ${{ inputs.notes }}
+
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.refs.outputs.tag }}
+      gpui_sha: ${{ steps.refs.outputs.gpui_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python -B -m unittest discover -s scripts/release
+      - name: Validate version and freeze both revisions
+        id: refs
+        run: python -B scripts/release/versions.py plan
+
+  tauri:
+    needs: plan
+    if: inputs.mode == 'both'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+      - run: python -B scripts/release/versions.py tauri .
+      - run: npm ci
+      - run: npm run check
+      - run: npm run test:unit
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --lib --locked
+      - name: Build signed NSIS installer
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          NEOSERIAL_KB_BASE_URL: ${{ secrets.NEOSERIAL_KB_BASE_URL }}
+          NEOSERIAL_KB_API_KEY: ${{ secrets.NEOSERIAL_KB_API_KEY }}
+        run: npm run tauri -- build --ci --bundles nsis -- --locked
+      - run: python -B scripts/release/assets.py tauri
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-tauri
+          path: dist-release/
+          if-no-files-found: error
+
+  gpui:
+    needs: plan
+    runs-on: windows-latest
+    env:
+      NEOSERIAL_GPUI_UPDATE_PUBKEY: ${{ secrets.NEOSERIAL_GPUI_UPDATE_PUBKEY }}
+      RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+      CARGO_BUILD_JOBS: 2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.gpui_sha }}
+          path: gpui
+          persist-credentials: false
+      - run: python -B scripts/release/assets.py keys
+      - run: python -B scripts/release/versions.py gpui gpui
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      # Only the pinned signer CLI is used from main. GPUI is built by Cargo.
+      - run: npm ci --ignore-scripts
+      - name: Install toolchain pinned by the GPUI source
+        working-directory: gpui
+        run: cargo --version
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: 'gpui -> target'
+      - name: Verify packaged code
+        working-directory: gpui
+        run: cargo clippy --locked --workspace --all-features --all-targets -- -D warnings
+      - name: Test GPUI update contract
+        working-directory: gpui
+        run: cargo test --locked -p neoserial-core --lib ui_logic::updater
+      - name: Test GPUI packaged profile
+        working-directory: gpui
+        run: cargo test --locked -p neoserial-gpui --features gpui-release --lib --test startup
+      - name: Build GPUI portable
+        working-directory: gpui
+        env:
+          NEOSERIAL_KB_BASE_URL: ${{ secrets.NEOSERIAL_KB_BASE_URL }}
+          NEOSERIAL_KB_API_KEY: ${{ secrets.NEOSERIAL_KB_API_KEY }}
+        run: cargo build --locked --release --features gpui-release -p neoserial-gpui
+      - name: Sign GPUI with its own updater key
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.GPUI_MINISIGN_SECRET_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.GPUI_MINISIGN_PASSWORD }}
+        run: |
+          if (!$env:TAURI_SIGNING_PRIVATE_KEY) { throw 'Missing GPUI signing key' }
+          $file = Get-Item gpui/target/release/neoserial-gpui.exe
+          if ($file.VersionInfo.ProductVersion -cne $env:VERSION) { throw 'Wrong GPUI version' }
+          New-Item -ItemType Directory dist-release | Out-Null
+          $asset = "dist-release/NeoSerial-GPUI_${env:VERSION}_x64-portable.exe"
+          Copy-Item -LiteralPath $file.FullName -Destination $asset
+          node node_modules/@tauri-apps/cli/tauri.js signer sign $asset
+      - name: Verify the signature through the client and generate latest-gpui.json
+        working-directory: gpui
+        run: cargo run --locked -p neoserial-core --example gpui_manifest -- ../dist-release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-gpui
+          path: dist-release/
+          if-no-files-found: error
+
+  assemble:
+    needs: [plan, tauri, gpui]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && needs.gpui.result == 'success' &&
+      (needs.tauri.result == 'success' || (inputs.mode == 'gpui' && needs.tauri.result == 'skipped'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+      GPUI_SHA: ${{ needs.plan.outputs.gpui_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist-release
+      - name: Prepare independent feeds and verify the complete bundle
+        run: |
+          set -euo pipefail
+          if git show-ref --verify --quiet refs/remotes/origin/gpui-updates; then
+            git worktree add -b gpui-updates feeds origin/gpui-updates
+          else
+            git worktree add --orphan -b gpui-updates feeds
+          fi
+          python -B scripts/release/assets.py stage
+          python -B scripts/release/versions.py check-tags
+          printf '%s\n\nGPUI %s\n' "$RELEASE_NOTES" "$GPUI_SHA" > notes.md
+          if [[ "$MODE" == both ]]; then printf 'Tauri %s\n' "$GITHUB_SHA" >> notes.md; fi
+          printf 'Tag `%s`\n\n' "$RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
+          (cd dist-release && sha256sum *) >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish one complete release
+        if: inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tags=$(git ls-remote --tags origin "refs/tags/$RELEASE_TAG")
+          if [[ -n "$tags" ]]; then
+            echo "Tag already exists" >&2
+            exit 1
+          fi
+          target="$GPUI_SHA"
+          latest=false
+          flags=()
+          if [[ "$MODE" == both ]]; then
+            target="$GITHUB_SHA"
+            latest=true
+          elif [[ "$VERSION" == *-* ]]; then
+            flags+=(--prerelease)
+          fi
+          gh release create "$RELEASE_TAG" --draft --target "$target" --title "NeoSerial $RELEASE_TAG" \
+            --notes-file notes.md "${flags[@]}" dist-release/*
+          gh release edit "$RELEASE_TAG" --draft=false --latest="$latest"
+          git -C feeds add -- 'latest-gpui*.json'
+          git -C feeds -c 'user.name=github-actions[bot]' -c 'user.email=41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m "chore(release): 更新 GPUI 清单 $RELEASE_TAG"
+          git -C feeds push origin HEAD:refs/heads/gpui-updates
+      - name: Sync signed assets before mirror manifests
+        if: inputs.publish
+        env:
+          SERVER_SSH_KEY_B64: ${{ secrets.SERVER_SSH_KEY_B64 }}
+          MIRROR_HOST: ${{ secrets.MIRROR_HOST }}
+          MIRROR_USER: ${{ secrets.MIRROR_USER }}
+          MIRROR_PATH: ${{ secrets.MIRROR_PATH }}
+        run: bash scripts/release/mirror.sh
