@@ -1,0 +1,67 @@
+name: GPUI Check
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - dev/gpui
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - crates/**
+      - .github/workflows/gpui-check.yml
+  pull_request:
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - crates/**
+      - .github/workflows/gpui-check.yml
+
+jobs:
+  check:
+    runs-on: windows-latest
+    env:
+      CARGO_BUILD_JOBS: 1
+      RUST_BACKTRACE: 1
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+          targets: x86_64-pc-windows-msvc
+          components: rustfmt, clippy
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: '. -> target'
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Check lints
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Test core library and integration suites
+        run: cargo test -p neoserial-core --lib --tests --locked -j 1
+
+      - name: Test GPUI library
+        run: cargo test -p neoserial-gpui --lib --locked -j 1
+
+      - name: Test GPUI headless migration suites
+        run: >
+          cargo test -p neoserial-gpui
+          --test core_isolation
+          --test m04_mcp_ai_ref
+          --test profile
+          --test review_scenarios
+          --locked -j 1
+
+      - name: Build GPUI release binary
+        run: cargo build -p neoserial-gpui --release --locked -j 1
