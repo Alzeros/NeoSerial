@@ -16,31 +16,39 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let repo = env::var("GITHUB_REPOSITORY")?;
     let config = UpdateChannelConfig::default_gpui();
-    let filename = format!("NeoSerial-GPUI_{version}_x64-portable.exe");
-    let signature = fs::read_to_string(dir.join(format!("{filename}.sig")))?;
-    let payload = fs::read(dir.join(&filename))?;
-    if payload.is_empty() || payload.len() as u64 > MAX_UPDATE_ARTIFACT_BYTES {
-        return Err("invalid GPUI executable size".into());
+    let mut platforms = std::collections::BTreeMap::new();
+    for kind in [UpdateAssetKind::PortableExe, UpdateAssetKind::Installer] {
+        let filename = kind.filename(version);
+        let signature = fs::read_to_string(dir.join(format!("{filename}.sig")))?;
+        let payload = fs::read(dir.join(&filename))?;
+        if !payload.starts_with(b"MZ") || payload.len() as u64 > MAX_UPDATE_ARTIFACT_BYTES {
+            return Err(format!("invalid GPUI executable: {filename}").into());
+        }
+        let trusted = verify_minisign_signature(&config.pubkey, signature.trim(), &payload)?;
+        check_signed_filename(&trusted, &filename)?;
+        platforms.insert(
+            kind.target_key(),
+            GpuiUpdateAsset {
+                url: format!("https://github.com/{repo}/releases/download/{tag}/{filename}"),
+                signature: signature.trim().into(),
+                sha256: Some(neoserial_core::ui_logic::updater::sha256_hex(&payload)),
+                filename: Some(filename),
+                kind,
+            },
+        );
     }
-    let trusted = verify_minisign_signature(&config.pubkey, signature.trim(), &payload)?;
-    check_signed_filename(&trusted, &filename)?;
-    let asset = GpuiUpdateAsset {
-        url: format!("https://github.com/{repo}/releases/download/{tag}/{filename}"),
-        signature: signature.trim().into(),
-        sha256: Some(neoserial_core::ui_logic::updater::sha256_hex(&payload)),
-        filename: Some(filename),
-        kind: UpdateAssetKind::PortableExe,
-    };
     let manifest = GpuiUpdateManifest {
         channel: GPUI_CHANNEL.into(),
         product: GPUI_PRODUCT.into(),
         version: version.into(),
         notes: env::var("RELEASE_NOTES").unwrap_or_default(),
         pub_date: chrono::Utc::now().to_rfc3339(),
-        platforms: [(config.target_key.clone(), asset)].into(),
+        platforms,
     };
-    validate_manifest_and_select_asset(&manifest, "0.0.0-0", &config.target_key, false)?
-        .ok_or("invalid release version")?;
+    for target in manifest.platforms.keys() {
+        validate_manifest_and_select_asset(&manifest, "0.0.0-0", target, false)?
+            .ok_or("invalid release version")?;
+    }
     fs::write(
         dir.join("latest-gpui.json"),
         serde_json::to_vec_pretty(&manifest)?,

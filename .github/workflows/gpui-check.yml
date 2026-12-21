@@ -10,6 +10,7 @@ on:
       - Cargo.lock
       - rust-toolchain.toml
       - crates/**
+      - packaging/windows/**
       - .github/workflows/gpui-check.yml
   pull_request:
     paths:
@@ -17,6 +18,7 @@ on:
       - Cargo.lock
       - rust-toolchain.toml
       - crates/**
+      - packaging/windows/**
       - .github/workflows/gpui-check.yml
 
 jobs:
@@ -69,5 +71,24 @@ jobs:
       - name: Test packaged identity and startup isolation
         run: cargo test -p neoserial-gpui --features gpui-release --lib --test startup --locked -j 1
 
+      - name: Test distribution identity
+        run: cargo test -p neoserial-gpui --features gpui-release --test r01_host_integration nsis_identity --locked -j 1
+
+      - name: Set up NSIS
+        shell: pwsh
+        run: |
+          if (!(Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) {
+            choco install nsis --yes --no-progress
+          }
+
+      - name: Test NSIS install, upgrade and uninstall
+        run: python -B packaging/windows/test_installer.py -v
+
       - name: Build GPUI release binary
         run: cargo build -p neoserial-gpui --features gpui-release --release --locked -j 1
+
+      - name: Package GPUI installer
+        shell: pwsh
+        run: |
+          $exe = Get-Item target/release/neoserial-gpui.exe
+          python -B packaging/windows/build_nsis.py $exe.VersionInfo.ProductVersion $exe.FullName target/nsis

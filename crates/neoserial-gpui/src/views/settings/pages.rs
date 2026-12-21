@@ -56,9 +56,16 @@ impl SettingsDialog {
         let current_ver = env!("CARGO_PKG_VERSION");
 
         let is_available = matches!(state, UpdaterUiState::Available { .. });
+        let edition = if !cfg!(feature = "gpui-release") {
+            "开发版"
+        } else if hub.updater_config.target_key.ends_with("-nsis") {
+            "安装版"
+        } else {
+            "免安装版"
+        };
         let header_title = match &state {
             UpdaterUiState::Available { version } => format!("发现新版本 v{version}"),
-            _ => format!("当前版本 {current_ver}"),
+            _ => format!("{edition} v{current_ver}"),
         };
 
         let action_btn = match &state {

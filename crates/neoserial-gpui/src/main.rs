@@ -9,7 +9,9 @@ use std::sync::{Arc, Mutex};
 use gpui_kit::component::TitleBar;
 use gpui_kit::gpui::{px, size, Bounds, QuitMode, TaskExt as _, WindowBounds, WindowOptions};
 use gpui_kit::{init as kit_init, open_window, AppContext as _};
-use neoserial_core::ui_logic::updater::{cleanup_stale_update_backup, UpdateChannelConfig};
+use neoserial_core::ui_logic::updater::{
+    cleanup_stale_update_backup, UpdateAssetKind, UpdateChannelConfig,
+};
 
 use neoserial_gpui::app_hub::AppHub;
 use neoserial_gpui::dev_profile::{DevProfile, BUILD_INSTANCE_ID as PROFILE_LOG_LABEL};
@@ -45,11 +47,24 @@ fn main() {
         profile.registry_custom_path = false;
     }
 
+    let distribution = std::env::current_exe().and_then(|exe| {
+        let kind = neoserial_gpui::host::distribution(&exe)?;
+        if kind == UpdateAssetKind::PortableExe {
+            cleanup_stale_update_backup(&exe);
+        }
+        Ok(kind)
+    });
+    if let Err(e) = &distribution {
+        eprintln!("[{PROFILE_LOG_LABEL}] 无法判断安装方式，已停用更新: {e}");
+    }
     #[cfg(feature = "gpui-release")]
     let updater_override = {
-        let cfg = UpdateChannelConfig::default_gpui();
-        profile.updates_enabled =
-            neoserial_core::ui_logic::updater::MinisignPublicKey::parse(&cfg.pubkey).is_ok();
+        let mut cfg = UpdateChannelConfig::default_gpui();
+        if let Ok(kind) = &distribution {
+            cfg.target_key = kind.target_key();
+        }
+        profile.updates_enabled = distribution.is_ok()
+            && neoserial_core::ui_logic::updater::MinisignPublicKey::parse(&cfg.pubkey).is_ok();
         Some(cfg)
     };
     #[cfg(not(feature = "gpui-release"))]
@@ -63,10 +78,6 @@ fn main() {
         }
         _ => None,
     };
-
-    if let Ok(exe) = std::env::current_exe() {
-        cleanup_stale_update_backup(&exe);
-    }
 
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
     let spike_mode = !profile.is_release && raw_args.iter().any(|a| a == "--spike");

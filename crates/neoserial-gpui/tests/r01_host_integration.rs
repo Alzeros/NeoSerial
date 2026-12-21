@@ -384,6 +384,22 @@ fn diagnostics_export_e2e_sanitizes_secrets_and_excludes_serial_payloads() {
 }
 
 #[test]
+fn nsis_identity_is_specific_to_the_installed_binary() {
+    use neoserial_core::ui_logic::updater::UpdateAssetKind::{Installer, PortableExe};
+    use neoserial_gpui::host::distribution;
+    let dir = TempDir::new("distribution");
+    let main = dir.0.join("neoserial-gpui.exe");
+    fs::write(dir.0.join("uninstall.exe"), b"Tauri").unwrap();
+    assert_eq!(distribution(&main).unwrap(), PortableExe);
+    fs::write(dir.0.join("Uninstall-NeoSerial-GPUI.exe"), b"NSIS").unwrap();
+    assert_eq!(distribution(&main).unwrap(), Installer);
+    assert_eq!(
+        distribution(&dir.0.join("NeoSerial-GPUI_0.4.0_x64-portable.exe")).unwrap(),
+        PortableExe
+    );
+}
+
+#[test]
 fn updater_channel_isolation_minisign_and_portable_rollback_e2e() {
     use axum::routing::get;
     use axum::Router;

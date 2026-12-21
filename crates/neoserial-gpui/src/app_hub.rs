@@ -950,6 +950,7 @@ impl AppHub {
                     }
                     UpdateAssetKind::Installer => {
                         std::process::Command::new(&verified.path)
+                            .arg(format!("/UPDATEPID={}", std::process::id()))
                             .spawn()
                             .map_err(|e| format!("启动已验签安装程序失败: {e}"))?;
                         Ok(verified.path)

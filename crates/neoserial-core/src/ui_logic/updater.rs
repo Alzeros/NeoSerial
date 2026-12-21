@@ -156,6 +156,32 @@ pub enum UpdateAssetKind {
     Installer,
 }
 
+impl UpdateAssetKind {
+    /// 旧版免安装客户端固定读取未加后缀的键，缺少安装包时不跨类型回退。
+    pub fn target_key(self) -> String {
+        match self {
+            Self::PortableExe => current_target_key(),
+            Self::Installer => format!("{}-nsis", current_target_key()),
+        }
+    }
+
+    fn for_target(target: &str) -> Result<Self, String> {
+        match target {
+            "windows-x86_64" => Ok(Self::PortableExe),
+            "windows-x86_64-nsis" => Ok(Self::Installer),
+            _ => Err(format!("不支持的 GPUI 更新目标: {target}")),
+        }
+    }
+
+    pub fn filename(self, version: &str) -> String {
+        let suffix = match self {
+            Self::PortableExe => "portable",
+            Self::Installer => "setup",
+        };
+        format!("NeoSerial-GPUI_{version}_x64-{suffix}.exe")
+    }
+}
+
 /// 单个平台的 GPUI 更新包条目。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GpuiUpdateAsset {
@@ -370,8 +396,9 @@ pub fn validate_manifest_and_select_asset(
     let filename = validate_asset_filename(derived_name)?;
 
     // 两条线均有 Windows exe。文件名、版本、分发方式与签名注释必须对应同一个文件。
-    let expected = format!("NeoSerial-GPUI_{remote}_x64-portable.exe");
-    if asset.kind != UpdateAssetKind::PortableExe
+    let kind = UpdateAssetKind::for_target(target_key)?;
+    let expected = kind.filename(&remote.to_string());
+    if asset.kind != kind
         || filename != expected
         || download_url.path_segments().and_then(|mut s| s.next_back()) != Some(expected.as_str())
     {
@@ -836,6 +863,12 @@ pub async fn download_and_verify_update<F>(
 where
     F: FnMut(DownloadProgress),
 {
+    if update.target != config.target_key
+        || update.kind != UpdateAssetKind::for_target(&config.target_key)?
+        || update.filename != update.kind.filename(&update.version)
+    {
+        return Err("待下载的 GPUI 更新包与本机安装类型不一致".into());
+    }
     // 下载前先验证公钥格式，避免白下载大文件。
     MinisignPublicKey::parse(&config.pubkey)?;
     let url = reqwest::Url::parse(&update.url).map_err(|e| format!("更新下载地址无效: {e}"))?;
@@ -1181,6 +1214,46 @@ mod tests {
     }
 
     #[test]
+    fn installed_and_portable_updates_cannot_switch_kinds() {
+        let mut manifest: GpuiUpdateManifest = serde_json::from_value(json!({
+            "channel": "gpui", "product": "neoserial-gpui", "version": "0.4.0-beta.2",
+            "platforms": {
+                "windows-x86_64": {
+                    "url": "https://dl.neo.loc.cc/NeoSerial-GPUI_0.4.0-beta.2_x64-portable.exe",
+                    "kind":"portable_exe", "signature": "portable"
+                },
+                "windows-x86_64-nsis": {
+                    "url": "https://dl.neo.loc.cc/NeoSerial-GPUI_0.4.0-beta.2_x64-setup.exe",
+                    "kind":"installer", "signature": "installer"
+                }
+            }
+        }))
+        .unwrap();
+        let select = |m: &GpuiUpdateManifest, key: &str| {
+            validate_manifest_and_select_asset(m, "0.4.0-beta.1", key, false)
+        };
+        let setup = "windows-x86_64-nsis";
+        let legacy = "windows-x86_64";
+        assert_eq!(
+            select(&manifest, legacy).unwrap().unwrap().kind,
+            UpdateAssetKind::PortableExe
+        );
+        assert_eq!(
+            select(&manifest, setup).unwrap().unwrap().kind,
+            UpdateAssetKind::Installer
+        );
+        let installer = manifest.platforms.remove(setup).unwrap();
+        assert!(select(&manifest, setup).is_err());
+        let portable = manifest.platforms.insert(legacy.into(), installer).unwrap();
+        assert!(select(&manifest, legacy).is_err());
+        manifest.platforms.insert(setup.into(), portable);
+        assert!(select(&manifest, setup).is_err());
+        manifest.platforms.get_mut(setup).unwrap().kind = UpdateAssetKind::Installer;
+        assert!(select(&manifest, setup).is_err());
+        assert!(select(&manifest, "windows-aarch64-nsis").is_err());
+    }
+
+    #[test]
     fn rejects_tauri_latest_json_and_wrong_channel_and_downgrade() {
         assert!(validate_endpoint_url(
             "https://github.com/Alzeros/NeoSerial/releases/latest/download/latest.json",
@@ -1308,6 +1381,72 @@ mod tests {
         );
         assert!(!backup_path_for(&current).exists(), "回滚后不应残留 .bak");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn installed_client_accepts_only_a_signed_setup_with_matching_filename() {
+        use axum::routing::get;
+        use axum::Router;
+
+        let bytes = b"MZ GPUI setup fixture";
+        let (key, sig) = make_test_keypair_and_minisign(
+            [7; 8],
+            bytes,
+            true,
+            "timestamp:1\tfile:NeoSerial-GPUI_0.4.0_x64-setup.exe",
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let base = format!("http://127.0.0.1:{port}");
+        let manifest = json!({
+            "channel": "gpui", "product": "neoserial-gpui", "version": "0.4.0",
+            "platforms": {
+                "windows-x86_64-nsis": {
+                    "kind": "installer",
+                    "url": format!("{base}/NeoSerial-GPUI_0.4.0_x64-setup.exe"),
+                    "sha256": sha256_hex(bytes), "signature": sig
+                }
+            }
+        });
+        let app = Router::new()
+            .route(
+                "/latest-gpui.json",
+                get(move || async move { manifest.to_string() }),
+            )
+            .route(
+                "/NeoSerial-GPUI_0.4.0_x64-setup.exe",
+                get(move || async move { bytes.as_slice() }),
+            );
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let mut config =
+            UpdateChannelConfig::for_local_test(format!("{base}/latest-gpui.json"), key);
+        config.target_key = "windows-x86_64-nsis".into();
+        let mut setup = check_gpui_update(&config, "0.4.0-rc.1")
+            .await
+            .unwrap()
+            .unwrap();
+        let dir =
+            std::env::temp_dir().join(format!("neo-setup-{}-{}", std::process::id(), now_ms()));
+        let verified = download_and_verify_update(&config, &setup, &dir, |_| {})
+            .await
+            .unwrap();
+        assert_eq!(verified.kind, UpdateAssetKind::Installer);
+        assert_eq!(fs::read(&verified.path).unwrap(), bytes);
+        // 同一有效签名不得用于另一种分发方式。模拟清单把安装包重命名为便携包。
+        config.target_key = "windows-x86_64".into();
+        assert!(download_and_verify_update(&config, &setup, &dir, |_| {})
+            .await
+            .is_err());
+        setup.target = config.target_key.clone();
+        setup.kind = UpdateAssetKind::PortableExe;
+        setup.filename = setup.kind.filename(&setup.version);
+        let error = download_and_verify_update(&config, &setup, &dir, |_| {})
+            .await
+            .unwrap_err();
+        assert!(error.contains("签名中的文件名"), "{error}");
+        assert!(!dir.join(setup.filename).exists());
+        server.abort();
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[tokio::test]

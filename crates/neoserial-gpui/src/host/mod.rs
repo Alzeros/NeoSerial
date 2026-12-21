@@ -9,6 +9,29 @@ pub mod single_instance;
 pub mod sysinfo;
 pub mod tray;
 
+use neoserial_core::ui_logic::updater::UpdateAssetKind;
+use std::path::Path;
+
+/// 只识别安装器写入的固定主程序与专属卸载器组合。
+/// 其他文件名的便携版即使和安装版放在一起也不会切换更新方式。
+pub fn distribution(exe: &Path) -> std::io::Result<UpdateAssetKind> {
+    if exe
+        .file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case("neoserial-gpui.exe"))
+    {
+        match exe
+            .with_file_name("Uninstall-NeoSerial-GPUI.exe")
+            .metadata()
+        {
+            Ok(meta) if meta.is_file() => return Ok(UpdateAssetKind::Installer),
+            Ok(_) => return Err(std::io::Error::other("GPUI 卸载程序路径异常")),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(UpdateAssetKind::PortableExe)
+}
+
 /// 宿主层向 `AppHub`（GPUI 主线程）投递的进程级事件。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostEvent {
