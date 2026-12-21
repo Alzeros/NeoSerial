@@ -387,9 +387,14 @@ pub fn webview_default_parent() -> Option<std::path::PathBuf> {
 
 pub fn run() {
     // 目录解析必须最先:之后所有读写(设置、快捷指令、缓存、凭据)都基于它。
-    // 紧接着跑一次性迁移(缓存挪到 Local、明文 Key 挪进凭据文件),再让 AppState 去 load 设置。
+    // 迁移后加载设置，并在更新插件初始化前选好更新源。
     config::init_dirs();
     config::migrate::run_once();
+    let mut settings = config::settings::Settings::load();
+    let mut context = tauri::generate_context!();
+    if let Some(updater) = context.config_mut().plugins.0.get_mut("updater") {
+        config::updater::configure(updater, &mut settings.updater);
+    }
     tauri::Builder::default()
         .append_invoke_initialization_script(include_str!("logging/bridge-bootstrap.js"))
         // 单实例必须最先注册。应用在托盘里跑着(或窗口都关了)时用户再双击图标"打开软件",
@@ -412,10 +417,10 @@ pub fn run() {
                 "stage": format!("{:?}", payload.event()),
             }));
         })
-        .setup(|app| {
+        .setup(move |app| {
             let handle = app.handle().clone();
             logging::runtime::start(&handle);
-            let mut state = AppState::new(handle.clone());
+            let mut state = AppState::new(handle.clone(), settings);
             // 清理 registry 中前次/崩溃残留的死 pid 条目(无论是否起 MCP)
             mcp::registry::cleanup_dead();
             // 读 MCP 配置:是否启动时自动起 MCP server
@@ -563,7 +568,7 @@ pub fn run() {
             clear_mcp_call_log,
 
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building tauri application")
         .run(|app, event| match event {
             // 最后一个窗口关掉时 Tauri 请求退出(code=None);后台模式下拦下,应用留在托盘。

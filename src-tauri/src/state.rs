@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 use crossbeam_channel::Sender;
 use tauri::AppHandle;
 
+use crate::config::settings::Settings;
 use crate::connection::ConnectionHandle;
 use crate::logging::file_logger::FileLogger;
 use crate::mcp::call_log::McpCallLog;
@@ -34,7 +35,7 @@ pub struct AppState {
     pub line_sender: Mutex<Option<Sender<String>>>,
     /// 上次日志保存路径。stop_logging 后保留,再次 start_logging 不传 path 时续写此文件。
     pub last_log_path: Mutex<Option<String>>,
-    pub settings: Mutex<crate::config::settings::Settings>,
+    pub settings: Mutex<Settings>,
     /// 输入框发送历史(最近在前,上限 500)。后端持有真相:push/clear 在这里改、落盘、广播,
     /// 前端只镜像事件推来的全量列表,多窗口同时发送不会互相覆盖。
     pub send_history: Mutex<crate::config::send_history::SendHistory>,
@@ -55,7 +56,7 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn new(handle: AppHandle) -> Self {
+    pub fn new(handle: AppHandle, settings: Settings) -> Self {
         AppState {
             connections: Arc::new(Mutex::new(HashMap::new())),
             connecting: Arc::new(Mutex::new(std::collections::HashSet::new())),
@@ -63,7 +64,7 @@ impl AppState {
             file_logger: Mutex::new(None),
             line_sender: Mutex::new(None),
             last_log_path: Mutex::new(None),
-            settings: Mutex::new(crate::config::settings::Settings::load()),
+            settings: Mutex::new(settings),
             send_history: Mutex::new(crate::config::send_history::SendHistory::load()),
             mcp_port: Mutex::new(None),
             registry: None,

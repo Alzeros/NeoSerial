@@ -2,6 +2,7 @@ export const DAY = 24 * 60 * 60 * 1000;
 
 export interface UpdaterSettings {
   auto_check: boolean;
+  source_url: string;
   last_check_at: number;
   checked_version: string;
   available_version: string;
@@ -13,7 +14,7 @@ export interface UpdaterSettings {
 
 export function defaultUpdaterSettings(): UpdaterSettings {
   return {
-    auto_check: true, last_check_at: 0, checked_version: '', available_version: '',
+    auto_check: true, source_url: '', last_check_at: 0, checked_version: '', available_version: '',
     release_notes: '', ignored_version: '', snoozed_version: '', snooze_until: 0,
   };
 }

@@ -137,4 +137,35 @@ await withHeadlessBrowser(async ({ evaluate, until, click, fresh, delay }) => {
   await click('应用');
   await until(`persistenceTest.saved().presets.theme==='preset-2' && persistenceTest.button('应用').disabled`);
   console.log('PASS: failed saves retain the draft and can be retried');
+
+  await fresh('settings');
+  await click('关于');
+  const sourceField = 'document.querySelector("#update-source-url")';
+  const sourceToggle = 'persistenceTest.button("自定义更新地址")';
+  const customSource = 'http://updates.corp.example/neoserial/latest.json';
+  assert.equal(await evaluate(`Boolean(${sourceField})`), false, 'the custom source starts collapsed');
+  assert.equal(await evaluate(`${sourceToggle}.getAttribute('aria-expanded')`), 'false');
+  assert.ok(await evaluate(`${sourceToggle}.innerText.includes('默认源')`));
+  await click('自定义更新地址');
+  assert.equal(await evaluate(`${sourceField}?.value`), '');
+  await input(sourceField, customSource);
+  await click('自定义更新地址');
+  await until(`!${sourceField}`);
+  assert.equal(await evaluate("persistenceTest.calls.filter(c => c.cmd === 'patch_settings').length"), 0);
+  assert.equal(await evaluate("persistenceTest.button('应用').disabled"), false);
+  await click('应用');
+  await until(`persistenceTest.saved().updater?.source_url === ${JSON.stringify(customSource)} && persistenceTest.button('应用').disabled`);
+  assert.deepEqual(await evaluate("persistenceTest.calls.find(c => c.cmd === 'patch_settings').args.patch"), { updater: { source_url: customSource } });
+  await until(`${sourceToggle}.innerText.includes('已配置')`);
+
+  await click('取消');
+  await evaluate('persistenceTest.reopenSettings({section:"about", ext_module:null, anchor:null})');
+  await until(`Boolean(${sourceToggle})`);
+  assert.equal(await evaluate(`${sourceToggle}.getAttribute('aria-expanded')`), 'false');
+  await click('自定义更新地址');
+  await until(`${sourceField}?.value === ${JSON.stringify(customSource)}`);
+  await input(sourceField, '');
+  await click('保存');
+  await until('persistenceTest.saved().updater?.source_url === "" && !document.querySelector("#update-source-url")');
+  console.log('PASS: the update URL starts collapsed and can be applied while collapsed or cleared with Save');
 });

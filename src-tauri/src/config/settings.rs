@@ -468,6 +468,8 @@ impl Default for CommandIndexSettings {
 #[serde(default)]
 pub struct UpdaterSettings {
     pub auto_check: bool,
+    pub source_url: String,
+    pub(super) applied_source_url: String,
     pub last_check_at: u64,
     pub checked_version: String,
     pub available_version: String,
@@ -481,6 +483,8 @@ impl Default for UpdaterSettings {
     fn default() -> Self {
         Self {
             auto_check: true,
+            source_url: String::new(),
+            applied_source_url: String::new(),
             last_check_at: 0,
             checked_version: String::new(),
             available_version: String::new(),
@@ -612,11 +616,11 @@ impl Settings {
     /// 用内存态 `current` 覆盖本份配置里"只归后端写"的字段。
     ///
     /// 前端/MCP 的 save_settings 回传的是整份 Settings,基于调用方手里(可能已过期)的快照;
-    /// 后端自行改过、调用方拿不到的字段若照单全收就会被冲回旧值。目前只有
-    /// `ui.tray_hint_shown`(主窗口首次收进托盘时由 mark_tray_hint_shown 写),
-    /// 后续再有这类字段加到这里。
+    /// 后端自行写的字段和单独保存的更新地址以内存为准，避免被旧快照覆盖。
     pub fn merge_backend_owned(&mut self, current: &Settings) {
         self.ui.tray_hint_shown = current.ui.tray_hint_shown;
+        self.updater.source_url.clone_from(&current.updater.source_url);
+        self.updater.applied_source_url.clone_from(&current.updater.applied_source_url);
     }
 
     /// 首次收进托盘的提示只发一次:未发过则置标记并返回 true(调用方负责落盘与发通知)。
@@ -670,6 +674,11 @@ impl Settings {
         }
         // 后端持有字段与版本号不由补丁改
         next.merge_backend_owned(self);
+        if let Some(url) = patch.pointer("/updater/source_url").and_then(serde_json::Value::as_str) {
+            next.updater.source_url = super::updater::parse_source_url(url)?
+                .map(|url| url.to_string())
+                .unwrap_or_default();
+        }
         next.version = self.version;
         Ok(next)
     }
@@ -809,6 +818,38 @@ mod tests {
         assert!(partial.updater.auto_check);
         assert_eq!(partial.updater.available_version, "0.3.8");
         assert_eq!(partial.ui.ring_buffer_capacity, restored.ui.ring_buffer_capacity);
+    }
+
+    #[test]
+    fn test_updater_source_can_be_saved_and_cleared() {
+        let base = Settings::default_settings();
+        let mut legacy = serde_json::to_value(&base).unwrap();
+        legacy["updater"].as_object_mut().unwrap().remove("source_url");
+        let restored: Settings = serde_json::from_value(legacy).unwrap();
+        assert_eq!(serde_json::to_value(&restored).unwrap()["updater"]["source_url"], "");
+
+        let url = "http://updates.corp.example/neoserial/latest.json";
+        let next = restored.apply_patch(&serde_json::json!({"updater": {"source_url": format!(" {url} ")}})).unwrap();
+        let path = std::env::temp_dir().join(format!("neoserial_updater_source_{}.json", std::process::id()));
+        next.save_to(&path).unwrap();
+        let reloaded = Settings::load_from(&path);
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(serde_json::to_value(&reloaded).unwrap()["updater"]["source_url"], url);
+
+        let mut older_snapshot = restored;
+        older_snapshot.merge_backend_owned(&reloaded);
+        assert_eq!(serde_json::to_value(&older_snapshot).unwrap()["updater"]["source_url"], url);
+
+        let cleared = reloaded.apply_patch(&serde_json::json!({"updater": {"source_url": ""}})).unwrap();
+        assert_eq!(serde_json::to_value(&cleared).unwrap()["updater"]["source_url"], "");
+    }
+
+    #[test]
+    fn test_updater_source_rejects_invalid_urls() {
+        let base = Settings::default_settings();
+        for url in ["latest.json", "ftp://updates.example/latest.json", "http://user:pass@updates.example/latest.json"] {
+            assert!(base.apply_patch(&serde_json::json!({"updater": {"source_url": url}})).is_err(), "{url}");
+        }
     }
 
     #[test]

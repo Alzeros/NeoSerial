@@ -4,10 +4,10 @@
   import { RefreshCw, Download, Rocket } from 'lucide-svelte';
   import { onMount } from 'svelte';
   import { updateView, watchUpdates, setUpdatePreferences, recordUpdate } from '$lib/updates.svelte';
+  import Collapsible from '$components/ui/Collapsible.svelte';
   import SettingsHelp from '$components/ui/SettingsHelp.svelte';
 
-  // 版本号由父组件(SettingsDialog 已懒加载)传入,避免卡片重复请求。
-  let { version = '' }: { version?: string } = $props();
+  let { version = '', sourceUrl = $bindable('') }: { version?: string; sourceUrl?: string } = $props();
 
   // 状态机:idle → checking → available(→ downloading → installing);失败回落 error。
   //
@@ -273,6 +273,19 @@
         <span class="switch-label">自动检查更新</span>
       </label>
       <SettingsHelp icon="alert" label="自动检查更新" text="启动后后台检查，有更新时在标题栏提醒；不会自动下载安装。此项修改立即保存。" />
+    </div>
+    <div class="mt-1">
+      <Collapsible title="自定义更新地址" variant="inline" summary={updateView.settings.source_url.trim() ? '已配置' : '默认源'}>
+        <div class="flex flex-col gap-1">
+          <input id="update-source-url" type="url" spellcheck="false" autocomplete="off"
+            aria-label="更新清单地址" aria-describedby="update-source-hint" placeholder="https://…/latest.json"
+            class="w-full rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--background-input)] px-2 py-1.5 text-[12px] focus-visible:border-[var(--primary)] focus-visible:outline-none"
+            bind:value={sourceUrl} />
+          <p id="update-source-hint" class="text-[11px] text-[var(--muted-foreground)]">
+            留空使用默认更新源。保存后重启 NeoSerial 生效。
+          </p>
+        </div>
+      </Collapsible>
     </div>
     {#if preferenceError || updateView.error}
       <p class="mt-1 text-[11px]" role="alert" style="color: var(--error);">{preferenceError || updateView.error}</p>

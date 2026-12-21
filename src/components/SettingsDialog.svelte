@@ -107,6 +107,7 @@
   ];
   // 应用版本号（打开关于页时懒加载）
   let version = $state<{ value: string }>({ value: '' });
+  let editUpdateSourceUrl = $state('');
 
   // 主题编辑副本（打开时从 store 拷贝，取消不应用；选中即时预览）
   let editTheme = $state<string>('preset-1');
@@ -242,6 +243,7 @@
   // 编辑副本的结构化快照:脏检测(与上次加载/应用时的快照比)和构建补丁(只提交变了的字段)共用。
   // 只比编辑副本本身,不依赖 cachedSettings 的字段完整性(避免后端版本差异导致 JSON 永远不等、应用按钮常亮)。
   type EditValues = {
+    updateSourceUrl: string;
     fontSize: number; lineHeight: number; dirLabel: 'short' | 'full'; fontLatin: string; fontCJK: string;
     textEncoding: 'ascii' | 'utf8' | 'gbk';
     sendHalfwidthPunct: boolean;
@@ -263,6 +265,7 @@
     const userAdded = editBaudRates.filter((b) => !isDefault(b));
     const baudRates = [...new Set([...DEFAULT_BAUD_RATES, ...userAdded])].sort((a, b) => a - b);
     return {
+      updateSourceUrl: editUpdateSourceUrl.trim(),
       fontSize: editFontSize, lineHeight: editLineHeight, dirLabel: editDirLabel, fontLatin: editFontLatin, fontCJK: editFontCJK,
       textEncoding: editTextEncoding,
       sendHalfwidthPunct: editSendHalfwidthPunct,
@@ -309,6 +312,7 @@
     extMod: 'suggest' | 'mcp' | 'quick' | 'data' | null = null,
     anchor: 'baud' | null = null,
   ) {
+    editUpdateSourceUrl = cachedSettings.value?.updater?.source_url ?? '';
     editBaudRates = [...presetBaudRates.value];
     editTheme = theme.value;
     editCustom = { ...customTheme.value };
@@ -646,6 +650,7 @@
     const base = lastAppliedEdits;
     const changed = (k: keyof EditValues) => !base || JSON.stringify(cur[k]) !== JSON.stringify(base[k]);
     const patch: SettingsPatch = {};
+    if (changed('updateSourceUrl')) patch.updater = { source_url: cur.updateSourceUrl };
     const ui: NonNullable<SettingsPatch['ui']> = {};
     if (changed('fontSize')) ui.log_font_size = cur.fontSize;
     if (changed('lineHeight')) ui.log_line_height = cur.lineHeight;
@@ -1181,7 +1186,7 @@
                 GitHub 源码
               </button>
               <!-- 更新检查卡片:版本号已懒加载,作 prop 传入(卡片内部展示) -->
-              <UpdaterCard version={version.value} />
+              <UpdaterCard version={version.value} bind:sourceUrl={editUpdateSourceUrl} />
             </div>
             <FrontendDiagnostics />
           {:else if activeSection === 'general'}

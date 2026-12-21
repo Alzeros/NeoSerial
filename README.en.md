@@ -150,6 +150,7 @@ This needs a knowledge base service that serves a "manual AT command index" (HTT
 
 - Automatic checks are on by default (at most once a day; turn off under Settings → About). When a new version exists, a hint appears next to the version number in the title bar; you can snooze it (7 days) or ignore that version, or check manually under Settings → About.
 - The app checks GitHub Releases first, with the self-hosted mirror `dl.neo.loc.cc` as a fallback. Packages are verified with minisign signatures, and the app restarts after installing.
+- Under Settings → About, you can save a custom update manifest URL over HTTP or HTTPS. After restarting, the app checks the custom URL first, followed by `dl.neo.loc.cc` and GitHub Releases. Save an empty URL to restore the default order on restart.
 
 ### Keyboard shortcuts
 

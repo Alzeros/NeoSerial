@@ -4,6 +4,7 @@ pub mod command_index;
 pub mod migrate;
 pub mod secret;
 pub mod send_history;
+pub(crate) mod updater;
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
