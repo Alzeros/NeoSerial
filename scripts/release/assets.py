@@ -69,36 +69,43 @@ def package_tauri(root, dist, version, repo, notes):
 def check_bundle(dist, mode, version, repo, tag):
     if tag != tag_for(mode, version):
         raise ValueError("Release tag and version mismatch")
-    gpui = f"NeoSerial-GPUI_{version}_x64-portable.exe"
-    expected = {STABLE, gpui, gpui + ".sig"}
-    pairs = [(STABLE, gpui)]
+    gpui = {
+        WINDOWS: (f"NeoSerial-GPUI_{version}_x64-portable.exe", "portable_exe"),
+        WINDOWS + "-nsis": (f"NeoSerial-GPUI_{version}_x64-setup.exe", "installer"),
+    }
+    manifests = {STABLE: gpui}
+    expected = {STABLE}
+    for filename, _ in gpui.values():
+        expected.update((filename, filename + ".sig"))
     if mode == "both":
         installer = f"NeoSerial_{version}_x64-setup.exe"
         expected.update(("latest.json", installer, installer + ".sig",
                          f"NeoSerial_{version}_x64-portable.exe", "NeoSerial-frontend-symbols.zip"))
-        pairs.append(("latest.json", installer))
+        manifests["latest.json"] = {WINDOWS: (installer, None), WINDOWS + "-nsis": (installer, None)}
     if {p.name for p in dist.iterdir()} != expected:
         raise ValueError(f"Unexpected release contents, expected {sorted(expected)}")
     for path in dist.iterdir():
         if path.is_symlink() or not path.is_file() or path.stat().st_size == 0:
             raise ValueError(f"Invalid release file: {path.name}")
-    for name, filename in pairs:
+    for name, targets in manifests.items():
         doc = load(dist / name)
         platforms = doc["platforms"]
-        if doc["version"] != version or WINDOWS not in platforms:
+        if doc["version"] != version or platforms.keys() != targets.keys():
             raise ValueError(f"{name}: version or platform mismatch")
-        signature = (dist / (filename + ".sig")).read_text(encoding="utf-8").strip()
-        for asset in platforms.values():
-            if asset["url"] != base_url(repo, tag) + filename or not signature or asset["signature"] != signature:
-                raise ValueError(f"{name}: wrong asset or signature")
         if name == STABLE:
-            asset = platforms[WINDOWS]
-            digest = hashlib.sha256((dist / filename).read_bytes()).hexdigest()
-            if (doc["product"], doc["channel"], asset["kind"], asset["filename"], asset["sha256"]) != (
-                    "neoserial-gpui", "gpui", "portable_exe", gpui, digest):
-                raise ValueError("GPUI identity, file or digest mismatch")
+            if (doc["product"], doc["channel"]) != ("neoserial-gpui", "gpui"):
+                raise ValueError("GPUI identity mismatch")
         elif "channel" in doc or "product" in doc:
             raise ValueError("Unexpected channel in Tauri manifest")
+        for target, (filename, kind) in targets.items():
+            asset = platforms[target]
+            signature = (dist / (filename + ".sig")).read_text(encoding="utf-8").strip()
+            if asset["url"] != base_url(repo, tag) + filename or not signature or asset["signature"] != signature:
+                raise ValueError(f"{name}: wrong asset or signature")
+            if kind is not None:
+                digest = hashlib.sha256((dist / filename).read_bytes()).hexdigest()
+                if (asset.get("kind"), asset.get("filename"), asset.get("sha256")) != (kind, filename, digest):
+                    raise ValueError(f"{target}: GPUI package type, file or digest mismatch")
 
 
 def prepare_feeds(dist, feeds, mirror, mode, version):

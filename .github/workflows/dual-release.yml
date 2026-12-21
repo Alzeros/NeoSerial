@@ -127,26 +127,42 @@ jobs:
       - name: Test GPUI packaged profile
         working-directory: gpui
         run: cargo test --locked -p neoserial-gpui --features gpui-release --lib --test startup
-      - name: Build GPUI portable
+      - name: Set up NSIS
+        shell: pwsh
+        run: |
+          if (!(Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) {
+            choco install nsis --yes --no-progress
+          }
+      - name: Verify GPUI installation, upgrade and removal
+        run: python -B gpui/packaging/windows/test_installer.py -v
+      - name: Build GPUI
         working-directory: gpui
         env:
           NEOSERIAL_KB_BASE_URL: ${{ secrets.NEOSERIAL_KB_BASE_URL }}
           NEOSERIAL_KB_API_KEY: ${{ secrets.NEOSERIAL_KB_API_KEY }}
         run: cargo build --locked --release --features gpui-release -p neoserial-gpui
-      - name: Sign GPUI with its own updater key
+      - name: Package the GPUI portable exe and NSIS installer
+        shell: pwsh
+        run: |
+          $file = Get-Item gpui/target/release/neoserial-gpui.exe
+          if ($file.VersionInfo.ProductVersion -cne $env:VERSION) { throw 'Wrong GPUI version' }
+          New-Item -ItemType Directory dist-release | Out-Null
+          $asset = "dist-release/NeoSerial-GPUI_${env:VERSION}_x64-portable.exe"
+          Copy-Item -LiteralPath $file.FullName -Destination $asset
+          python -B gpui/packaging/windows/build_nsis.py $env:VERSION $asset dist-release
+      - name: Sign both GPUI assets with the GPUI updater key
         shell: pwsh
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.GPUI_MINISIGN_SECRET_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.GPUI_MINISIGN_PASSWORD }}
         run: |
           if (!$env:TAURI_SIGNING_PRIVATE_KEY) { throw 'Missing GPUI signing key' }
-          $file = Get-Item gpui/target/release/neoserial-gpui.exe
-          if ($file.VersionInfo.ProductVersion -cne $env:VERSION) { throw 'Wrong GPUI version' }
-          New-Item -ItemType Directory dist-release | Out-Null
-          $asset = "dist-release/NeoSerial-GPUI_${env:VERSION}_x64-portable.exe"
-          Copy-Item -LiteralPath $file.FullName -Destination $asset
-          node node_modules/@tauri-apps/cli/tauri.js signer sign $asset
-      - name: Verify the signature through the client and generate latest-gpui.json
+          foreach ($kind in 'portable','setup') {
+            $asset = "dist-release/NeoSerial-GPUI_${env:VERSION}_x64-$kind.exe"
+            node node_modules/@tauri-apps/cli/tauri.js signer sign $asset
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - name: Verify both signatures through the client and generate latest-gpui.json
         working-directory: gpui
         run: cargo run --locked -p neoserial-core --example gpui_manifest -- ../dist-release
       - uses: actions/upload-artifact@v4
@@ -188,6 +204,7 @@ jobs:
           python -B scripts/release/versions.py check-tags
           printf '%s\n\nGPUI %s\n' "$RELEASE_NOTES" "$GPUI_SHA" > notes.md
           if [[ "$MODE" == both ]]; then printf 'Tauri %s\n' "$GITHUB_SHA" >> notes.md; fi
+          printf '\n## GPUI 下载\n\n- 安装版 `NeoSerial-GPUI_%s_x64-setup.exe`\n- 免安装版 `NeoSerial-GPUI_%s_x64-portable.exe`\n' "$VERSION" "$VERSION" >> notes.md
           printf 'Tag `%s`\n\n' "$RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
           (cd dist-release && sha256sum *) >> "$GITHUB_STEP_SUMMARY"
       - name: Publish one complete release

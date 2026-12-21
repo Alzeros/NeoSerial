@@ -75,16 +75,21 @@ class ReleaseTests(unittest.TestCase):
         tag = tag_for(mode, version)
         dist = self.root / tag
         dist.mkdir()
-        exe = f"NeoSerial-GPUI_{version}_x64-portable.exe"
-        (dist / exe).write_bytes(b"gpui")
-        (dist / (exe + ".sig")).write_text("test-signature")
+        platforms = {}
+        for target, kind, suffix in [(WINDOWS, "portable_exe", "portable"),
+                                     (WINDOWS + "-nsis", "installer", "setup")]:
+            exe = f"NeoSerial-GPUI_{version}_x64-{suffix}.exe"
+            payload = kind.encode()
+            (dist / exe).write_bytes(payload)
+            (dist / (exe + ".sig")).write_text("test-" + kind)
+            platforms[target] = {
+                "url": f"https://github.com/{REPO}/releases/download/{tag}/{exe}",
+                "filename": exe, "kind": kind, "signature": "test-" + kind,
+                "sha256": hashlib.sha256(payload).hexdigest()
+            }
         save(dist / STABLE, {
             "version": version, "product": "neoserial-gpui", "channel": "gpui",
-            "platforms": {WINDOWS: {
-                "url": f"https://github.com/{REPO}/releases/download/{tag}/{exe}",
-                "filename": exe, "kind": "portable_exe", "signature": "test-signature",
-                "sha256": hashlib.sha256(b"gpui").hexdigest()
-            }}
+            "platforms": platforms,
         })
         if mode == "both":
             nsis = self.root / "src-tauri/target/release/bundle/nsis"
@@ -109,6 +114,10 @@ class ReleaseTests(unittest.TestCase):
         self.assertTrue((pilot / PREVIEW).exists())
         self.assertFalse((pilot / STABLE).exists())
         self.assertFalse((pilot / "latest.json").exists())
+        for key, kind in [(WINDOWS, "portable_exe"), (WINDOWS + "-nsis", "installer")]:
+            asset = load(pilot / PREVIEW)["platforms"][key]
+            self.assertEqual(asset["url"], "https://dl.neo.loc.cc/" + asset["filename"])
+            self.assertEqual((pilot / asset["filename"]).read_bytes(), kind.encode())
         mirror = self.stage("both", "0.4.0")
         self.assertEqual(load(self.feeds / PREVIEW)["version"], "0.4.0")
         self.assertEqual(load(self.feeds / STABLE)["version"], "0.4.0")
@@ -124,6 +133,25 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(load(self.feeds / STABLE)["version"], "0.4.1")
         with self.assertRaises(ValueError):
             self.stage("gpui", "0.3.15")
+
+    def test_installer_is_required_and_cannot_swap_with_portable(self):
+        version = "0.4.0"
+        dist = self.bundle("gpui", version)
+        original = load(dist / STABLE)
+        key = WINDOWS + "-nsis"
+        setup = original["platforms"][key]
+        for invalid in (None, original["platforms"][WINDOWS], {**setup, "kind": "portable_exe"},
+                        {**setup, "signature": "wrong"}, {**setup, "sha256": "0" * 64}):
+            platforms = {WINDOWS: original["platforms"][WINDOWS]}
+            if invalid:
+                platforms[key] = invalid
+            save(dist / STABLE, {**original, "platforms": platforms})
+            with self.assertRaises(ValueError):
+                check_bundle(dist, "gpui", version, REPO, dist.name)
+        save(dist / STABLE, original)
+        (dist / setup["filename"]).write_bytes(b"corrupt")
+        with self.assertRaises(ValueError):
+            check_bundle(dist, "gpui", version, REPO, dist.name)
 
     def test_reject_mixed_assets_wrong_tag_and_corruption(self):
         version = "0.4.0"
