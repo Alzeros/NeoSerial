@@ -20,6 +20,22 @@ const PROFILE_NAME: &str = if cfg!(feature = "gpui-release") {
 
 struct Fixture(PathBuf);
 
+#[test]
+fn packaged_binary_uses_windows_gui_subsystem() {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut exe = fs::File::open(env!("CARGO_BIN_EXE_neoserial-gpui")).unwrap();
+    // e_lfanew 指向 PE 签名，其后依次为 20 字节文件头与可选头。
+    let mut offset = [0; 4];
+    exe.seek(SeekFrom::Start(0x3c)).unwrap();
+    exe.read_exact(&mut offset).unwrap();
+    let pe = u32::from_le_bytes(offset) as u64;
+    exe.seek(SeekFrom::Start(pe + 4 + 20 + 68)).unwrap();
+    let mut subsystem = [0; 2];
+    exe.read_exact(&mut subsystem).unwrap();
+    let gui = cfg!(feature = "gpui-release") || !cfg!(debug_assertions);
+    assert_eq!(u16::from_le_bytes(subsystem), if gui { 2 } else { 3 });
+}
+
 impl Fixture {
     fn new(name: &str) -> Self {
         let nonce = std::time::SystemTime::now()
