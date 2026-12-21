@@ -6,6 +6,11 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+# Local builds keep the isolated development profile. Release packaging enables
+# this feature to use the independent GPUI product identity and update channel.
+gpui-release = []
+
 [dependencies]
 # 纯 Rust 业务核心引擎（零 Tauri / 零 WebView2 依赖）
 neoserial-core = { path = "../neoserial-core" }

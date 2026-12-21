@@ -313,7 +313,7 @@ impl AppHub {
                 serial_windows: HashMap::new(),
                 tray: None,
                 single_instance: None,
-                instance_id: crate::dev_profile::DEV_INSTANCE_ID.to_string(),
+                instance_id: crate::dev_profile::BUILD_INSTANCE_ID.to_string(),
                 system_notifications_enabled: false,
                 host_attached: false,
                 quit_requested: false,
@@ -604,7 +604,11 @@ impl AppHub {
             let rt = core.runtime.clone();
             rt.spawn_blocking(move || {
                 let env = crate::host::sysinfo::collect_environment_info(
-                    "gpui-dev",
+                    if instance_id == crate::dev_profile::GPUI_INSTANCE_ID {
+                        "gpui"
+                    } else {
+                        "gpui-dev"
+                    },
                     &instance_id,
                     tray_active,
                     displays,
@@ -726,7 +730,7 @@ impl AppHub {
             return;
         }
         if !self.core.policy.updates_enabled {
-            self.updater_state = UpdaterUiState::Error("开发隔离版默认禁用自动更新检查".into());
+            self.updater_state = UpdaterUiState::Error("当前构建未启用更新检查".into());
             cx.emit(HubNotification::UpdaterChanged);
             cx.notify();
             return;
@@ -808,7 +812,7 @@ impl AppHub {
             return;
         }
         if !self.core.policy.updates_enabled {
-            self.updater_state = UpdaterUiState::Error("开发隔离版禁止执行更新安装".into());
+            self.updater_state = UpdaterUiState::Error("当前构建未启用更新安装".into());
             cx.emit(HubNotification::UpdaterChanged);
             cx.notify();
             return;

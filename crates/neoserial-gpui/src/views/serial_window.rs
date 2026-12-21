@@ -44,6 +44,11 @@ use super::quick_commands::QuickCommands;
 use super::settings::{self, Target};
 use super::status_bar::{StatusBar, StatusBarEvent};
 
+#[cfg(not(feature = "gpui-release"))]
+use crate::dev_profile::DEV_PRODUCT_NAME as WINDOW_PRODUCT_NAME;
+#[cfg(feature = "gpui-release")]
+use crate::dev_profile::GPUI_PRODUCT_NAME as WINDOW_PRODUCT_NAME;
+
 /// 主界面上直接拨动的开关快照（用于 200ms 防抖差异回写与跨窗口防回声）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct OwnedToggles {
@@ -123,9 +128,9 @@ pub fn open_serial_window_for_port(label: String, target: McpOnlyConn, cx: &mut 
 fn open_serial_window_with_target(label: String, target: Option<McpOnlyConn>, cx: &mut App) {
     let mut titlebar = NeoTitleBar::title_bar_options();
     titlebar.title = Some(if label == "main" {
-        "NeoSerial GPUI Dev".into()
+        WINDOW_PRODUCT_NAME.into()
     } else {
-        format!("NeoSerial GPUI Dev ({label})").into()
+        format!("{WINDOW_PRODUCT_NAME} ({label})").into()
     });
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
@@ -1031,7 +1036,7 @@ impl Render for SerialWindow {
         let settings = &hub_ref.settings;
         let tray_installed = hub_ref.tray_installed();
         let current_ver = env!("CARGO_PKG_VERSION");
-        let update_notice = if self.window_label == "main" {
+        let update_notice = if hub_ref.core.policy.updates_enabled && self.window_label == "main" {
             neoserial_core::ui_logic::updater::notice_version(
                 &settings.updater,
                 current_ver,

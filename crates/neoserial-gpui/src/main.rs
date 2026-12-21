@@ -1,12 +1,4 @@
-//! NeoSerial GPUI Dev 宿主入口（默认启动串口主窗口；传入 `--spike` 启动 P03 压测工作台）。
-//!
-//! 隔离与原生宿主约束（P02 + R01）：
-//! - 严格先执行 `DevProfile::assemble_from_env()`，拒绝任何与正式版数据目录重叠/嵌套的配置并退出码 2（绝不先建目录或抢占互斥量）。
-//! - 独立单实例互斥量与命名管道（`neoserial-gpui-dev`），绝不与正式版 Tauri（`com.neoserial.app`）冲突；
-//!   同一开发数据目录二次启动时唤醒已有主实例并立即正常退出（exit 0）。
-//! - 默认关闭 MCP、自动更新与自动连接；支持后台常驻系统托盘、Windows 原生通知、
-//!   Vista+ 原生文件对话框与脱敏崩溃/诊断导出。
-
+//! GPUI 宿主。正式版只使用内置公钥和更新源，开发联调覆盖项仅在开发版编译。
 use std::sync::{Arc, Mutex};
 
 use gpui_kit::component::TitleBar;
@@ -15,43 +7,53 @@ use gpui_kit::{init as kit_init, open_window, AppContext as _};
 use neoserial_core::ui_logic::updater::{cleanup_stale_update_backup, UpdateChannelConfig};
 
 use neoserial_gpui::app_hub::AppHub;
-use neoserial_gpui::dev_profile::{DevProfile, DEV_APP_USER_MODEL_ID};
+use neoserial_gpui::dev_profile::{DevProfile, BUILD_INSTANCE_ID as PROFILE_LOG_LABEL};
 use neoserial_gpui::host::single_instance::{self, AcquireOutcome};
 use neoserial_gpui::spike::bridge::TokioBridge;
 use neoserial_gpui::spike::workbench::SpikeWorkbench;
 use neoserial_gpui::views::serial_window::open_serial_window;
 
 fn main() {
-    let mut dev = match DevProfile::assemble_from_env() {
-        Ok(dev) => dev,
+    let mut profile = match profile_from_environment() {
+        Ok(profile) => profile,
         Err(e) => {
-            eprintln!("[neoserial-gpui-dev] 开发配置构建失败:{e}");
+            eprintln!("[{PROFILE_LOG_LABEL}] 配置构建失败:{e}");
             std::process::exit(2);
         }
     };
-    if let Err(e) = std::fs::create_dir_all(&dev.data_dir) {
+    if let Err(e) = std::fs::create_dir_all(&profile.data_dir) {
         eprintln!(
-            "[neoserial-gpui-dev] 开发数据根创建失败({}):{e}",
-            dev.data_dir.display()
+            "[{PROFILE_LOG_LABEL}] 数据根创建失败({}):{e}",
+            profile.data_dir.display()
         );
         std::process::exit(2);
     }
+    #[cfg(not(feature = "gpui-release"))]
     match std::env::var("NEOSERIAL_GPUI_DEV_MCP").as_deref() {
         Ok("0") => {}
-        Ok("1") => {
-            dev = dev.with_isolated_mcp_test();
-        }
-        _ => {
-            dev = dev.with_dev_mcp();
-        }
+        Ok("1") => profile = profile.with_isolated_mcp_test(),
+        _ => profile = profile.with_dev_mcp(),
+    }
+    #[cfg(feature = "gpui-release")]
+    if matches!(std::env::var("NEOSERIAL_GPUI_MCP").as_deref(), Ok("0")) {
+        profile.mcp_enabled = false;
+        profile.registry_custom_path = false;
     }
 
+    #[cfg(feature = "gpui-release")]
+    let updater_override = {
+        let cfg = UpdateChannelConfig::default_gpui();
+        profile.updates_enabled =
+            neoserial_core::ui_logic::updater::MinisignPublicKey::parse(&cfg.pubkey).is_ok();
+        Some(cfg)
+    };
+    #[cfg(not(feature = "gpui-release"))]
     let updater_override = match (
         std::env::var("NEOSERIAL_GPUI_DEV_UPDATE_URL").ok(),
         std::env::var("NEOSERIAL_GPUI_DEV_UPDATE_PUBKEY").ok(),
     ) {
         (Some(url), Some(pubkey)) if !url.trim().is_empty() && !pubkey.trim().is_empty() => {
-            dev = dev.with_isolated_updater_test();
+            profile = profile.with_isolated_updater_test();
             Some(UpdateChannelConfig::for_local_test(url, pubkey))
         }
         _ => None,
@@ -62,42 +64,42 @@ fn main() {
     }
 
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
-    let spike_mode = raw_args.iter().any(|a| a == "--spike");
+    let spike_mode = !profile.is_release && raw_args.iter().any(|a| a == "--spike");
     let instance_scope = if spike_mode {
         "neoserial-gpui-spike"
     } else {
-        dev.instance_id
+        profile.instance_id
     };
 
     let (single_guard, wake_rx) =
-        match single_instance::acquire(instance_scope, &dev.data_dir, raw_args) {
+        match single_instance::acquire(instance_scope, &profile.data_dir, raw_args) {
             Ok(AcquireOutcome::Primary { guard, rx }) => (Some(guard), Some(rx)),
             Ok(AcquireOutcome::SecondaryNotified { woken }) => {
                 println!(
-                    "[neoserial-gpui-dev] secondary instance notified primary (woken={woken})"
+                    "[{PROFILE_LOG_LABEL}] secondary instance notified primary (woken={woken})"
                 );
                 std::process::exit(0);
             }
             Err(e) => {
-                eprintln!("[neoserial-gpui-dev] 单实例初始化失败，降级继续运行: {e}");
+                eprintln!("[{PROFILE_LOG_LABEL}] 单实例初始化失败，降级继续运行: {e}");
                 (None, None)
             }
         };
 
     println!(
-        "[neoserial-gpui-dev] instance={} data_dir={}",
+        "[{PROFILE_LOG_LABEL}] instance={} data_dir={}",
         instance_scope,
-        dev.data_dir.display()
+        profile.data_dir.display()
     );
 
-    let storage_paths = dev.storage_paths();
-    let core_policy = dev.core_policy();
+    let storage_paths = profile.storage_paths();
+    let core_policy = profile.core_policy();
 
     let spike_bridge = if spike_mode {
         match TokioBridge::start() {
             Ok(b) => Some(Arc::new(Mutex::new(b))),
             Err(e) => {
-                eprintln!("[neoserial-gpui-dev] {e}");
+                eprintln!("[{PROFILE_LOG_LABEL}] {e}");
                 std::process::exit(2);
             }
         }
@@ -105,7 +107,7 @@ fn main() {
         None
     };
     let spike_bridge_for_ui = spike_bridge.clone();
-    let mcp_reg_display = dev.data_dir.join("mcp-registry.dev.json");
+    let mcp_reg_display = storage_paths.mcp_registry.clone().unwrap_or_default();
 
     gpui_kit::application()
         .with_assets(neoserial_gpui::components::neo_ui::NeoAppAssets)
@@ -113,12 +115,12 @@ fn main() {
         .run(move |cx| {
             kit_init(cx);
             gpui_kit::component::set_locale("zh-CN");
-            cx.set_app_identity(DEV_APP_USER_MODEL_ID, "NeoSerial GPUI Dev");
+            cx.set_app_identity(profile.app_user_model_id, profile.product_name);
 
             let hub = match AppHub::bootstrap(storage_paths, core_policy, cx) {
                 Ok(h) => h,
                 Err(e) => {
-                    eprintln!("[neoserial-gpui-dev] AppHub 初始化失败: {e}");
+                    eprintln!("[{PROFILE_LOG_LABEL}] AppHub 初始化失败: {e}");
                     std::process::exit(2);
                 }
             };
@@ -151,11 +153,11 @@ fn main() {
                     .and_then(|s| s.port)
                 {
                     Some(port) => println!(
-                        "[neoserial-gpui-dev] MCP http://127.0.0.1:{port}/mcp (registry={})",
+                        "[{PROFILE_LOG_LABEL}] MCP http://127.0.0.1:{port}/mcp (registry={})",
                         mcp_reg_display.display()
                     ),
                     None => {
-                        eprintln!("[neoserial-gpui-dev] MCP 未启动，请检查自动启动设置与端口绑定")
+                        eprintln!("[{PROFILE_LOG_LABEL}] MCP 未启动，请检查自动启动设置与端口绑定")
                     }
                 }
             }
@@ -183,7 +185,7 @@ fn main() {
             if let Some(bridge) = spike_bridge_for_ui {
                 hub.read(cx).register_window("spike");
                 let mut titlebar = TitleBar::title_bar_options();
-                titlebar.title = Some("NeoSerial GPUI Dev (P03 Spike)".into());
+                titlebar.title = Some(format!("{} (P03 Spike)", profile.product_name).into());
                 let options = WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                         None,
@@ -208,4 +210,14 @@ fn main() {
             guard.shutdown();
         };
     }
+}
+
+#[cfg(feature = "gpui-release")]
+fn profile_from_environment() -> Result<DevProfile, String> {
+    DevProfile::assemble_release_from_env()
+}
+
+#[cfg(not(feature = "gpui-release"))]
+fn profile_from_environment() -> Result<DevProfile, String> {
+    DevProfile::assemble_from_env()
 }

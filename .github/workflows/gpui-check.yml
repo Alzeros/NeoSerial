@@ -48,6 +48,9 @@ jobs:
       - name: Check lints
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+      - name: Check packaged GPUI lints
+        run: cargo clippy -p neoserial-gpui --features gpui-release --all-targets --locked -- -D warnings
+
       - name: Test core library and integration suites
         run: cargo test -p neoserial-core --lib --tests --locked -j 1
 
@@ -63,5 +66,8 @@ jobs:
           --test review_scenarios
           --locked -j 1
 
+      - name: Test packaged identity and startup isolation
+        run: cargo test -p neoserial-gpui --features gpui-release --lib --test startup --locked -j 1
+
       - name: Build GPUI release binary
-        run: cargo build -p neoserial-gpui --release --locked -j 1
+        run: cargo build -p neoserial-gpui --features gpui-release --release --locked -j 1

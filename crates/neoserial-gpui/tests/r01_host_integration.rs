@@ -152,9 +152,17 @@ fn real_binary_single_instance_restores_minimized_window_without_event_log() {
         Command::new(env!("CARGO_BIN_EXE_neoserial-gpui"))
             .env("APPDATA", &roaming)
             .env("LOCALAPPDATA", &local)
-            .env("NEOSERIAL_GPUI_DEV_DATA", &dev_data)
+            .env(
+                if cfg!(feature = "gpui-release") {
+                    "NEOSERIAL_GPUI_DATA"
+                } else {
+                    "NEOSERIAL_GPUI_DEV_DATA"
+                },
+                &dev_data,
+            )
             .env_remove("NEOSERIAL_DATA_DIR")
             .env("NEOSERIAL_GPUI_DEV_MCP", "0")
+            .env("NEOSERIAL_GPUI_MCP", "0")
             .creation_flags(0x0800_0000)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -198,9 +206,17 @@ fn real_binary_single_instance_restores_minimized_window_without_event_log() {
         .arg("--r01-wake-test")
         .env("APPDATA", &roaming)
         .env("LOCALAPPDATA", &local)
-        .env("NEOSERIAL_GPUI_DEV_DATA", &dev_data)
+        .env(
+            if cfg!(feature = "gpui-release") {
+                "NEOSERIAL_GPUI_DATA"
+            } else {
+                "NEOSERIAL_GPUI_DEV_DATA"
+            },
+            &dev_data,
+        )
         .env_remove("NEOSERIAL_DATA_DIR")
         .env("NEOSERIAL_GPUI_DEV_MCP", "0")
+        .env("NEOSERIAL_GPUI_MCP", "0")
         .creation_flags(0x0800_0000)
         .output()
         .expect("应能启动二次实例");
@@ -405,7 +421,7 @@ fn updater_channel_isolation_minisign_and_portable_rollback_e2e() {
     sig_raw.extend_from_slice(b"ED");
     sig_raw.extend_from_slice(&key_id);
     sig_raw.extend_from_slice(sig.as_ref());
-    let trusted = "timestamp:1766160000\tfile:neoserial-gpui-0.2.0.exe";
+    let trusted = "timestamp:1766160000\tfile:NeoSerial-GPUI_0.2.0_x64-portable.exe";
     let mut global_msg = Vec::new();
     global_msg.extend_from_slice(sig.as_ref());
     global_msg.extend_from_slice(trusted.as_bytes());
@@ -434,7 +450,7 @@ fn updater_channel_isolation_minisign_and_portable_rollback_e2e() {
             "notes": "R01 verification release",
             "platforms": {
                 target.clone(): {
-                    "url": format!("http://127.0.0.1:{port}/bin/neoserial-gpui-0.2.0.exe"),
+                    "url": format!("http://127.0.0.1:{port}/bin/NeoSerial-GPUI_0.2.0_x64-portable.exe"),
                     "signature": sig_b64,
                     "sha256": sha,
                     "kind": "portable_exe"
@@ -466,7 +482,7 @@ fn updater_channel_isolation_minisign_and_portable_rollback_e2e() {
                 }),
             )
             .route(
-                "/bin/neoserial-gpui-0.2.0.exe",
+                "/bin/NeoSerial-GPUI_0.2.0_x64-portable.exe",
                 get(move || {
                     let b = good_bytes.clone();
                     async move { b }

@@ -1647,8 +1647,7 @@ impl SettingsDialog {
                     } else if endpoint.is_some() {
                         "服务运行中 · Streamable HTTP · 仅本机".into()
                     } else if !mcp_policy_enabled {
-                        "当前运行策略已禁用 MCP 服务（如启动时设置了 NEOSERIAL_GPUI_DEV_MCP=0）。"
-                            .into()
+                        "当前运行策略已禁用 MCP 服务。".into()
                     } else if !mcp_auto_start {
                         "服务未运行。回到扩展列表打开「MCP 服务」并保存后，重启应用，再刷新状态。"
                             .into()

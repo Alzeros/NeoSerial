@@ -33,8 +33,14 @@ pub const GPUI_PRODUCT: &str = "neoserial-gpui";
 
 /// GPUI 独立默认更新清单地址（绝不复用 Tauri 的 `latest.json`）。
 pub const DEFAULT_GPUI_ENDPOINTS: &[&str] = &[
-    "https://github.com/Alzeros/NeoSerial/releases/latest/download/latest-gpui.json",
+    "https://raw.githubusercontent.com/Alzeros/NeoSerial/gpui-updates/latest-gpui.json",
     "https://dl.neo.loc.cc/latest-gpui.json",
+];
+
+/// 预发布通道单独推进。转正时由发布流程同步写入稳定版清单。
+pub const PREVIEW_GPUI_ENDPOINTS: &[&str] = &[
+    "https://raw.githubusercontent.com/Alzeros/NeoSerial/gpui-updates/latest-gpui-preview.json",
+    "https://dl.neo.loc.cc/latest-gpui-preview.json",
 ];
 
 /// 单次更新包最大允许大小（256 MiB），防止恶意或损坏响应耗尽磁盘。
@@ -167,7 +173,6 @@ pub struct GpuiUpdateAsset {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GpuiUpdateManifest {
     pub channel: String,
-    #[serde(default)]
     pub product: String,
     pub version: String,
     #[serde(default)]
@@ -214,27 +219,17 @@ pub struct UpdateChannelConfig {
 impl UpdateChannelConfig {
     /// 从编译期默认值构造正式 GPUI 通道配置（pubkey 需在发布构建期注入 `NEOSERIAL_GPUI_UPDATE_PUBKEY`）。
     pub fn default_gpui() -> Self {
-        let endpoints = option_env!("NEOSERIAL_GPUI_UPDATE_ENDPOINTS")
-            .map(|raw| {
-                raw.split(',')
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string)
-                    .collect::<Vec<_>>()
-            })
-            .filter(|list| !list.is_empty())
-            .unwrap_or_else(|| {
-                DEFAULT_GPUI_ENDPOINTS
-                    .iter()
-                    .map(|s| (*s).to_string())
-                    .collect()
-            });
+        let endpoints = if env!("CARGO_PKG_VERSION_PRE").is_empty() {
+            DEFAULT_GPUI_ENDPOINTS
+        } else {
+            PREVIEW_GPUI_ENDPOINTS
+        };
         let pubkey = option_env!("NEOSERIAL_GPUI_UPDATE_PUBKEY")
             .unwrap_or("")
             .trim()
             .to_string();
         Self {
-            endpoints,
+            endpoints: endpoints.iter().map(|url| (*url).to_owned()).collect(),
             pubkey,
             target_key: current_target_key(),
             allow_loopback_http: false,
@@ -336,9 +331,7 @@ pub fn validate_manifest_and_select_asset(
             manifest.channel
         ));
     }
-    if !manifest.product.trim().is_empty()
-        && !manifest.product.trim().eq_ignore_ascii_case(GPUI_PRODUCT)
-    {
+    if manifest.product != GPUI_PRODUCT {
         return Err(format!(
             "更新清单产品标识不匹配：期望 \"{GPUI_PRODUCT}\"，实际 \"{}\"",
             manifest.product
@@ -347,7 +340,10 @@ pub fn validate_manifest_and_select_asset(
 
     let current = parse_semver(current_version)?;
     let remote = parse_semver(&manifest.version)?;
-    if remote <= current {
+    if !remote.build.is_empty() || !current.build.is_empty() {
+        return Err("更新版本不支持构建元数据".into());
+    }
+    if remote <= current || (current.pre.is_empty() && !remote.pre.is_empty()) {
         return Ok(None);
     }
 
@@ -373,6 +369,14 @@ pub fn validate_manifest_and_select_asset(
         .ok_or_else(|| "无法从更新清单推导下载文件名".to_string())?;
     let filename = validate_asset_filename(derived_name)?;
 
+    // 两条线均有 Windows exe。文件名、版本、分发方式与签名注释必须对应同一个文件。
+    let expected = format!("NeoSerial-GPUI_{remote}_x64-portable.exe");
+    if asset.kind != UpdateAssetKind::PortableExe
+        || filename != expected
+        || download_url.path_segments().and_then(|mut s| s.next_back()) != Some(expected.as_str())
+    {
+        return Err("GPUI 更新包类型、版本或文件名不匹配".into());
+    }
     if asset.signature.trim().is_empty() {
         return Err("更新清单缺少 Minisign 签名，已拒绝".into());
     }
@@ -560,6 +564,17 @@ impl MinisignSignature {
             global_signature,
         })
     }
+}
+
+/// 清单本身可由镜像改写，签名中的文件名必须与当前待安装版本相符。
+pub fn check_signed_filename(comment: &str, filename: &str) -> Result<(), String> {
+    let mut fields = comment
+        .split('\t')
+        .filter_map(|part| part.strip_prefix("file:"));
+    if fields.next() != Some(filename) || fields.next().is_some() {
+        return Err("签名中的文件名与 GPUI 更新包不一致".to_string());
+    }
+    Ok(())
 }
 
 /// 使用 Minisign 公钥完整校验更新包字节的密码学签名（含 Key ID、内容签名与 trusted comment 全局签名）。
@@ -901,6 +916,10 @@ where
             }
         };
 
+    if let Err(err) = check_signed_filename(&trusted_comment, &safe_name) {
+        let _ = fs::remove_file(&part_path);
+        return Err(err);
+    }
     if final_path.exists() {
         let _ = fs::remove_file(&final_path);
     }
@@ -1180,7 +1199,7 @@ mod tests {
         platforms.insert(
             "windows-x86_64".into(),
             GpuiUpdateAsset {
-                url: "https://dl.neo.loc.cc/gpui/neoserial-gpui-0.2.0.exe".into(),
+                url: "https://dl.neo.loc.cc/gpui/NeoSerial-GPUI_0.2.0_x64-portable.exe".into(),
                 signature: "dummy-sig".into(),
                 sha256: None,
                 filename: None,
@@ -1202,6 +1221,23 @@ mod tests {
 
         manifest.channel = "gpui".into();
         manifest.product = "neoserial-gpui".into();
+        let select = |m: &GpuiUpdateManifest, current: &str| {
+            validate_manifest_and_select_asset(m, current, "windows-x86_64", false)
+        };
+        let mut invalid = manifest.clone();
+        invalid.product.clear();
+        assert!(select(&invalid, "0.1.0").is_err());
+        invalid = manifest.clone();
+        invalid.platforms.get_mut("windows-x86_64").unwrap().url =
+            "https://dl.neo.loc.cc/NeoSerial_0.2.0_x64-setup.exe".into();
+        assert!(select(&invalid, "0.1.0").is_err());
+        invalid = manifest.clone();
+        invalid.version = "0.2.0-beta.1".into();
+        assert!(select(&invalid, "0.1.0").unwrap().is_none());
+        assert!(select(&invalid, "0.2.0-beta.0").is_err()); // 文件名仍为正式版
+        assert!(select(&manifest, "0.2.0-rc.1").unwrap().is_some());
+        assert!(check_signed_filename("timestamp:1\tfile:old.exe", "new.exe").is_err());
+        assert!(check_signed_filename("file:a.exe\tfile:b.exe", "a.exe").is_err());
         // 同版本与降级返回 None
         assert_eq!(
             validate_manifest_and_select_asset(&manifest, "0.2.0", "windows-x86_64", false)
@@ -1218,7 +1254,7 @@ mod tests {
             validate_manifest_and_select_asset(&manifest, "0.1.0", "windows-x86_64", false)
                 .unwrap()
                 .expect("应返回可用升级");
-        assert_eq!(resolved.filename, "neoserial-gpui-0.2.0.exe");
+        assert_eq!(resolved.filename, "NeoSerial-GPUI_0.2.0_x64-portable.exe");
         assert_eq!(resolved.version, "0.2.0");
 
         // 路径穿越与 Tauri 后缀必须被拒绝
@@ -1285,7 +1321,7 @@ mod tests {
             [0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88],
             &payload,
             true,
-            "timestamp:1760000001\tfile:neoserial-gpui-0.2.0.exe",
+            "timestamp:1760000001\tfile:NeoSerial-GPUI_0.2.0_x64-portable.exe",
         );
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1300,7 +1336,7 @@ mod tests {
             "pub_date": "2026-12-20T00:00:00Z",
             "platforms": {
                 target.clone(): {
-                    "url": format!("http://127.0.0.1:{port}/download/neoserial-gpui-0.2.0.exe"),
+                    "url": format!("http://127.0.0.1:{port}/download/NeoSerial-GPUI_0.2.0_x64-portable.exe"),
                     "signature": signature,
                     "sha256": payload_sha,
                     "kind": "portable_exe"
@@ -1310,11 +1346,11 @@ mod tests {
         let tampered_manifest = json!({
             "channel": "gpui",
             "product": "neoserial-gpui",
-            "version": "0.2.0",
+            "version": "0.2.1",
             "notes": "tampered",
             "platforms": {
                 target.clone(): {
-                    "url": format!("http://127.0.0.1:{port}/download/tampered.exe"),
+                    "url": format!("http://127.0.0.1:{port}/download/NeoSerial-GPUI_0.2.1_x64-portable.exe"),
                     "signature": signature,
                     "kind": "portable_exe"
                 }
@@ -1341,14 +1377,14 @@ mod tests {
                 }),
             )
             .route(
-                "/download/neoserial-gpui-0.2.0.exe",
+                "/download/NeoSerial-GPUI_0.2.0_x64-portable.exe",
                 get(move || {
                     let b = payload_good.clone();
                     async move { b }
                 }),
             )
             .route(
-                "/download/tampered.exe",
+                "/download/NeoSerial-GPUI_0.2.1_x64-portable.exe",
                 get(move || {
                     let b = payload_bad.clone();
                     async move { b }
@@ -1384,7 +1420,7 @@ mod tests {
         assert_eq!(fs::read(&verified.path).unwrap(), payload);
         assert!(verified
             .trusted_comment
-            .contains("neoserial-gpui-0.2.0.exe"));
+            .contains("NeoSerial-GPUI_0.2.0_x64-portable.exe"));
 
         // 2. 篡改二进制链路：签名校验失败且不残留 .part / .exe
         let bad_cfg = UpdateChannelConfig::for_local_test(
@@ -1396,8 +1432,12 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.contains("签名校验失败"), "实际错误: {err}");
-        assert!(!staging.join("tampered.exe").exists());
-        assert!(!staging.join("tampered.exe.part").exists());
+        assert!(!staging
+            .join("NeoSerial-GPUI_0.2.1_x64-portable.exe")
+            .exists());
+        assert!(!staging
+            .join("NeoSerial-GPUI_0.2.1_x64-portable.exe.part")
+            .exists());
 
         server.abort();
         let _ = fs::remove_dir_all(&staging);

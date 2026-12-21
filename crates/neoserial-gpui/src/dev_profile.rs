@@ -1,11 +1,5 @@
-//! P02 开发版配置与实例隔离。
-//!
-//! 开发版(NeoSerial GPUI Dev)与正式版(Tauri NeoSerial)必须:
-//! - 数据根目录不同(默认 `%LOCALAPPDATA%\neoserial-gpui-dev`,可显式指定)
-//! - MCP 服务/正式注册文件读写关闭(P 阶段禁用)
-//! - 自动更新关闭
-//! - 自动连接关闭(不碰真实串口)
-//! - 单实例标识不同(不与正式版互相唤醒)
+//! GPUI 开发版与发布版使用不同的配置根、MCP 注册表和单实例标识。
+//! 两种构建都必须保护 Tauri 数据。GPUI 便携标记只启用同级 data-gpui。
 //!
 //! 正式根保护覆盖旧版 `src-tauri/src/config/mod.rs` 的全部数据目录来源:
 //! Roaming 配置根(`%APPDATA%\neoserial`)、Local 缓存根(`%LOCALAPPDATA%\neoserial`)、
@@ -32,27 +26,34 @@ pub const DEV_INSTANCE_ID: &str = "neoserial-gpui-dev";
 /// 开发版 Windows Toast 通知 AUMID（与正式版 `com.neoserial.app` 严格隔离）。
 pub const DEV_APP_USER_MODEL_ID: &str = "com.neoserial.gpui.dev";
 
-/// 开发配置。
-///
-/// P02 只承载静态开关与路径;随后续任务逐步承载更多开发态(回放目录、
-/// 测量特性开关等)。
+/// GPUI 发布版的独立宿主标识。
+pub const GPUI_INSTANCE_ID: &str = "neoserial-gpui";
+pub const GPUI_APP_USER_MODEL_ID: &str = "com.neoserial.gpui";
+pub const GPUI_PRODUCT_NAME: &str = "NeoSerial GPUI";
+pub const GPUI_DATA_DIR_NAME: &str = "neoserial-gpui";
+pub const DEV_PRODUCT_NAME: &str = "NeoSerial GPUI Dev";
+
+pub const BUILD_INSTANCE_ID: &str = if cfg!(feature = "gpui-release") {
+    GPUI_INSTANCE_ID
+} else {
+    DEV_INSTANCE_ID
+};
+
+pub const GPUI_PORTABLE_MARKER: &str = "neoserial-gpui.portable";
+const GPUI_PORTABLE_DIR: &str = "data-gpui";
+
+/// 经校验的运行配置，开发版保留联调入口，发布版使用编译时更新公钥。
 #[derive(Debug, Clone)]
 pub struct DevProfile {
-    /// 开发数据根(绝对路径)。
     pub data_dir: PathBuf,
-    /// 单实例标识。
     pub instance_id: &'static str,
-    /// 默认禁用 MCP，联调时也只允许使用开发目录中的注册文件。
+    pub app_user_model_id: &'static str,
+    pub product_name: &'static str,
+    pub is_release: bool,
     pub mcp_enabled: bool,
-    /// 隔离联调默认使用临时回环端口；宿主日常运行时可改为使用配置端口（默认 34594）。
     pub mcp_ephemeral_port: bool,
-    /// 自动更新。开发版恒 false。
     pub updates_enabled: bool,
-    /// 自动连接真实串口。P 阶段恒 false。
     pub auto_connect_enabled: bool,
-    /// 是否使用自定义 MCP 注册路径(正式注册文件为
-    /// `%APPDATA%\neoserial\mcp-registry.json`,固定不随数据目录)。
-    /// P 阶段恒 false:完全不触碰注册文件。
     pub registry_custom_path: bool,
 }
 
@@ -116,41 +117,70 @@ fn clean_env(value: Option<&str>) -> Option<PathBuf> {
 impl DevProfile {
     /// 显式路径和默认路径共用校验。所有检查在 main 创建目录前完成。
     pub fn new_checked(root: &str, formal_roots: &[String]) -> Result<Self, String> {
-        Self::checked(
+        Self::checked_with_mode(
             PathBuf::from(root.trim()),
             formal_roots.iter().map(Path::new),
+            false,
         )
     }
 
-    fn checked<'a>(
+    /// 校验发布版数据根，不创建目录。
+    pub fn new_release_checked(root: &str, formal_roots: &[String]) -> Result<Self, String> {
+        Self::checked_with_mode(
+            PathBuf::from(root.trim()),
+            formal_roots.iter().map(Path::new),
+            true,
+        )
+    }
+
+    fn checked_with_mode<'a>(
         root: PathBuf,
         formal_roots: impl Iterator<Item = &'a Path>,
+        is_release: bool,
     ) -> Result<Self, String> {
         if !root.is_absolute() {
-            return Err(format!("开发数据根必须是绝对路径: {}", root.display()));
+            return Err(format!("GPUI 数据根必须是绝对路径: {}", root.display()));
         }
         let path = absolute_path(&root)?;
-        let name = path.file_name().ok_or("开发数据根必须是完整目录")?;
+        let name = path.file_name().ok_or("GPUI 数据根必须是完整目录")?;
         if name.eq_ignore_ascii_case(FORMAL_DATA_DIR_NAME) {
-            return Err(format!("开发数据根目录名与正式版冲突: {}", path.display()));
+            return Err(format!("GPUI 数据根目录名与正式版冲突: {}", path.display()));
         }
-        check_isolation(&path, formal_roots)?;
-        Ok(Self::from_validated_root(path))
+        check_isolation_with_mode(&path, formal_roots, is_release)?;
+        Ok(Self::from_validated_root(path, is_release))
     }
 
     pub fn validate_against_formal(path: &Path, formal_roots: &[String]) -> Result<(), String> {
         check_isolation(&absolute_path(path)?, formal_roots.iter().map(Path::new))
     }
 
-    fn from_validated_root(root: PathBuf) -> Self {
-        Self {
-            data_dir: root,
-            instance_id: DEV_INSTANCE_ID,
-            mcp_enabled: false,
-            mcp_ephemeral_port: true,
-            updates_enabled: false,
-            auto_connect_enabled: false,
-            registry_custom_path: false,
+    fn from_validated_root(root: PathBuf, is_release: bool) -> Self {
+        if is_release {
+            Self {
+                data_dir: root,
+                instance_id: GPUI_INSTANCE_ID,
+                app_user_model_id: GPUI_APP_USER_MODEL_ID,
+                product_name: GPUI_PRODUCT_NAME,
+                is_release: true,
+                mcp_enabled: true,
+                mcp_ephemeral_port: false,
+                updates_enabled: true,
+                auto_connect_enabled: true,
+                registry_custom_path: true,
+            }
+        } else {
+            Self {
+                data_dir: root,
+                instance_id: DEV_INSTANCE_ID,
+                app_user_model_id: DEV_APP_USER_MODEL_ID,
+                product_name: DEV_PRODUCT_NAME,
+                is_release: false,
+                mcp_enabled: false,
+                mcp_ephemeral_port: true,
+                updates_enabled: false,
+                auto_connect_enabled: false,
+                registry_custom_path: false,
+            }
         }
     }
 
@@ -160,7 +190,17 @@ impl DevProfile {
         formal_roots: &FormalRoots,
     ) -> Result<Self, String> {
         let local = clean_env(Some(local_appdata)).ok_or("LOCALAPPDATA 为空，请显式指定开发根")?;
-        Self::checked(local.join("neoserial-gpui-dev"), formal_roots.iter())
+        Self::checked_with_mode(local.join("neoserial-gpui-dev"), formal_roots.iter(), false)
+    }
+
+    /// 发布版默认使用 LocalAppData 下的独立目录。
+    pub fn resolve_release_root(
+        local_appdata: &str,
+        formal_roots: &FormalRoots,
+    ) -> Result<Self, String> {
+        let local =
+            clean_env(Some(local_appdata)).ok_or("LOCALAPPDATA 为空，请显式指定正式 GPUI 根")?;
+        Self::checked_with_mode(local.join(GPUI_DATA_DIR_NAME), formal_roots.iter(), true)
     }
 
     pub fn resolve_default_root_with_override(
@@ -169,24 +209,40 @@ impl DevProfile {
         formal_roots: &FormalRoots,
     ) -> Result<Self, String> {
         match clean_env(explicit.as_deref()) {
-            Some(path) => Self::checked(path, formal_roots.iter()),
+            Some(path) => Self::checked_with_mode(path, formal_roots.iter(), false),
             None => Self::resolve_default_root(&local_appdata, formal_roots),
+        }
+    }
+
+    pub fn resolve_release_root_with_override(
+        explicit: Option<String>,
+        local_appdata: String,
+        formal_roots: &FormalRoots,
+    ) -> Result<Self, String> {
+        match clean_env(explicit.as_deref()) {
+            Some(path) => Self::checked_with_mode(path, formal_roots.iter(), true),
+            None => Self::resolve_release_root(&local_appdata, formal_roots),
         }
     }
 
     /// 导出给 `neoserial-core` 的隔离目录配置：
     /// - 配置与缓存全部落在已校验的 `self.data_dir` 内；
-    /// - `mcp_registry` 恒为 `None`（除非后续显式启用测试自定义注册路径），绝不碰正式注册文件。
+    /// - MCP 注册表只写入当前配置根。
     pub fn storage_paths(&self) -> neoserial_core::StoragePaths {
         let base = neoserial_core::StoragePaths::isolated(self.data_dir.clone());
         if self.registry_custom_path {
-            base.with_mcp_registry(Some(self.data_dir.join("mcp-registry.dev.json")))
+            let filename = if self.is_release {
+                "mcp-registry.json"
+            } else {
+                "mcp-registry.dev.json"
+            };
+            base.with_mcp_registry(Some(self.data_dir.join(filename)))
         } else {
             base
         }
     }
 
-    /// 导出给 `neoserial-core` 的开发隔离运行策略（默认关闭 MCP / 更新 / 自动连接）。
+    /// 导出给 `neoserial-core` 的宿主运行策略。
     pub fn core_policy(&self) -> neoserial_core::CorePolicy {
         neoserial_core::CorePolicy {
             mcp_enabled: self.mcp_enabled,
@@ -220,25 +276,63 @@ impl DevProfile {
         self
     }
 
-    /// 唯一读取启动环境的位置。便携标记只检查 exe 所在位置和候选目录相关路径。
     pub fn assemble_from_env() -> Result<Self, String> {
+        Self::assemble(false)
+    }
+
+    pub fn assemble_release_from_env() -> Result<Self, String> {
+        Self::assemble(true)
+    }
+
+    fn assemble(release: bool) -> Result<Self, String> {
         let local = std::env::var("LOCALAPPDATA").unwrap_or_default();
-        let mut formal_roots = FormalRoots::discover(
+        let mut protected = FormalRoots::discover(
             std::env::var("APPDATA").ok(),
             Some(local.clone()),
             std::env::var("NEOSERIAL_DATA_DIR").ok(),
         );
         let exe = std::env::current_exe().map_err(|e| format!("无法确定程序位置: {e}"))?;
-        if let Some(dir) = exe.parent() {
-            if has_portable_marker(dir)? {
-                formal_roots.add(dir.join("data"));
-            }
+        let dir = exe.parent().ok_or("无法确定程序目录")?;
+        if has_portable_marker(dir)? {
+            protected.add(dir.join("data"));
         }
-        Self::resolve_default_root_with_override(
-            std::env::var("NEOSERIAL_GPUI_DEV_DATA").ok(),
-            local,
-            &formal_roots,
-        )
+        let (own_var, other_var, other_default) = if release {
+            (
+                "NEOSERIAL_GPUI_DATA",
+                "NEOSERIAL_GPUI_DEV_DATA",
+                DEV_INSTANCE_ID,
+            )
+        } else {
+            (
+                "NEOSERIAL_GPUI_DEV_DATA",
+                "NEOSERIAL_GPUI_DATA",
+                GPUI_DATA_DIR_NAME,
+            )
+        };
+        if let Some(base) = clean_env(Some(&local)) {
+            protected.add(base.join(other_default));
+        }
+        if let Some(other) = clean_env(std::env::var(other_var).ok().as_deref()) {
+            protected.add(other);
+        }
+        let explicit = std::env::var(own_var).ok();
+        if release {
+            Self::resolve_release_at(dir, explicit, local, &protected)
+        } else {
+            Self::resolve_default_root_with_override(explicit, local, &protected)
+        }
+    }
+
+    fn resolve_release_at(
+        dir: &Path,
+        explicit: Option<String>,
+        local: String,
+        protected: &FormalRoots,
+    ) -> Result<Self, String> {
+        if clean_env(explicit.as_deref()).is_none() && has_gpui_marker(dir)? {
+            return Self::checked_with_mode(dir.join(GPUI_PORTABLE_DIR), protected.iter(), true);
+        }
+        Self::resolve_release_root_with_override(explicit, local, protected)
     }
 }
 
@@ -254,16 +348,33 @@ fn has_portable_marker(dir: &Path) -> Result<bool, String> {
         .map_err(|e| format!("无法检查便携标记 {}: {e}", dir.display()))
 }
 
-fn check_portable_tree(path: &Path) -> Result<(), String> {
+fn has_gpui_marker(dir: &Path) -> Result<bool, String> {
+    dir.join(GPUI_PORTABLE_MARKER)
+        .try_exists()
+        .map_err(|e| format!("无法检查 GPUI 便携标记 {}: {e}", dir.display()))
+}
+
+fn check_portable_tree(path: &Path, release: bool) -> Result<(), String> {
     // 候选本身为便携程序目录，或位于该目录下的 data 子树中。
     // 允许同级的 data-dev 等独立目录，不扫描磁盘上的其他安装。
-    if has_portable_marker(path)? {
+    if has_portable_marker(path)? || has_gpui_marker(path)? {
         return Err(format!(
-            "开发数据根包含正式便携版数据目录: {}",
+            "GPUI 数据根包含正式便携版数据目录: {}",
             path.display()
         ));
     }
     for ancestor in path.ancestors() {
+        if !release
+            && ancestor
+                .file_name()
+                .is_some_and(|n| n.eq_ignore_ascii_case(GPUI_PORTABLE_DIR))
+        {
+            if let Some(parent) = ancestor.parent() {
+                if has_gpui_marker(parent)? {
+                    return Err("开发版不能使用 GPUI 正式便携目录".into());
+                }
+            }
+        }
         if ancestor
             .file_name()
             .is_some_and(|name| name.eq_ignore_ascii_case("data"))
@@ -271,7 +382,7 @@ fn check_portable_tree(path: &Path) -> Result<(), String> {
             if let Some(parent) = ancestor.parent() {
                 if has_portable_marker(parent)? {
                     return Err(format!(
-                        "开发数据根位于正式便携版数据目录: {}",
+                        "GPUI 数据根位于正式便携版数据目录: {}",
                         ancestor.display()
                     ));
                 }
@@ -289,9 +400,17 @@ fn check_isolation<'a>(
     path: &Path,
     formal_roots: impl Iterator<Item = &'a Path>,
 ) -> Result<(), String> {
+    check_isolation_with_mode(path, formal_roots, false)
+}
+
+fn check_isolation_with_mode<'a>(
+    path: &Path,
+    formal_roots: impl Iterator<Item = &'a Path>,
+    is_release: bool,
+) -> Result<(), String> {
     let actual = fs_canonical(path)?;
-    check_portable_tree(path)?;
-    check_portable_tree(&actual)?;
+    check_portable_tree(path, is_release)?;
+    check_portable_tree(&actual, is_release)?;
     let logical_key = normalize(path);
     let actual_key = normalize(&actual);
     for root in formal_roots {
@@ -299,7 +418,7 @@ fn check_isolation<'a>(
         if overlaps(&logical_key, &normalize(&formal))
             || overlaps(&actual_key, &normalize(&fs_canonical(&formal)?))
         {
-            return Err(format!("开发数据根与正式版目录重叠: {}", formal.display()));
+            return Err(format!("GPUI 数据根与正式版目录重叠: {}", formal.display()));
         }
     }
     Ok(())
@@ -426,6 +545,63 @@ mod tests {
     #[test]
     fn instance_id_is_dev() {
         assert_eq!(DEV_INSTANCE_ID, "neoserial-gpui-dev");
+    }
+
+    #[test]
+    fn release_profile_has_independent_identity_and_policy() {
+        let profile = DevProfile::new_release_checked(
+            r"X:\fixture\neoserial-gpui",
+            &[r"X:\fixture\formal\neoserial".to_string()],
+        )
+        .unwrap();
+        assert!(profile.is_release);
+        assert_eq!(profile.instance_id, GPUI_INSTANCE_ID);
+        assert_eq!(profile.app_user_model_id, GPUI_APP_USER_MODEL_ID);
+        assert_eq!(profile.product_name, GPUI_PRODUCT_NAME);
+        assert!(profile.mcp_enabled);
+        assert!(profile.updates_enabled);
+        assert!(profile.auto_connect_enabled);
+        assert_eq!(
+            profile.storage_paths().mcp_registry.as_deref(),
+            Some(Path::new(r"X:\fixture\neoserial-gpui\mcp-registry.json"))
+        );
+    }
+
+    #[test]
+    fn release_portable_root_is_distinct_even_with_both_markers() {
+        let dir = std::env::temp_dir().join(format!(
+            "neo-profiles-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let roots = FormalRoots::default();
+        let resolve = |path: Option<&Path>| {
+            DevProfile::resolve_release_at(
+                &dir,
+                path.map(|p| p.to_string_lossy().into_owned()),
+                dir.join("local").to_string_lossy().into_owned(),
+                &roots,
+            )
+        };
+        std::fs::write(dir.join("neoserial.portable"), b"").unwrap();
+        assert_eq!(
+            resolve(None).unwrap().data_dir,
+            dir.join("local").join(GPUI_DATA_DIR_NAME)
+        );
+        std::fs::write(dir.join(GPUI_PORTABLE_MARKER), b"").unwrap();
+        let portable = dir.join(GPUI_PORTABLE_DIR);
+        assert_eq!(resolve(None).unwrap().data_dir, portable);
+        assert!(resolve(Some(&dir.join("data").join("sub"))).is_err());
+        assert!(resolve(Some(&dir.join("data"))).is_err());
+        assert!(DevProfile::new_checked(&portable.to_string_lossy(), &[]).is_err());
+        let custom = dir.join("custom");
+        assert_eq!(resolve(Some(&custom)).unwrap().data_dir, custom);
+        assert!(!dir.join("data").exists() && !portable.exists() && !custom.exists());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

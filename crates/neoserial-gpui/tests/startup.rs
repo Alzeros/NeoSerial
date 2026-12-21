@@ -7,6 +7,17 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+const DATA_VAR: &str = if cfg!(feature = "gpui-release") {
+    "NEOSERIAL_GPUI_DATA"
+} else {
+    "NEOSERIAL_GPUI_DEV_DATA"
+};
+const PROFILE_NAME: &str = if cfg!(feature = "gpui-release") {
+    "neoserial-gpui"
+} else {
+    "neoserial-gpui-dev"
+};
+
 struct Fixture(PathBuf);
 
 impl Fixture {
@@ -52,6 +63,9 @@ impl Fixture {
             .env("LOCALAPPDATA", self.0.join("local"))
             .env_remove("NEOSERIAL_DATA_DIR")
             .env_remove("NEOSERIAL_GPUI_DEV_DATA")
+            .env_remove("NEOSERIAL_GPUI_DATA")
+            .env("NEOSERIAL_GPUI_MCP", "0")
+            .env("NEOSERIAL_GPUI_DEV_MCP", "0")
             .creation_flags(0x08000000)
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
@@ -79,7 +93,7 @@ impl Fixture {
             "stderr={}",
             String::from_utf8_lossy(&out.stderr)
         );
-        assert!(String::from_utf8_lossy(&out.stderr).contains("neoserial-gpui-dev"));
+        assert!(String::from_utf8_lossy(&out.stderr).contains(PROFILE_NAME));
     }
 }
 
@@ -107,6 +121,26 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn rejects_other_gpui_profile_before_creating_directories() {
+    let f = Fixture::new("profile-overlap");
+    let other = if cfg!(feature = "gpui-release") {
+        "neoserial-gpui-dev"
+    } else {
+        "neoserial-gpui"
+    };
+    f.expect_rejected(
+        f.app()
+            .env(DATA_VAR, f.0.join("local").join(other).join("nested")),
+    );
+    let shared = f.0.join("shared");
+    f.expect_rejected(
+        f.app()
+            .env("NEOSERIAL_GPUI_DATA", &shared)
+            .env("NEOSERIAL_GPUI_DEV_DATA", &shared),
+    );
+}
+
+#[test]
 fn junction_to_formal_root_rejects_missing_child() {
     let f = Fixture::new("junction");
     let stable = f.0.join("formal");
@@ -115,7 +149,7 @@ fn junction_to_formal_root_rejects_missing_child() {
     f.expect_rejected(
         f.app()
             .env("NEOSERIAL_DATA_DIR", &stable)
-            .env("NEOSERIAL_GPUI_DEV_DATA", alias.join("new-cache")),
+            .env(DATA_VAR, alias.join("new-cache")),
     );
 }
 
@@ -128,7 +162,7 @@ fn junction_to_parent_of_missing_formal_root() {
     f.expect_rejected(
         f.app()
             .env("NEOSERIAL_DATA_DIR", parent.join("Stable"))
-            .env("NEOSERIAL_GPUI_DEV_DATA", alias.join("stable")),
+            .env(DATA_VAR, alias.join("stable")),
     );
 }
 
@@ -138,7 +172,7 @@ fn relative_custom_root_uses_process_working_directory() {
     f.expect_rejected(
         f.app()
             .env("NEOSERIAL_DATA_DIR", "relative-stable")
-            .env("NEOSERIAL_GPUI_DEV_DATA", f.0.join(r"relative-stable\new")),
+            .env(DATA_VAR, f.0.join(r"relative-stable\new")),
     );
 }
 
@@ -148,7 +182,7 @@ fn absent_appdata_protects_legacy_working_directory_fallback() {
     f.expect_rejected(
         f.app()
             .env_remove("APPDATA")
-            .env("NEOSERIAL_GPUI_DEV_DATA", f.0.join(r"neoserial\new")),
+            .env(DATA_VAR, f.0.join(r"neoserial\new")),
     );
 }
 
@@ -158,10 +192,7 @@ fn separate_portable_marker_protects_its_data_tree() {
     let portable = f.0.join("portable");
     fs::create_dir(&portable).unwrap();
     fs::write(portable.join("neoserial.portable"), b"").unwrap();
-    f.expect_rejected(
-        f.app()
-            .env("NEOSERIAL_GPUI_DEV_DATA", portable.join(r"data\new")),
-    );
+    f.expect_rejected(f.app().env(DATA_VAR, portable.join(r"data\new")));
 }
 
 #[test]
@@ -172,7 +203,7 @@ fn junction_cannot_hide_a_portable_data_tree() {
     fs::create_dir_all(&data).unwrap();
     fs::write(portable.join("neoserial.portable"), b"").unwrap();
     let alias = f.junction(&data);
-    f.expect_rejected(f.app().env("NEOSERIAL_GPUI_DEV_DATA", alias.join("new")));
+    f.expect_rejected(f.app().env(DATA_VAR, alias.join("new")));
 }
 
 #[test]
@@ -184,7 +215,7 @@ fn broken_junction_is_not_treated_as_an_uncreated_directory() {
     fs::remove_dir(&target).unwrap();
     let candidate = alias.join("child");
     assert!(neoserial_gpui::DevProfile::new_checked(&candidate.to_string_lossy(), &[]).is_err());
-    f.expect_rejected(f.app().env("NEOSERIAL_GPUI_DEV_DATA", &candidate));
+    f.expect_rejected(f.app().env(DATA_VAR, &candidate));
 }
 
 #[test]
@@ -205,7 +236,7 @@ fn portable_sibling_through_junction_is_valid() {
 #[test]
 fn cannot_fall_back_when_default_root_is_occupied() {
     let f = Fixture::new("default");
-    let occupied = f.0.join(r"local\neoserial-gpui-dev");
+    let occupied = f.0.join("local").join(PROFILE_NAME);
     fs::create_dir(occupied.parent().unwrap()).unwrap();
     fs::write(&occupied, b"keep").unwrap();
     f.expect_rejected(&mut f.app());

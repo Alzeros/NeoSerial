@@ -380,7 +380,7 @@ impl SettingsDialog {
         let auto_help_text = if updates_enabled {
             "启动后后台检查，有更新时在标题栏提醒；不会自动下载安装。此项修改立即保存。"
         } else {
-            "开发隔离版已禁用网络更新检查；此项修改立即保存，正式版默认启用独立更新通道。"
+            "当前构建未启用网络更新检查。此项修改会立即保存。"
         };
 
         card_box.child(

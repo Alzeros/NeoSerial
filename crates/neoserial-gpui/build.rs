@@ -7,7 +7,6 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=resources/neoserial.rc");
     println!("cargo:rerun-if-changed=resources/icon.ico");
-    println!("cargo:rerun-if-env-changed=NEOSERIAL_GPUI_UPDATE_ENDPOINTS");
     println!("cargo:rerun-if-env-changed=NEOSERIAL_GPUI_UPDATE_PUBKEY");
 
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
@@ -24,7 +23,7 @@ fn main() {
         format!("NEOSERIAL_VER_MAJOR={major}"),
         format!("NEOSERIAL_VER_MINOR={minor}"),
         format!("NEOSERIAL_VER_PATCH={patch}"),
-        format!("NEOSERIAL_VER_STR=\"{ver_str}.0\""),
+        format!("NEOSERIAL_VER_STR=\"{ver_str}\""),
     ];
     let include_dirs = ["resources"];
 
