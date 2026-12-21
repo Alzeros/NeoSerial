@@ -23,6 +23,7 @@ use neoserial_core::services::{
     sequence::{self, SequenceProgress},
 };
 use neoserial_core::ui_logic::scripts::{Page, Row, ScriptBook};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -82,6 +83,7 @@ struct Running {
 pub struct QuickCommands {
     label: String,
     hub: Entity<AppHub>,
+    legacy_file: Option<PathBuf>,
     page: usize,
     page_epoch: u64,
     pub(super) fields: Vec<Fields>,
@@ -166,6 +168,11 @@ impl QuickCommands {
         let mut panel = Self {
             label,
             hub,
+            legacy_file: cfg!(feature = "gpui-release")
+                .then(|| {
+                    neoserial_core::StoragePaths::resolve_formal_from_env().sequence_auto_file()
+                })
+                .filter(|path| path.is_absolute() && path.is_file()),
             page: 0,
             page_epoch: 0,
             fields: vec![],
@@ -571,43 +578,95 @@ impl QuickCommands {
         }
     }
 
-    fn import(&mut self, cx: &mut Context<Self>) {
-        let revision = self.hub.read(cx).scripts.revision;
-        let core = self.hub.read(cx).core.clone();
-        let picker = crate::host::dialog::open_file_async(crate::host::dialog::OpenFileRequest {
+    pub(super) fn import(&mut self, legacy: Option<PathBuf>, cx: &mut Context<Self>) {
+        self.status = None;
+        self._status_clear_task = None;
+        cx.notify();
+        let hub = self.hub.read(cx);
+        let revision = hub.scripts.revision;
+        let core = hub.core.clone();
+        let from_legacy = legacy.is_some();
+        // 首次迁移时定位到旧版目录，避免默认选中本机同名的空草稿。
+        let initial_dir = self
+            .legacy_file
+            .as_ref()
+            .filter(|_| hub.scripts.book.command_count() == 0)
+            .and_then(|file| file.parent().map(PathBuf::from));
+        let request = crate::host::dialog::OpenFileRequest {
             title: "导入快捷指令（JSON 或 INI）".into(),
-            initial_dir: Some(core.paths.config_dir.clone()),
+            initial_dir,
             filters: vec![
                 crate::host::dialog::FileFilter::new("快捷指令 (*.json;*.ini)", "*.json;*.ini"),
                 crate::host::dialog::FileFilter::new("JSON 文件 (*.json)", "*.json"),
                 crate::host::dialog::FileFilter::new("INI 文件 (*.ini)", "*.ini"),
                 crate::host::dialog::FileFilter::new("所有文件 (*.*)", "*.*"),
             ],
-        });
+        };
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(path))) = picker.recv().await else {
-                return;
+            let selected = match legacy {
+                Some(path) => Ok(Some(path)),
+                None => crate::host::dialog::open_file_async(request)
+                    .recv()
+                    .await
+                    .unwrap_or_else(|_| Err("无法获取选择的文件".into())),
             };
-            let result = core
-                .runtime
-                .spawn(sequence::load_sequence_config(
-                    path.to_string_lossy().into_owned(),
-                ))
-                .await
-                .map_err(|e| e.to_string())
-                .and_then(|r| r);
+            let result = match selected {
+                Ok(None) => return,
+                Err(e) => Err(e),
+                Ok(Some(path)) if path == core.paths.sequence_auto_file() => {
+                    Err("选中的是当前 GPUI 的自动保存文件，请选择其他文件或从旧版导入".into())
+                }
+                Ok(Some(path)) => core
+                    .runtime
+                    .spawn(sequence::load_sequence_config(
+                        path.to_string_lossy().into_owned(),
+                    ))
+                    .await
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| r),
+            };
             let _ = this.update(cx, |panel, cx| {
                 let current = &panel.hub.read(cx).scripts;
                 let loaded = if revision != current.revision {
                     Err("选择文件期间草稿已改变，请重新导入".into())
+                } else if panel.running.is_some() {
+                    Err("序列运行期间无法导入，请结束后重试".into())
                 } else {
-                    result.and_then(|data| ScriptBook::import(data, &current.book))
+                    result.and_then(|mut data| {
+                        // 直接迁移旧版快捷指令时，保留 GPUI 当前的数据处理工具和模板。
+                        if from_legacy && data.first().is_some_and(|m| m.get("type").is_some()) {
+                            data.retain(|m| m["type"] == "quick_commands");
+                        }
+                        ScriptBook::import_commands(data, &current.book)
+                    })
                 };
                 match loaded {
                     Ok(book) => {
-                        panel.page = 0;
+                        let pages = book.pages.len();
+                        let count = book.command_count();
+                        let can_save = !current.read_only;
+                        panel.page = book
+                            .pages
+                            .iter()
+                            .position(|page| {
+                                page.commands
+                                    .iter()
+                                    .any(|row| !row.command.trim().is_empty())
+                            })
+                            .unwrap_or(0);
+                        panel.page_epoch = panel.page_epoch.wrapping_add(1);
+                        panel.pending_focus_row = None;
+                        panel.context_menu = None;
+                        panel.scroll.scroll_to_item(0);
                         panel.edit(true, |current| *current = book, cx);
-                        panel.status = Some(Ok("已导入快捷指令".into()));
+                        let source = if from_legacy { "从旧版" } else { "" };
+                        panel.status = Some(if can_save {
+                            Ok(format!("已{source}导入 {pages} 个页签，{count} 条指令"))
+                        } else {
+                            Err(format!(
+                                "已载入 {pages} 个页签，{count} 条指令，当前只读，请另存为"
+                            ))
+                        });
                     }
                     Err(e) => panel.status = Some(Err(e)),
                 }

@@ -132,6 +132,27 @@ fn import_legacy_pages_preserves_templates_unknown_fields_and_order() {
 }
 
 #[test]
+fn quick_import_rejects_empty_and_tool_only_files_without_losing_the_draft() {
+    let mut current = ScriptBook::default();
+    current.pages[0].commands[0].command = "AT+KEEP".into();
+    let empty = ScriptBook::default().modules();
+    let tools = vec![empty[1].clone()];
+    assert!(ScriptBook::import_commands(empty.clone(), &current).is_err());
+    assert!(ScriptBook::import_commands(tools.clone(), &current).is_err());
+    assert!(ScriptBook::import_commands(
+        vec![json!({
+            "name":"空白页", "commands":[{"command":"   "}]
+        })],
+        &current
+    )
+    .is_err());
+    assert_eq!(current.pages[0].commands[0].command, "AT+KEEP");
+    // 自动保存允许空草稿和独立的数据处理模块。
+    assert!(ScriptBook::import(empty, &current).is_ok());
+    assert!(ScriptBook::import(tools, &current).is_ok());
+}
+
+#[test]
 fn invalid_hex_and_empty_defaults_never_start_a_sequence() {
     let mut page = Page::new(0);
     assert!(page.runnable().is_err());

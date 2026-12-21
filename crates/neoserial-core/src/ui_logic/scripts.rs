@@ -127,6 +127,29 @@ impl ScriptBook {
             .unwrap()
     }
 
+    /// 手动加载时，不能把空白页或仅含数据处理工具的文件当成导入成功。
+    /// 启动加载仍允许空草稿，工具配置也仍可单独恢复。
+    pub fn import_commands(raw: Vec<Value>, fallback: &Self) -> Result<Self, String> {
+        if raw.first().is_some_and(|m| m.get("type").is_some())
+            && !raw.iter().any(|m| m["type"] == "quick_commands")
+        {
+            return Err("文件不包含快捷指令，已保留当前内容".into());
+        }
+        let book = Self::import(raw, fallback)?;
+        if book.command_count() == 0 {
+            return Err("文件中没有非空快捷指令，已保留当前内容".into());
+        }
+        Ok(book)
+    }
+
+    pub fn command_count(&self) -> usize {
+        self.pages
+            .iter()
+            .flat_map(|page| &page.commands)
+            .filter(|row| !row.command.trim().is_empty())
+            .count()
+    }
+
     pub fn import(raw: Vec<Value>, fallback: &Self) -> Result<Self, String> {
         if raw.is_empty() {
             return Err("序列文件为空".into());

@@ -28,6 +28,26 @@ fn m05_native_windows() {
     })).unwrap();
     cache.save_to(&paths.command_index_file()).unwrap();
     fs::write(paths.send_history_file(), r#"["AT+READY","AT+TEST"]"#).unwrap();
+    let legacy = path.join("legacy").join("sequence.json");
+    fs::create_dir(legacy.parent().unwrap()).unwrap();
+    let pages =
+        (0..8)
+            .map(|i| {
+                let rows = (0..26).map(|j| serde_json::json!({
+            "command": format!("AT+LEGACY{i}_{j}"), "note": "旧指令", "delay_ms": 120
+        })).collect::<Vec<_>>();
+                serde_json::json!({"name":format!("Page{i}"), "commands":rows})
+            })
+            .collect::<Vec<_>>();
+    fs::write(
+        &legacy,
+        serde_json::json!([
+            {"type":"quick_commands","id":"quick_commands","pages":pages},
+            {"type":"data_processing","id":"data_processing","tools":"不应覆盖原工具"}
+        ])
+        .to_string(),
+    )
+    .unwrap();
     let result = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let result_bg = result.clone();
     gpui_kit::application()
@@ -56,6 +76,35 @@ fn m05_native_windows() {
                 cx.background_executor()
                     .timer(Duration::from_millis(500))
                     .await;
+                wa.update(cx, |_, _, cx| {
+                    let quick = a.read(cx).quick.clone();
+                    quick.update(cx, |panel, cx| panel.import(Some(legacy), cx));
+                })
+                .unwrap();
+                for _ in 0..100 {
+                    if wa
+                        .update(cx, |_, _, cx| hub.read(cx).scripts.book.pages.len() == 8)
+                        .unwrap()
+                    {
+                        break;
+                    }
+                    cx.background_executor()
+                        .timer(Duration::from_millis(30))
+                        .await;
+                }
+                for (handle, view) in [(&wa, &a), (&wb, &b)] {
+                    handle
+                        .update(cx, |_, _, cx| {
+                            let quick = view.read(cx).quick.read(cx);
+                            assert_eq!(quick.fields.len(), 26);
+                            assert_eq!(
+                                quick.fields[25].command.read(cx).value().as_ref(),
+                                "AT+LEGACY0_25"
+                            );
+                            assert_eq!(hub.read(cx).scripts.book.pages.len(), 8);
+                        })
+                        .unwrap();
+                }
                 wa.update(cx, |_, window, cx| {
                     let quick = a.read(cx).quick.clone();
                     let input = quick.read(cx).fields[0].command.clone();
@@ -139,5 +188,6 @@ fn m05_native_windows() {
     assert!(result.load(std::sync::atomic::Ordering::SeqCst));
     let saved = fs::read_to_string(path.join("sequence.json")).unwrap();
     assert!(saved.contains("AT+SYNC"));
+    assert!(saved.contains("AT+LEGACY7_25"));
     fs::remove_dir_all(path).unwrap();
 }

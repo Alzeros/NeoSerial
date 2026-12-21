@@ -419,8 +419,11 @@ impl Render for QuickCommands {
         let order_mode = self.order_mode && !running;
         let interval_disabled = running || run_count_val <= 1;
 
-        let total_rows = page.commands.len();
-        let enabled_rows = page.commands.iter().filter(|r| r.enabled).count();
+        let populated = page
+            .commands
+            .iter()
+            .filter(|r| !r.command.trim().is_empty())
+            .count();
         let runnable_count = page
             .commands
             .iter()
@@ -429,7 +432,7 @@ impl Render for QuickCommands {
         let delay_sum: u64 = page
             .commands
             .iter()
-            .filter(|r| r.enabled)
+            .filter(|r| r.enabled && !r.command.trim().is_empty())
             .map(|r| r.delay_ms as u64)
             .sum();
         let delay_sec = ((delay_sum as f64 / 100.0).round()) / 10.0;
@@ -453,13 +456,15 @@ impl Render for QuickCommands {
             }
         } else if running {
             "序列运行中".into()
-        } else if enabled_rows == 0 {
+        } else if populated == 0 {
+            "暂无指令".into()
+        } else if runnable_count == 0 {
             "未勾选指令".into()
         } else {
-            let base = if enabled_rows == total_rows {
-                format!("待发送 {total_rows} 条")
+            let base = if runnable_count == populated {
+                format!("待发送 {runnable_count} 条")
             } else {
-                format!("待发送 {enabled_rows}/{total_rows} 条")
+                format!("待发送 {runnable_count}/{populated} 条")
             };
             if delay_sec > 0.0 {
                 format!("{base} · 约{delay_sec:.1}s/轮")
@@ -796,9 +801,24 @@ impl Render for QuickCommands {
                         running,
                         false,
                         cx.listener(|s, _, _, cx| {
-                            s.import(cx);
+                            s.import(None, cx);
                         }),
                     ))
+                    .when(self.legacy_file.is_some() && populated == 0 && draft.book.command_count() == 0, |el| {
+                        el.child(tool_btn(
+                            "qc-import-tauri",
+                            "从旧版导入",
+                            None,
+                            &p,
+                            true,
+                            false,
+                            running,
+                            false,
+                            cx.listener(|s, _, _, cx| {
+                                s.import(s.legacy_file.clone(), cx);
+                            }),
+                        ))
+                    })
                     .child(tool_sep(&p))
                     .child(tool_btn(
                         "clear",
