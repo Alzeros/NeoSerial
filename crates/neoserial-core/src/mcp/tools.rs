@@ -154,6 +154,14 @@ pub fn disconnect(shared: &McpShared, req: DisconnectReq) -> Result<(), String> 
             WindowEvent::ConnectionState(handle.connection_state(false)),
         );
     }
+    let reconnecting = core
+        .auto_connect_bindings
+        .lock()
+        .ok()
+        .is_some_and(|bindings| bindings.values().any(|b| b.params.port == req.port));
+    if !reconnecting {
+        crate::services::logging::stop_port(core, &req.port);
+    }
     if let Some(reg) = shared.registry.as_ref() {
         let _ = reg.update_connections(snapshot);
     }
@@ -507,6 +515,7 @@ fn do_send(shared: &McpShared, port: &str, data: Vec<u8>) -> Result<(Arc<RxHisto
     if let Some(core) = shared.core() {
         emit_tx_line(
             core,
+            &handle.port,
             &handle.rx_history,
             &handle.window_label,
             &handle.line_index,
@@ -907,21 +916,21 @@ pub fn send_file(
     })
 }
 
-// ============ logging (全局,不接 port) ============
+// ============ logging (按端口隔离) ============
 
 #[derive(Deserialize)]
 pub struct StartLoggingReq {
+    pub port: Option<String>,
     pub path: Option<String>,
 }
 
 #[derive(Serialize)]
 pub struct StartLoggingResp {
     pub ok: bool,
+    pub port: String,
     pub path: String,
 }
 
-/// 开始存盘(全局,所有连接的收发都进同一文件)。传 path 新建/覆盖,不传用上次路径续写。
-/// 与 GUI 命令共用 start_logging_impl:默认目录创建、写失败回调、logging-changed 广播一处实现。
 pub fn start_logging(
     shared: &McpShared,
     req: StartLoggingReq,
@@ -929,9 +938,18 @@ pub fn start_logging(
     let core = shared
         .core()
         .ok_or_else(|| ErrorResp::new("无应用上下文,无法启动存盘"))?;
-    let path =
-        crate::services::logging::start_logging_impl(core, req.path).map_err(ErrorResp::new)?;
-    Ok(StartLoggingResp { ok: true, path })
+    let (port, path) =
+        crate::services::logging::mcp_start(core, req.port, req.path).map_err(ErrorResp::new)?;
+    Ok(StartLoggingResp {
+        ok: true,
+        port,
+        path,
+    })
+}
+
+#[derive(Deserialize)]
+pub struct StopLoggingReq {
+    pub port: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -939,11 +957,11 @@ pub struct StopLoggingResp {
     pub ok: bool,
 }
 
-pub fn stop_logging(shared: &McpShared) -> Result<StopLoggingResp, ErrorResp> {
+pub fn stop_logging(shared: &McpShared, req: StopLoggingReq) -> Result<StopLoggingResp, ErrorResp> {
     let core = shared
         .core()
         .ok_or_else(|| ErrorResp::new("无应用上下文,无法停止存盘"))?;
-    crate::services::logging::stop_logging_impl(core).map_err(ErrorResp::new)?;
+    crate::services::logging::mcp_stop(core, req.port).map_err(ErrorResp::new)?;
     Ok(StopLoggingResp { ok: true })
 }
 

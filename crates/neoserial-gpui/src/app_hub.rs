@@ -26,7 +26,6 @@ use neoserial_core::policy::tray::{
     format_tray_hint_body, format_tray_tooltip, is_serial_window_label, menu_entries, TrayConn,
 };
 use neoserial_core::services::connection::McpOnlyConn;
-use neoserial_core::services::logging::LoggingStatus;
 use neoserial_core::ui_logic::suggest::ManualIndex;
 use neoserial_core::ui_logic::updater::{
     self, DownloadProgress, ResolvedGpuiUpdate, UpdateAssetKind, UpdateChannelConfig,
@@ -177,7 +176,6 @@ pub struct AppHub {
     pub manuals: ManualIndex,
     pub manual_error: Option<String>,
     manual_load: Option<Task<()>>,
-    pub logging_status: LoggingStatus,
     pub mcp_only_connections: Vec<McpOnlyConn>,
     pub mcp_activity: Option<McpActivityState>,
     pub mcp_call_log: Vec<McpCallRecord>,
@@ -241,7 +239,6 @@ impl AppHub {
             .unwrap_or_else(|_| Settings::default_settings());
         let send_history =
             neoserial_core::services::command_index::send_history_load(&core).unwrap_or_default();
-        let logging_status = neoserial_core::services::logging::get_logging_status(&core);
         let mcp_only_connections =
             neoserial_core::services::connection::get_mcp_only_connections(&core)
                 .unwrap_or_default();
@@ -306,7 +303,6 @@ impl AppHub {
                 manuals: ManualIndex::default(),
                 manual_error: None,
                 manual_load: None,
-                logging_status,
                 mcp_only_connections,
                 mcp_activity,
                 mcp_call_log,
@@ -1224,17 +1220,17 @@ impl AppHub {
                     };
                     self.diagnostics.record_error(kind, &err.port);
                 }
+                if let WindowEvent::LoggingChanged(status) = &event {
+                    if status.error.is_some() {
+                        self.diagnostics
+                            .record_error("logging.write_failed", &status.port);
+                    }
+                }
                 cx.emit(HubNotification::Window { label, event });
             }
             CoreEvent::Global(global) => {
                 match &global {
                     GlobalEvent::SettingsChanged => self.refresh_settings(cx),
-                    GlobalEvent::LoggingChanged(status) => {
-                        if status.error.is_some() {
-                            self.diagnostics.record_error("logging.write_failed", "");
-                        }
-                        self.logging_status = status.clone();
-                    }
                     GlobalEvent::SendHistoryChanged(items) => {
                         // 并发写入的通知可能乱序，以当前进程内已经提交的最新列表为准。
                         self.send_history =

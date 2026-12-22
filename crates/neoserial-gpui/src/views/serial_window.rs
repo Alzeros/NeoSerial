@@ -225,22 +225,19 @@ impl SerialWindow {
     ) -> Self {
         let hub_entity = cx.global::<GlobalAppHub>().0.clone();
         let win_handle = window.window_handle();
-        let (settings, logging_status, core) = {
+        let (settings, core) = {
             hub_entity.update(cx, |hub, _| {
                 hub.register_serial_window(&window_label, win_handle);
             });
             let hub = hub_entity.read(cx);
-            (
-                hub.settings.clone(),
-                hub.logging_status.clone(),
-                Arc::clone(&hub.core),
-            )
+            (hub.settings.clone(), Arc::clone(&hub.core))
         };
 
         let toggles = OwnedToggles::from_settings(&settings);
         let connection_bar = cx.new(|cx| ConnectionBar::new(window_label.clone(), &settings, cx));
         let log_view = cx.new(|cx| SerialLogView::new(&settings.ui, window, cx));
-        let bottom_panel = cx.new(|cx| BottomPanel::new(&settings.ui, &logging_status, window, cx));
+        let bottom_panel =
+            cx.new(|cx| BottomPanel::new(&settings.ui, window_label.clone(), window, cx));
         let status_bar = cx.new(|cx| StatusBar::new(settings.ui.log_dir_label == "full", cx));
         let notifications = cx.new(|_| NotificationOverlay::new());
         let mcp_call_log = cx.new(McpCallLogView::new);
@@ -252,6 +249,7 @@ impl SerialWindow {
             let params = connection_bar.read(cx).current_params(cx);
             let summary = format_serial_summary(&params);
             log_view.update(cx, |lv, _| lv.set_settings_summary(&params.port, summary));
+            bottom_panel.update(cx, |bp, cx| bp.select_logging_port(&params.port, cx));
             status_bar.update(cx, |sb, cx| sb.set_selected_port(params.port, cx));
         }
 
@@ -647,12 +645,30 @@ impl SerialWindow {
         let summary = format_serial_summary(&params);
         self.log_view
             .update(cx, |lv, _| lv.set_settings_summary(&params.port, summary));
+        let log_port = self
+            .current_port
+            .as_deref()
+            .or_else(|| self.connection_bar.read(cx).auto_binding_port())
+            .unwrap_or(&params.port)
+            .to_owned();
+        self.bottom_panel
+            .update(cx, |bp, cx| bp.select_logging_port(&log_port, cx));
         self.status_bar
             .update(cx, |sb, cx| sb.set_selected_port(params.port, cx));
     }
 
     fn handle_window_event(&mut self, event: WindowEvent, cx: &mut Context<Self>) {
         match event {
+            WindowEvent::LoggingChanged(status) => {
+                let accepted = self
+                    .bottom_panel
+                    .update(cx, |bp, cx| bp.sync_logging_status(&status, cx));
+                if let Some(err) = status.error.filter(|_| accepted) {
+                    self.notifications.update(cx, |n, cx| {
+                        n.notify_error("日志写入失败", err, cx);
+                    });
+                }
+            }
             WindowEvent::RxLines(batch) => {
                 let rows = batch.into_iter().map(RetainedLogLine::from_arc).collect();
                 self.log_view.update(cx, |v, cx| v.receive_lines(rows, cx));
@@ -694,6 +710,7 @@ impl SerialWindow {
                 let target_port = binding.as_ref().map(|b| b.params.port.clone());
                 self.connection_bar
                     .update(cx, |cb, cx| cb.sync_auto_connect_binding(binding, cx));
+                self.sync_params_to_children(cx);
                 let connecting = self.connection_bar.read(cx).is_auto_connecting();
                 let err = self.connection_bar.read(cx).auto_error.clone();
                 self.status_bar.update(cx, |sb, cx| {
@@ -818,15 +835,6 @@ impl SerialWindow {
                     self.sidebar_tab = SidebarTab::Quick;
                 }
                 self.sync_appearance(cx);
-            }
-            GlobalEvent::LoggingChanged(status) => {
-                if let Some(ref err) = status.error {
-                    self.notifications.update(cx, |n, cx| {
-                        n.notify_error("日志写入失败", err.clone(), cx);
-                    });
-                }
-                self.bottom_panel
-                    .update(cx, |bp, cx| bp.sync_logging_status(&status, cx));
             }
             GlobalEvent::McpConnectionsChanged => {
                 if cx

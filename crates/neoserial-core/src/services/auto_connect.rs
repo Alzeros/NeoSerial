@@ -29,6 +29,13 @@ pub struct AutoConnectBinding {
     pub params: AutoConnectParams,
 }
 
+// 注册前串口事件不能发往正式窗口，但文件存盘需要识别自动重连的原窗口。
+const PENDING_PREFIX: &str = "auto-connect-pending-";
+
+pub(crate) fn logging_owner(label: &str) -> &str {
+    label.strip_prefix(PENDING_PREFIX).unwrap_or(label)
+}
+
 struct PendingConnection(Option<ConnectionHandle>);
 
 impl PendingConnection {
@@ -207,7 +214,7 @@ fn attempt_connection(core: &Arc<AppCore>, label: &str, binding_id: u64) -> Resu
     let (handle, mode) = crate::connection::spawn_connection(
         serial_params,
         Arc::clone(core),
-        format!("auto-connect-pending-{}", binding_id),
+        format!("{PENDING_PREFIX}{label}"),
         core.connections.clone(),
         core.registry_clone(),
         false,
@@ -240,6 +247,7 @@ fn attempt_connection(core: &Arc<AppCore>, label: &str, binding_id: u64) -> Resu
     };
     core.emit_to(label, WindowEvent::ConnectionMode(ConnectionMode { mode }));
     drop(bindings);
+    super::logging::on_port_attached(core, &params.port, label);
     if let Some(registry) = core.registry_clone() {
         let _ = registry.update_connections(snapshot);
     }

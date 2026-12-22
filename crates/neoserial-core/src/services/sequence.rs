@@ -311,7 +311,7 @@ fn start_sequence(
                         aborted = true;
                         break 'rounds;
                     }
-                    emit_tx_line(&core, &rx_history, &window_label, &line_index, data);
+                    emit_tx_line(&core, &port, &rx_history, &window_label, &line_index, data);
                     with_current_run(&sequences, &port, run_id, |state| state.current_index = i);
                     sent += 1;
                     let wl = window_label.read().map(|s| s.clone()).unwrap_or_default();

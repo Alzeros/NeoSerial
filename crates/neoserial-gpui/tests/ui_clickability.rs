@@ -331,8 +331,7 @@ fn windows_titlebar_and_popovers_real_win32_clickability() {
                             move |w, cx| {
                                 let hub_ref = cx.global::<GlobalAppHub>().0.read(cx);
                                 let ui = hub_ref.settings.ui.clone();
-                                let logging = hub_ref.logging_status.clone();
-                                let bp = cx.new(|cx| BottomPanel::new(&ui, &logging, w, cx));
+                                let bp = cx.new(|cx| BottomPanel::new(&ui, "main".into(), w, cx));
                                 let evs = Arc::clone(&bp_ev_sub);
                                 cx.subscribe(&bp, move |_, ev: &BottomPanelEvent, _| {
                                     evs.lock().unwrap().push(format!("{ev:?}"));

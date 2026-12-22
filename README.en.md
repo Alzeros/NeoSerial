@@ -83,7 +83,7 @@ NeoSerial is **single-instance**: launching it again just brings the existing wi
 - **Display pause and following are independent.** The existing Pause/Continue action still controls WebUI additions only: records arriving while paused are not backfilled on resume, and serial I/O and file logging are unaffected. **Pause following when scrolling up (上滚时暂停跟随)** under **Settings → Logs → Encoding and following (设置 → 日志 → 编码与跟随)** is off by default: upward scrolling leaves following enabled, and new records still scroll to the bottom. Enable it to stop following on upward scrolling until manually resumed. Searching and manual follow controls are unaffected. Return to latest shows the new-record count and resumes following without unpausing. Retention eviction is reported and surviving records keep their reading position where possible.
 - **Filter / Tools** is collapsed by default. Combine direction, errors-only, literal case-insensitive include/exclude keywords, and previous/next error navigation. Filters affect the view only, never retained records or continuous log files.
 - Enable record selection to select at most two rows and inspect their real timestamp difference; missing timestamps are reported as unavailable. Local markers attach to the first selected or latest row, disappear when cleared/evicted, and never send anything to the device.
-- **Copy snippet / Export TXT** includes the selected interval plus 10 original records on each side (configurable 0–1000), including context hidden by filters. With no selection, it exports the filtered view. Text includes timestamps, direction, markers, and a snapshot of current window serial settings; historical records may span connections, so these are not claimed to be historical device parameters. Explicit file export uses a save dialog and does not change global continuous logging.
+- **Copy snippet / Export TXT** includes the selected interval plus 10 original records on each side (configurable 0–1000), including context hidden by filters. With no selection, it exports the filtered view. Text includes timestamps, direction, markers, and a snapshot of current window serial settings; historical records may span connections, so these are not claimed to be historical device parameters. Explicit file export uses a save dialog and does not change continuous serial logging.
 - Fonts (monospace Latin font and CJK font set separately), font size and line height are adjustable with live preview.
 
 Snippet copying and file export are both limited to 32 MiB of UTF-8 text. Oversized snippets ask you to narrow the range without modifying an existing file.
@@ -96,7 +96,8 @@ Connection, send, sequence, configuration and file-logging failures appear as di
 
 - Create/overwrite a file or append to the same one; optionally include sent data.
 - Non-printable bytes are written as `\xHH`. The default location is `logs\` under the cache directory.
-- Logging is global: all connections write to the same file, and starting/stopping in any window syncs to the others.
+- GPUI records each serial port independently. Choose a port and a file to start logging. Suggested names include the port and a timestamp. Use a separate file for each active port.
+- You can start logging before connecting. Changing the port selection stops that pending recording. Automatic reconnection continues writing to the same file. Manual disconnection stops recording. Background connections keep recording and you can stop logging after taking over the connection in another window.
 
 ### Application diagnostics (Rust + GPUI)
 
@@ -242,7 +243,7 @@ Tool execution results return `{ ok: bool, ... }`: `ok=false` includes an `error
 | `get_history_since` | Fetch Tx/Rx history after a sequence number (with direction and `ts` / `ts_ms` timestamps); truncated results can be resumed without losing lines |
 | `reset_stats` | Reset byte counters |
 | `send_file` | Send a file, binary-safe for firmware flashing; blocks until everything is written |
-| `start_logging` / `stop_logging` | Start / stop logging to file |
+| `start_logging` / `stop_logging` | Start or stop logging for a port. In GPUI, pass `port` to start before connecting or with multiple connections, and to stop when several ports are recording. |
 | `sequence_run` / `sequence_stop` / `get_sequence_status` | Script sequences: batch commands + loops + delays, with pollable progress |
 | `get_settings` / `save_settings` | Read / write settings |
 | `kb_search` / `kb_get` / `kb_manuals` | Query the locally cached manual AT commands: search, get the full record (syntax/parameters/examples), list manuals. Never calls the knowledge base, so no quota is used |
@@ -370,7 +371,6 @@ Frontend: Svelte 5 + TypeScript + Tailwind CSS + Vite. Backend: Rust + Tauri 2 +
 
 - Windows x64 only.
 - Timestamps are always shown in UTC+8 (`src-tauri/src/util/time_fmt.rs`).
-- Logging to file uses one global file, so output from several connections logged at once is interleaved.
 - The MCP server has no authentication (see above).
 
 ## License

@@ -127,6 +127,7 @@ fn connect_impl(
                     WindowEvent::ConnectionState(existing.connection_state(true)),
                 );
                 drop(conns);
+                super::logging::on_port_attached(core, &port, &caller_label);
                 core.emit_global(GlobalEvent::McpConnectionsChanged);
                 return Ok(());
             } else {
@@ -183,6 +184,7 @@ fn connect_impl(
             .collect()
     };
     drop(guard);
+    super::logging::on_port_attached(core, &port, &caller_label);
     if let Some(reg) = core.registry_clone() {
         let _ = reg.update_connections(snapshot);
     }
@@ -243,6 +245,8 @@ pub async fn disconnect(
                         .map(|owner| owner.as_str() == caller_label)
                         .unwrap_or(false)
                 }) {
+                    drop(conns);
+                    super::logging::stop_if_owned(&core, &caller_label, &binding.params.port);
                     return Ok(());
                 }
             }
@@ -258,7 +262,10 @@ pub async fn disconnect(
             }
             resolved
         };
-        disconnect_owned_port(&core, &resolved, Some(&caller_label))
+        disconnect_owned_port(&core, &resolved, Some(&caller_label))?;
+        // 等待读写线程提交尾行后再刷新文件，异常掉线由自动重连继续写同一文件。
+        super::logging::stop_if_owned(&core, &caller_label, &resolved);
+        Ok(())
     })
     .await
     .map_err(|e| format!("断开连接任务执行异常: {}", e))?
@@ -290,6 +297,7 @@ pub fn release_window_connections(core: &AppCore, window_label: &str, policy: Co
                 if let Ok(mut wl) = h.window_label.write() {
                     *wl = detached_label(&h.port);
                 }
+                core.port_loggers.detach_window(&h.port, window_label);
                 detached.push(h.port.clone());
             } else {
                 to_disconnect.push(h.port.clone());
@@ -301,8 +309,13 @@ pub fn release_window_connections(core: &AppCore, window_label: &str, policy: Co
         core.emit_global(GlobalEvent::McpConnectionsChanged);
     }
     for p in &to_disconnect {
-        let _ = disconnect_owned_port(core, p, Some(window_label));
+        if disconnect_owned_port(core, p, Some(window_label)).is_ok() {
+            super::logging::stop_if_owned(core, window_label, p);
+        }
     }
+    // 后台连接已解除窗口归属，剩下的是关闭窗口的未连接预开或已停的上次路径。
+    core.port_loggers
+        .stop_unconnected_for_window(window_label, |_| false);
 }
 
 pub fn disconnect_port(core: &AppCore, port: &str) -> Result<(), String> {
@@ -595,6 +608,7 @@ pub fn attach_mcp_connection(
         WindowEvent::ConnectionState(handle.connection_state(true)),
     );
     drop(conns);
+    super::logging::on_port_attached(core, &target.port, label);
     core.emit_global(GlobalEvent::McpConnectionsChanged);
     Ok(())
 }

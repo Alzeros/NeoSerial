@@ -9,7 +9,7 @@ use neoserial_core::{
     },
     config::settings::{FlowControl, Settings},
     connection::{detached_label, ConnectionHandle},
-    services::connection,
+    services::{connection, logging},
     CorePolicy, StoragePaths, WindowEvent,
 };
 use std::{
@@ -111,6 +111,57 @@ fn m07_native_windows() {
                 })
                 .await;
                 assert!(connection::attach_mcp_connection(&core, "win-2", &targets[0]).is_err());
+
+                // 实际窗口接收定向通知，独立停止、续写，关窗后随后台串口转移归属。
+                let path_a = logging::start_for_window(&core, "main", "COM81", None).unwrap();
+                wait(cx, |cx| {
+                    a.read(cx).bottom_panel.read(cx).logging_status().active
+                })
+                .await;
+                cx.update(|cx| {
+                    assert!(b
+                        .read(cx)
+                        .bottom_panel
+                        .read(cx)
+                        .logging_status()
+                        .path
+                        .is_none());
+                    assert!(c
+                        .read(cx)
+                        .bottom_panel
+                        .read(cx)
+                        .logging_status()
+                        .path
+                        .is_none());
+                });
+                let path_b = logging::start_for_window(&core, "win-1", "COM82", None).unwrap();
+                assert_ne!(path_a, path_b);
+                wait(cx, |cx| {
+                    b.read(cx).bottom_panel.read(cx).logging_status().active
+                })
+                .await;
+                let panel_b = cx.update(|cx| b.read(cx).bottom_panel.clone());
+                cx.update(|cx| panel_b.update(cx, |bp, cx| bp.handle_toggle_logging(cx)));
+                wait(cx, |cx| {
+                    !panel_b.read(cx).logging_busy() && !panel_b.read(cx).logging_status().active
+                })
+                .await;
+                cx.update(|cx| {
+                    let status = a.read(cx).bottom_panel.read(cx).logging_status();
+                    assert!(status.active);
+                    assert_eq!(status.path.as_deref(), Some(path_a.as_str()));
+                    assert_eq!(
+                        panel_b.read(cx).logging_status().path.as_deref(),
+                        Some(path_b.as_str())
+                    );
+                });
+                cx.update(|cx| panel_b.update(cx, |bp, cx| bp.handle_toggle_logging(cx)));
+                wait(cx, |cx| {
+                    !panel_b.read(cx).logging_busy() && panel_b.read(cx).logging_status().active
+                })
+                .await;
+                drop(panel_b);
+
                 let extra = core.connections.lock().unwrap()["COM81"]
                     .rx_history
                     .push(Dir::Rx, LogLine::now(Dir::Rx, b"only-A".to_vec(), &[], 2));
@@ -225,7 +276,13 @@ fn m07_native_windows() {
                 );
                 assert!(connection::attach_mcp_connection(&core, "win-1", &targets[1]).is_err());
                 connection::attach_mcp_connection(&core, "win-2", &targets[1]).unwrap();
-                wait(cx, |cx| c.read(cx).log_view.read(cx).line_count() == 1).await;
+                wait(cx, |cx| {
+                    let status = c.read(cx).bottom_panel.read(cx).logging_status();
+                    c.read(cx).log_view.read(cx).line_count() == 1
+                        && status.active
+                        && status.path.as_deref() == Some(path_b.as_str())
+                })
+                .await;
                 wc.update(cx, |_, w, cx| {
                     assert_eq!(
                         c.read(cx).log_view.read(cx).backfill.buffer.lines()[0].ascii_text(),

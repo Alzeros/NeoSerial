@@ -115,6 +115,11 @@ impl FileLogger {
     }
 
     /// 当前存盘文件路径。
+    /// 最后一次 flush 并关闭文件后通道断开。即使 stop 等待超时，路径仍须保留到这时。
+    pub(super) fn completion(&self) -> Receiver<()> {
+        self.done_rx.clone()
+    }
+
     pub fn current_path(&self) -> String {
         self.path.to_string_lossy().to_string()
     }

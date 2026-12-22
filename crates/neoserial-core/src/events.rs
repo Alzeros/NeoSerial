@@ -23,6 +23,7 @@ pub enum WindowEvent {
     TxLine(Arc<LogLine>),
     ConnectionState(ConnectionState),
     ConnectionMode(ConnectionMode),
+    LoggingChanged(LoggingStatus),
     AutoConnectChanged(Option<AutoConnectBinding>),
     RxUpdate(RxUpdate),
     TxUpdate(TxUpdate),
@@ -37,7 +38,6 @@ pub enum WindowEvent {
 #[derive(Clone, Debug)]
 pub enum GlobalEvent {
     SettingsChanged,
-    LoggingChanged(LoggingStatus),
     SendHistoryChanged(Vec<String>),
     SequenceChanged { source: String },
     CommandIndexChanged,

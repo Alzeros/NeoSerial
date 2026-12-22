@@ -4,14 +4,12 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex};
 
-use crossbeam_channel::Sender;
-
 use crate::config::send_history::SendHistory;
 use crate::config::settings::Settings;
 use crate::connection::{ConnectingSet, ConnectionHandle};
 use crate::events::{EventSink, GlobalEvent, WindowEvent};
 use crate::host::HostBridge;
-use crate::logging::file_logger::FileLogger;
+use crate::logging::port_log_manager::PortLogManager;
 use crate::mcp::call_log::McpCallLog;
 use crate::mcp::registry::RegistryHandle;
 use crate::paths::{CorePolicy, StoragePaths};
@@ -42,10 +40,8 @@ pub struct AppCore {
     /// 脚本序列代际号分配器（取代旧版全局 `SEQUENCE_RUN_SEQ`）。
     pub sequence_run_seq: AtomicU64,
 
-    /// 全局文件存盘器与行通道。
-    pub file_logger: Mutex<Option<FileLogger>>,
-    pub line_sender: Mutex<Option<Sender<String>>>,
-    pub last_log_path: Mutex<Option<String>>,
+    /// 串口文件存盘按端口隔离，窗口和 MCP 共用。
+    pub port_loggers: PortLogManager,
 
     /// 持久化设置与发送历史。
     pub settings: Mutex<Settings>,
@@ -85,9 +81,7 @@ impl AppCore {
             auto_connect_seq: AtomicU64::new(1),
             sequences: Arc::new(Mutex::new(HashMap::new())),
             sequence_run_seq: AtomicU64::new(0),
-            file_logger: Mutex::new(None),
-            line_sender: Mutex::new(None),
-            last_log_path: Mutex::new(None),
+            port_loggers: PortLogManager::new(),
             settings: Mutex::new(settings),
             send_history: Mutex::new(send_history),
             kb_refreshing: AtomicBool::new(false),

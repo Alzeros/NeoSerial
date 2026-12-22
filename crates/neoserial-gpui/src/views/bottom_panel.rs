@@ -1,7 +1,7 @@
 //! 对应原 `BottomPanel.svelte`：
 //! - 工具行：清空日志 / 暂停继续 / Ctrl-Z / 选项弹层（行号、时间戳、HEX显示、HEX发送、回车换行、记录发送、编码）
 //! - 输入行：内嵌 `HEX` / `CRLF` 芯片 + IME 兼容回车发送 + 30ms 节流与防重入
-//! - 可折叠文件分块发送（原生文件选择 + 内嵌进度条）与全局日志存盘（新建/续写/停止/错误展示）
+//! - 可折叠文件分块发送（原生文件选择 + 内嵌进度条）与按端口隔离的日志存盘（新建/续写/停止/错误展示）
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -15,7 +15,6 @@ use gpui_kit::gpui::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window,
 };
 use neoserial_core::config::settings::{DisplayMode, LineEnding, TextEncoding, UiSettings};
-use neoserial_core::services::logging::LoggingStatus;
 use neoserial_core::services::send::FileSendProgress;
 
 use crate::app_hub::GlobalAppHub;
@@ -32,6 +31,7 @@ use crate::components::{
 use crate::theme::{NeoPalette, NeoThemeState};
 use gpui_kit::gpui::{Focusable as _, ScrollHandle};
 use neoserial_core::ui_logic::suggest::Suggestions;
+mod logging;
 mod suggestions;
 
 /// 底部栏交互产生的 UI 开关与操作事件（由父窗口同步到 `SerialLogView` 并防抖持久化）。
@@ -78,11 +78,7 @@ pub struct BottomPanel {
     file_send_busy: bool,
     file_send_progress: f32,
     file_send_error: Option<String>,
-    // 全局日志存盘镜像
-    logging_active: bool,
-    logging_path: Option<String>,
-    logging_started: bool,
-    logging_error: Option<String>,
+    logging: logging::LogControls,
     pub(super) suggestions: Suggestions,
     forced_history: bool,
     suggest_scroll: ScrollHandle,
@@ -94,7 +90,7 @@ impl EventEmitter<BottomPanelEvent> for BottomPanel {}
 impl BottomPanel {
     pub fn new(
         ui: &UiSettings,
-        logging: &LoggingStatus,
+        window_label: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -162,10 +158,7 @@ impl BottomPanel {
             file_send_busy: false,
             file_send_progress: 0.0,
             file_send_error: None,
-            logging_active: logging.active,
-            logging_path: logging.path.clone(),
-            logging_started: logging.path.is_some(),
-            logging_error: logging.error.clone(),
+            logging: logging::LogControls::new(window_label),
             _subs: vec![sub, keys],
             suggestions: Suggestions::default(),
             forced_history: false,
@@ -221,23 +214,6 @@ impl BottomPanel {
         self.show_file_log_panel = show_file_log_panel;
         if !show_file_log_panel {
             self.extra_open = false;
-        }
-        cx.notify();
-    }
-
-    pub fn sync_logging_status(&mut self, status: &LoggingStatus, cx: &mut Context<Self>) {
-        self.logging_active = status.active;
-        if let Some(p) = &status.path {
-            if status.active || self.logging_path.is_none() {
-                self.logging_path = Some(p.clone());
-                self.logging_started = true;
-            }
-        }
-        if status.active {
-            self.logging_error = None;
-        }
-        if let Some(err) = &status.error {
-            self.logging_error = Some(err.clone());
         }
         cx.notify();
     }
@@ -381,111 +357,6 @@ impl BottomPanel {
                         panel.file_send_progress = 0.0;
                         cx.emit(BottomPanelEvent::Error {
                             title: "文件发送失败".into(),
-                            detail: err,
-                        });
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    fn handle_pick_log_path(&mut self, cx: &mut Context<Self>) {
-        let core = Arc::clone(&cx.global::<GlobalAppHub>().0.read(cx).core);
-        let default_dir = core.paths.default_logs_dir();
-        let _ = std::fs::create_dir_all(&default_dir);
-        let suggested = format!(
-            "neoserial_{}.log",
-            neoserial_core::util::time_fmt::now_local_compact()
-        );
-        let rx = crate::host::dialog::save_file_async(crate::host::dialog::SaveFileRequest {
-            title: "选择串口日志保存位置".into(),
-            initial_dir: Some(default_dir),
-            default_name: Some(suggested),
-            default_ext: Some("log".into()),
-            filters: vec![
-                crate::host::dialog::FileFilter::new("日志文件 (*.log;*.txt)", "*.log;*.txt"),
-                crate::host::dialog::FileFilter::new("所有文件 (*.*)", "*.*"),
-            ],
-        });
-        cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(path))) = rx.recv().await {
-                let path_str = path.to_string_lossy().to_string();
-                let was_active = this.read_with(cx, |p, _| p.logging_active).unwrap_or(false);
-                if was_active {
-                    let _ = core
-                        .runtime
-                        .spawn(neoserial_core::services::logging::stop_logging(Arc::clone(
-                            &core,
-                        )))
-                        .await;
-                }
-                let _ = this.update(cx, |panel, cx| {
-                    panel.logging_path = Some(path_str);
-                    panel.logging_active = false;
-                    panel.logging_started = false;
-                    panel.logging_error = None;
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
-    }
-
-    fn handle_toggle_logging(&mut self, cx: &mut Context<Self>) {
-        let core = Arc::clone(&cx.global::<GlobalAppHub>().0.read(cx).core);
-        if self.logging_active {
-            cx.spawn(async move |this, cx| {
-                let res = core
-                    .runtime
-                    .spawn(neoserial_core::services::logging::stop_logging(Arc::clone(
-                        &core,
-                    )))
-                    .await
-                    .unwrap_or_else(|e| Err(format!("停止存盘异常: {e}")));
-                let _ = this.update(cx, |panel, cx| {
-                    if let Err(err) = res {
-                        cx.emit(BottomPanelEvent::Error {
-                            title: "停止存盘失败".into(),
-                            detail: err,
-                        });
-                    } else {
-                        panel.logging_active = false;
-                    }
-                    cx.notify();
-                });
-            })
-            .detach();
-            return;
-        }
-
-        let target = if self.logging_started {
-            None
-        } else {
-            self.logging_path.clone()
-        };
-        cx.spawn(async move |this, cx| {
-            let res = core
-                .runtime
-                .spawn(neoserial_core::services::logging::start_logging(
-                    Arc::clone(&core),
-                    target,
-                ))
-                .await
-                .unwrap_or_else(|e| Err(format!("启动存盘异常: {e}")));
-            let _ = this.update(cx, |panel, cx| {
-                match res {
-                    Ok(actual_path) => {
-                        panel.logging_path = Some(actual_path);
-                        panel.logging_active = true;
-                        panel.logging_started = true;
-                        panel.logging_error = None;
-                    }
-                    Err(err) => {
-                        panel.logging_error = Some(err.clone());
-                        cx.emit(BottomPanelEvent::Error {
-                            title: "启动日志存盘失败".into(),
                             detail: err,
                         });
                     }
@@ -897,16 +768,19 @@ impl Render for BottomPanel {
                     .map(short_file_name)
                     .unwrap_or_else(|| "点击选择发送文件路径".to_string());
                 let log_path_label = self
-                    .logging_path
-                    .as_deref()
+                    .logging
+                    .path()
                     .map(short_file_name)
                     .unwrap_or_else(|| "点击选择日志保存路径".to_string());
                 let send_pct = self.file_send_progress;
-                let log_btn_label = if self.logging_error.is_some() && !self.logging_active {
+                let log_btn_label = if self.logging.busy {
+                    "处理中…"
+                } else if self.logging.status.error.is_some() && !self.logging.status.active {
                     "记录失败"
-                } else if self.logging_active {
+                } else if self.logging.status.active {
                     "停止"
-                } else if self.logging_started {
+                } else if self.logging.status.path.is_some() && self.logging.selected_path.is_none()
+                {
                     "继续记录"
                 } else {
                     "开始记录"
@@ -1053,11 +927,13 @@ impl Render for BottomPanel {
                                                 .px_3()
                                                 .rounded(radius_sm)
                                                 .border_1()
-                                                .border_color(if self.logging_error.is_some() {
-                                                    err_color
-                                                } else {
-                                                    border
-                                                })
+                                                .border_color(
+                                                    if self.logging.status.error.is_some() {
+                                                        err_color
+                                                    } else {
+                                                        border
+                                                    },
+                                                )
                                                 .bg(bg_input)
                                                 .flex()
                                                 .items_center()
@@ -1077,8 +953,8 @@ impl Render for BottomPanel {
                                                 ),
                                         )
                                         .child({
-                                            let log_err = self.logging_error.is_some()
-                                                && !self.logging_active;
+                                            let log_err = self.logging.status.error.is_some()
+                                                && !self.logging.status.active;
                                             div()
                                                 .id("bp-log-toggle")
                                                 .flex()

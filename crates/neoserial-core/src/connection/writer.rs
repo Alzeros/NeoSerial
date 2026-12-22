@@ -67,7 +67,14 @@ pub fn spawn_writer(
                     match write_err {
                         None => {
                             if emit_line {
-                                emit_tx_line(&core, &rx_history, &window_label, &line_index, data);
+                                emit_tx_line(
+                                    &core,
+                                    &port_name,
+                                    &rx_history,
+                                    &window_label,
+                                    &line_index,
+                                    data,
+                                );
                             }
                         }
                         Some(e) => {

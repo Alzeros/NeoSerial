@@ -13,7 +13,12 @@ use crate::state::AppCore;
 use crate::util::log_format::{format_line_for_file, DisplayConfig};
 
 /// 把积攒的行 flush 出去：零拷贝推 `WindowEvent::RxLines(Vec<Arc<LogLine>>)` + 送文件日志。
-fn emit_lines(core: &AppCore, batch: Vec<Arc<LogLine>>, window_label: &Arc<RwLock<String>>) {
+fn emit_lines(
+    core: &AppCore,
+    port: &str,
+    batch: Vec<Arc<LogLine>>,
+    window_label: &Arc<RwLock<String>>,
+) {
     let cfg = core.settings.lock().ok().map(|s| DisplayConfig {
         show_timestamp: s.ui.show_timestamp,
         log_send: s.ui.log_send,
@@ -23,12 +28,8 @@ fn emit_lines(core: &AppCore, batch: Vec<Arc<LogLine>>, window_label: &Arc<RwLoc
             crate::util::log_format::DirLabel::Short
         },
     });
-    let sender = core
-        .line_sender
-        .lock()
-        .ok()
-        .and_then(|ls| ls.as_ref().cloned());
     let label = window_label.read().map(|s| s.clone()).unwrap_or_default();
+    let sender = crate::services::logging::line_sender(core, port, &label);
 
     if let (Some(c), Some(tx)) = (&cfg, &sender) {
         for line in &batch {
@@ -120,7 +121,7 @@ pub fn spawn_reader(
             &rx_history,
             &line_index,
             || load_error_keywords(&core),
-            |lines| emit_lines(&core, lines, &window_label),
+            |lines| emit_lines(&core, &port_name, lines, &window_label),
             || emit_rx_update(&core, &window_label, &port_name, &rx_bytes),
             |error| {
                 let retry = shared && error.kind() == std::io::ErrorKind::Other;
@@ -265,6 +266,106 @@ mod tests {
     use super::*;
     use std::io::{Error, ErrorKind};
     use std::sync::atomic::Ordering;
+
+    #[tokio::test]
+    async fn file_logging_isolates_rx_and_tx_across_windows() {
+        use crate::services::{connection::WindowPort, logging, send::send};
+        use crate::{AppCore, ChannelEventSink, CorePolicy, NoopHostBridge, StoragePaths};
+        let dir = std::env::temp_dir().join(format!("neo-log-routes-{}", rand::random::<u64>()));
+        std::fs::create_dir(&dir).unwrap();
+        let (sink, _events) = ChannelEventSink::unbounded();
+        let core = AppCore::new(
+            StoragePaths::isolated(dir.clone()),
+            CorePolicy::dev_isolated(),
+            tokio::runtime::Handle::current(),
+            sink,
+            Arc::new(NoopHostBridge),
+        );
+        core.settings.lock().unwrap().ui.log_send = true;
+        let mut receivers = Vec::new();
+        let mut targets = Vec::new();
+        for (port, label) in [("COM5", "win-a"), ("COM6", "win-b")] {
+            let (mut h, rx) = crate::mcp::state::test_support::fake_connection(port);
+            *h.window_label.write().unwrap() = label.into();
+            let conn_id = format!("test-{port}");
+            h.rx_history = Arc::new(RxHistory::with_conn_id(100, conn_id.clone()));
+            receivers.push(rx);
+            core.connections.lock().unwrap().insert(port.into(), h);
+            targets.push(WindowPort {
+                label: label.into(),
+                port: port.into(),
+                conn_id,
+            });
+        }
+        // 打开串口会先启动读线程，登记连接和清理另一窗口的预开日志发生在之后。
+        let prearmed = dir.join("prearmed.log");
+        logging::start_for_window(
+            &core,
+            "win-b",
+            "COM7",
+            Some(prearmed.to_string_lossy().into_owned()),
+        )
+        .unwrap();
+        let early = Arc::new(LogLine::now(Dir::Rx, b"early".to_vec(), &[], 1));
+        emit_lines(
+            &core,
+            "COM7",
+            vec![early],
+            &Arc::new(RwLock::new("win-a".into())),
+        );
+        logging::on_port_attached(&core, "COM7", "win-a");
+        let before_attach = std::fs::read_to_string(prearmed).unwrap();
+        let traffic = |p: &WindowPort, stage: &str| {
+            send(&core, format!("{}-{stage}-TX", p.port), "Crlf", false, p).unwrap();
+            let conns = core.connections.lock().unwrap();
+            let h = &conns[&p.port];
+            let raw = format!("{}-{stage}-RX", p.port).into_bytes();
+            let index = h.line_index.fetch_add(1, Ordering::SeqCst) + 1;
+            let batch = h
+                .rx_history
+                .push_many(Dir::Rx, vec![LogLine::now(Dir::Rx, raw, &[], index)]);
+            emit_lines(&core, &h.port, batch, &h.window_label);
+        };
+        let file_a = dir.join("port-a.log");
+        let file_b = dir.join("port-b.log");
+        logging::start_for_window(
+            &core,
+            "win-a",
+            "COM5",
+            Some(file_a.to_string_lossy().into_owned()),
+        )
+        .unwrap();
+        for p in &targets {
+            traffic(p, "first");
+        }
+        logging::start_for_window(
+            &core,
+            "win-b",
+            "COM6",
+            Some(file_b.to_string_lossy().into_owned()),
+        )
+        .unwrap();
+        for p in &targets {
+            traffic(p, "both");
+        }
+        logging::stop_for_window(&core, "win-b", "COM6").unwrap();
+        for p in &targets {
+            traffic(p, "last");
+        }
+        logging::stop_for_window(&core, "win-a", "COM5").unwrap();
+        let a = std::fs::read_to_string(file_a).unwrap();
+        let b = std::fs::read_to_string(file_b).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert!(!a.contains("COM6") && !b.contains("COM5"), "{a}\n{b}");
+        for direction in ["RX", "TX"] {
+            for stage in ["first", "both", "last"] {
+                assert!(a.contains(&format!("COM5-{stage}-{direction}")));
+            }
+            assert!(b.contains(&format!("COM6-both-{direction}")));
+        }
+        assert_eq!(b.lines().count(), 2);
+        assert!(before_attach.is_empty(), "{before_attach}");
+    }
 
     #[test]
     fn read_error_flushes_unterminated_rdy_before_closing_history() {

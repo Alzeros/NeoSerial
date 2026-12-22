@@ -54,7 +54,14 @@ pub fn send(
     line_ending.append_bytes(&mut data);
 
     let len = data.len();
-    emit_tx_line(core, &rx_history, &window_label, &line_index, data.clone());
+    emit_tx_line(
+        core,
+        &target.port,
+        &rx_history,
+        &window_label,
+        &line_index,
+        data.clone(),
+    );
 
     write_tx
         .send(WriteCommand::SendSilent(data))
@@ -66,6 +73,7 @@ pub fn send(
 /// 提交发送行并回显、写文件日志。命令、脚本序列、MCP 与写完的文件块共用此路径。
 pub fn emit_tx_line(
     core: &AppCore,
+    port: &str,
     rx_history: &Arc<RxHistory>,
     window_label: &Arc<RwLock<String>>,
     line_index: &Arc<std::sync::atomic::AtomicU64>,
@@ -80,17 +88,13 @@ pub fn emit_tx_line(
             crate::util::log_format::DirLabel::Short
         },
     });
-    let sender = core
-        .line_sender
-        .lock()
-        .ok()
-        .and_then(|ls| ls.as_ref().cloned());
     let log_send = cfg.map(|c| c.log_send).unwrap_or(true);
     if log_send {
         let idx = line_index.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         let line = LogLine::now(Dir::Tx, data, &[], idx);
+        let wl = window_label.read().map(|s| s.clone()).unwrap_or_default();
+        let sender = super::logging::line_sender(core, port, &wl);
         record_tx_line(rx_history, line, cfg.zip(sender), |committed| {
-            let wl = window_label.read().map(|s| s.clone()).unwrap_or_default();
             core.emit_to(&wl, WindowEvent::TxLine(committed));
         });
     }

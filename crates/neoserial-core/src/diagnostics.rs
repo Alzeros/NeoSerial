@@ -375,7 +375,7 @@ impl DiagnosticsHub {
         });
         let connections = build_sanitized_connections_summary(core);
         let mcp = crate::get_mcp_status(core).ok();
-        let logging = core.file_logger.lock().ok().map(|logger| logger.is_some());
+        let logging = !core.port_loggers.active_ports().is_empty();
 
         json!({
             "schema": DIAGNOSTICS_SCHEMA,

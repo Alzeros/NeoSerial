@@ -146,7 +146,7 @@ pub fn cleanup_and_shutdown(core: &Arc<AppCore>) {
     for p in &ports {
         let _ = services::connection::disconnect_port(core, p);
     }
-    let _ = services::logging::stop_logging_impl(core);
+    core.port_loggers.stop_all();
     if let Some(reg) = core.registry.lock().ok().and_then(|mut slot| slot.take()) {
         let _ = reg.unregister();
     }
