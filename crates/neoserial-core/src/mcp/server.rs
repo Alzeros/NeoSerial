@@ -64,8 +64,7 @@ pub fn server_info() -> ServerConfig {
     ))
 }
 
-/// 从 start_port 起递增找空闲端口,上限 start_port+20。
-/// 默认端口用没规律的值(34594)降低冲突概率;被占才递增兜底。
+/// 从首选端口起递增尝试最多 20 个端口，传 0 让系统分配临时端口。
 /// 成功返回 (端口号, 已绑定的 TcpListener);全被占返回错误。
 /// 返回 listener 而非端口号,避免 drop 后 rebind 的 TOCTOU 竞态。
 pub fn bind_port(start_port: u16) -> Result<(u16, std::net::TcpListener), String> {

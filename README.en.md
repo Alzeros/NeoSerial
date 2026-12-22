@@ -147,7 +147,9 @@ This needs a knowledge base service that serves a "manual AT command index" (HTT
 - Connections opened by an agent, or left behind by a closed window, put a red dot on **+**. Hover to list them, click one to open a window attached to it with its history backfilled.
 - **Stay in tray (托盘常驻)** (Settings → General → Background and exit, off by default):
   - **On**: closing a window keeps its connection alive, still receiving, logging and running sequences. Closing every window leaves the app in the tray with MCP still available. The tray menu can open a new window, open or switch to a connection, or quit.
-  - **Off**: closing a window disconnects the connections it opened (agent-opened ones are handed back to the agent); closing the last window quits. If an agent connection is still alive at that point, you are asked to confirm first.
+  - With this option off, closing a window releases serial ports opened by that window and returns agent connections to the agent. Closing the last window quits the app.
+  - When MCP is running, GPUI asks once whether to stay in the tray on closing the last window. Choosing to exit saves your choice. Cancelling leaves the question open for next time. GPUI still asks before disconnecting active agent connections.
+  - **Settings → Extensions → MCP service → Keep MCP running after closing windows** controls the same tray setting. Apply or save to activate it.
 
 ### Appearance
 
@@ -170,7 +172,14 @@ This needs a knowledge base service that serves a "manual AT command index" (HTT
 
 ## AI agent integration (MCP)
 
-On startup NeoSerial runs an MCP (Streamable HTTP) server on `127.0.0.1`, port `34594` by default, moving up if that port is taken. NeoSerial always owns the serial port and agents never open it directly, so you and the agent can work on the same connection at the same time.
+NeoSerial serves MCP over local Streamable HTTP. NeoSerial owns each serial port, so you and an agent can use the same connection.
+
+| Version | Suggested client entry | Default URL |
+| --- | --- | --- |
+| GPUI | `neoserial-gpui` | `http://127.0.0.1:34694/mcp` |
+| Tauri | `neoserial` | `http://127.0.0.1:34594/mcp` |
+
+On first launch after upgrading, GPUI changes the previous preferred port `34594` to `34694` and keeps other custom ports. You can change it back in settings. If the port is busy, GPUI tries the following ports. **Update existing GPUI clients manually** using the actual address shown in settings. The examples below use GPUI.
 
 ### Adding it to your client
 
@@ -180,7 +189,7 @@ The easiest way is the setup guide under **Settings → Extensions → MCP servi
 <summary>Claude Code</summary>
 
 ```bash
-claude mcp add --scope user --transport http neoserial http://127.0.0.1:34594/mcp
+claude mcp add --scope user --transport http neoserial-gpui http://127.0.0.1:34694/mcp
 ```
 </details>
 
@@ -188,14 +197,14 @@ claude mcp add --scope user --transport http neoserial http://127.0.0.1:34594/mc
 <summary>Codex</summary>
 
 ```bash
-codex mcp add neoserial --url http://127.0.0.1:34594/mcp
+codex mcp add neoserial-gpui --url http://127.0.0.1:34694/mcp
 ```
 
 Or merge into `~/.codex/config.toml`:
 
 ```toml
-[mcp_servers.neoserial]
-url = "http://127.0.0.1:34594/mcp"
+[mcp_servers.neoserial-gpui]
+url = "http://127.0.0.1:34694/mcp"
 ```
 </details>
 
@@ -203,7 +212,7 @@ url = "http://127.0.0.1:34594/mcp"
 <summary>Cursor (<code>~/.cursor/mcp.json</code>)</summary>
 
 ```json
-{ "mcpServers": { "neoserial": { "url": "http://127.0.0.1:34594/mcp" } } }
+{ "mcpServers": { "neoserial-gpui": { "url": "http://127.0.0.1:34694/mcp" } } }
 ```
 </details>
 
@@ -211,15 +220,15 @@ url = "http://127.0.0.1:34594/mcp"
 <summary>VS Code Copilot (<code>.vscode/mcp.json</code> or user configuration)</summary>
 
 ```json
-{ "servers": { "neoserial": { "type": "http", "url": "http://127.0.0.1:34594/mcp" } } }
+{ "servers": { "neoserial-gpui": { "type": "http", "url": "http://127.0.0.1:34694/mcp" } } }
 ```
 </details>
 
-Other clients: choose the Streamable HTTP transport, name it `neoserial`, and use the URL above.
+Other clients: choose the Streamable HTTP transport, name it `neoserial-gpui`, and use the URL above.
 
 To verify, send this to your client:
 
-> Call NeoSerial's list_ports and list the available serial ports. Only read the port list: do not connect to any port and do not send data. If the tool is unavailable, say so instead of guessing.
+> Call list_ports on neoserial-gpui and list the available serial ports. Only read the port list: do not connect to any port and do not send data. If the tool is unavailable, say so instead of guessing.
 
 The **MCP log (MCP 日志)** tab on the right shows every tool call from the agent in real time (tool, arguments, success, duration).
 
@@ -253,7 +262,7 @@ Tool execution results return `{ ok: bool, ... }`: `ok=false` includes an `error
 - **Reading an AI reference.** Pass the clipboard’s `expected_conn_id` on the initial search, each selected range, each page and every context lookup. Request a new reference if the connection has expired. Report an incomplete range when a page returns `dropped=true`.
 - **Asynchronous responses.** Use `send_and_read(port="COM5", text="AT", expect=["^OK$","^ERROR$"], regex=true, timeout_ms=3000)` to wait for a complete AT terminator line. For a separate send followed by a URC, capture `get_status(port).seq` before sending and pass it to `wait_for.since_seq` to include immediate replies.
 - **Long logs.** Use `search_history(port="COM5", query="ERROR", context_lines=2)` to see an error with nearby Tx lines. Inspect `dropped` for an evicted range and `text_truncated` for a long-line excerpt. Page with the returned `next_since_seq` or `next_until_seq`.
-- **Finding the instance**: read `%APPDATA%\neoserial\mcp-registry.json` (fixed path, also used in portable mode) and take an entry whose `heartbeat_at` is within the last 30 seconds; use its `port`. `connections` lists the open COM ports and their baud rates. No fresh entry means NeoSerial is not running: start it and wait for it to register, or probe ports upward from 34594 with `get_status`.
+- **Finding the instance**. Read `mcp-registry.json` in the GPUI data directory, normally `%LOCALAPPDATA%\neoserial-gpui`. Tauri uses `%APPDATA%\neoserial\mcp-registry.json`. Pick an entry with a heartbeat in the last 30 seconds. Its `port` is the current MCP port and `connections` lists the open serial ports and baud rates.
 - **Baud rate mismatches are errors**: calling `connect` on an already-open port with a different baud rate fails instead of silently keeping the old one. Changing the baud rate requires `disconnect` first, which drops the connection the user is working on, so ask the user before doing it.
 - **Reconnecting**: connecting to the same port right after `disconnect` can, in rare cases, report "port in use" because the driver has not released it yet. Wait 0.5–1 s and retry.
 - **Enum parameters** (`ending`, `data_bits`, `parity`, `flow_control`) are case-insensitive, but invalid values are rejected rather than silently replaced with defaults.
@@ -278,7 +287,7 @@ Data lives in two places: the **config directory** (default `%APPDATA%\neoserial
 | `command-index.json` | cache | Manual command cache, rebuildable by refreshing |
 | `logs\` | cache | Default log file location |
 | `diagnostics\` | cache | Crash reports in GPUI or frontend diagnostic logs in Tauri, separate from serial log files |
-| `mcp-registry.json` | **fixed** `%APPDATA%\neoserial` | MCP port and open ports, for agents to discover the instance |
+| `mcp-registry.json` | GPUI data directory or `%APPDATA%\neoserial` for Tauri | MCP port and open ports, for agents to discover the instance |
 
 - **Portable mode**: put an empty file `neoserial.portable` next to the exe and config, cache and WebView2 data all go to `<exe folder>\data`. The `NEOSERIAL_DATA_DIR` environment variable does the same with higher priority. Both are read at startup only; existing data is not moved automatically.
 - **The registry does not move with portable mode**: it is the agreed location for agents to find the instance. Entries carry a heartbeat and readers check freshness, so a copy roamed to another machine cannot mislead an agent.

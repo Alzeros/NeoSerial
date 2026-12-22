@@ -1618,6 +1618,9 @@ impl SettingsDialog {
         let show_mcp_tab = self.draft.current["ui"]["show_mcp_tab"]
             .as_bool()
             .unwrap_or(true);
+        let keep_running = self.draft.current["ui"]["background_mode"]
+            .as_bool()
+            .unwrap_or(false);
         let mcp_policy_enabled = hub.core.policy.mcp_enabled;
         let mcp_auto_start = hub.settings.mcp.auto_start;
         let status_res = neoserial_core::get_mcp_status(&hub.core);
@@ -2001,6 +2004,10 @@ impl SettingsDialog {
                 .border_t_1()
                 .border_color(p.border)
                 .child(step_heading("1", "添加到客户端"))
+                .child(
+                    div().text_size(px(12.)).line_height(px(18.)).text_color(p.muted_foreground)
+                        .child("旧版 GPUI 用户请更新客户端地址。与 Tauri 同时使用时，请保留 neoserial，另加 neoserial-gpui。"),
+                )
                 .when(!first_is_merge, |el| {
                     el.child(
                         div()
@@ -2199,6 +2206,27 @@ impl SettingsDialog {
                     .border_color(p.border)
                     .child(
                         div().px(px(12.)).py(px(8.)).child(switch_row(
+                            "sw-mcp-background",
+                            "关闭窗口后保持 MCP 服务运行",
+                            keep_running,
+                            false,
+                            Some(self.help(
+                                "mcp-background",
+                                false,
+                                "托盘常驻",
+                                "与「通用 → 后台与退出 → 托盘常驻」共用同一个开关。应用后，关窗会保留串口连接和正在运行的 MCP 服务。要彻底退出，请右键托盘图标选择「退出」。",
+                                p,
+                                cx,
+                            )),
+                            p,
+                            cx.listener(move |s, _, _, cx| {
+                                s.set("/ui/background_mode", json!(!keep_running), cx)
+                            }),
+                        )),
+                    )
+                    .child(div().h(px(1.)).w_full().bg(p.border))
+                    .child(
+                        div().px(px(12.)).py(px(8.)).child(switch_row(
                             "sw-mcp-tab",
                             "显示 MCP 日志标签页",
                             show_mcp_tab,
@@ -2233,7 +2261,7 @@ impl SettingsDialog {
                                         "mcp-port",
                                         false,
                                         "MCP 端口",
-                                        "端口被占用时，会自动向上寻找可用端口。修改后需重启应用生效。",
+                                        "GPUI 默认使用 34694，Tauri 默认使用 34594。端口被占用时会向上顺延。修改后请重启应用，并将下方的实际服务地址更新到客户端。",
                                         p,
                                         cx,
                                     )),

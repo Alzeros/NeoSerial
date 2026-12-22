@@ -1,4 +1,4 @@
-//! 5 大主流 MCP 客户端接入向导与配置模板（1:1 移植自 `src/lib/mcpSetup.ts`）。
+//! GPUI 客户端接入向导。使用独立的配置名，方便与 Tauri 版并行使用。
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum McpClient {
@@ -35,7 +35,7 @@ pub enum McpScope {
     Project,
 }
 
-pub const MCP_VERIFY_PROMPT: &str = "请调用 NeoSerial 的 list_ports，列出可用串口。只读取端口列表，不要连接串口，不要发送数据；如果工具不可用，请说明，不要猜测结果。";
+pub const MCP_VERIFY_PROMPT: &str = "请调用 neoserial-gpui 的 list_ports，列出可用串口。只读取端口列表，不要连接串口，不要发送数据；如果工具不可用，请说明，不要猜测结果。";
 
 pub fn mcp_endpoint(running: bool, port: Option<u16>) -> Option<String> {
     if !running {
@@ -79,13 +79,13 @@ pub fn mcp_setup_guide(client: McpClient, scope: McpScope, url: &str) -> SetupGu
                     "系统终端，先进入目标项目目录".into()
                 },
                 code: format!(
-                    "claude mcp add --scope {} --transport http neoserial {url}",
+                    "claude mcp add --scope {} --transport http neoserial-gpui {url}",
                     if user { "user" } else { "local" }
                 ),
                 merge: false,
             }],
             verification:
-                "在目标项目的终端运行 claude mcp get neoserial；在 Claude 会话中用 /mcp 检查连接和工具。"
+                "在目标项目的终端运行 claude mcp get neoserial-gpui；在 Claude 会话中用 /mcp 检查连接和工具。"
                     .into(),
             notes: "同名项已存在时，add 不会更新旧地址。先用 get 核对范围；项目中的同名项会优先于用户配置。配置后新建会话验证。"
                 .into(),
@@ -97,7 +97,7 @@ pub fn mcp_setup_guide(client: McpClient, scope: McpScope, url: &str) -> SetupGu
                 blocks.push(SetupBlock {
                     label: "终端命令".into(),
                     location: "系统终端（PowerShell 等）".into(),
-                    code: format!("codex mcp add neoserial --url {url}"),
+                    code: format!("codex mcp add neoserial-gpui --url {url}"),
                     merge: false,
                 });
             }
@@ -108,7 +108,7 @@ pub fn mcp_setup_guide(client: McpClient, scope: McpScope, url: &str) -> SetupGu
                 } else {
                     "目标项目的 .codex/config.toml".into()
                 },
-                code: format!("[mcp_servers.neoserial]\nurl = \"{url}\""),
+                code: format!("[mcp_servers.neoserial-gpui]\nurl = \"{url}\""),
                 merge: true,
             });
             SetupGuide {
@@ -119,16 +119,16 @@ pub fn mcp_setup_guide(client: McpClient, scope: McpScope, url: &str) -> SetupGu
                 },
                 blocks,
                 verification:
-                    "codex mcp get neoserial 可核对配置；在目标项目新建 Codex 会话，用 /mcp 检查实际连接。"
+                    "codex mcp get neoserial-gpui 可核对配置；在目标项目新建 Codex 会话，用 /mcp 检查实际连接。"
                         .into(),
-                notes: "已有 [mcp_servers.neoserial] 时更新该段，避免重复添加。项目配置需在信任项目后生效；自定义配置目录以客户端环境为准。"
+                notes: "已有 [mcp_servers.neoserial-gpui] 时更新该段，避免重复添加。项目配置需在信任项目后生效；自定义配置目录以客户端环境为准。"
                     .into(),
                 docs: "https://developers.openai.com/codex/mcp".into(),
             }
         }
         McpClient::Cursor => {
             let code = serde_json::to_string_pretty(&serde_json::json!({
-                "mcpServers": { "neoserial": { "url": url } }
+                "mcpServers": { "neoserial-gpui": { "url": url } }
             }))
             .unwrap_or_default();
             SetupGuide {
@@ -150,16 +150,16 @@ pub fn mcp_setup_guide(client: McpClient, scope: McpScope, url: &str) -> SetupGu
                     code,
                     merge: true,
                 }],
-                verification: "在 Cursor 的 MCP 设置中检查 neoserial 状态与工具列表；必要时重启客户端。"
+                verification: "在 Cursor 的 MCP 设置中检查 neoserial-gpui 状态与工具列表；必要时重启客户端。"
                     .into(),
-                notes: "将 neoserial 合并到已有 mcpServers 中，保留其他服务。已有同名项时更新它，并检查项目配置是否覆盖用户配置。"
+                notes: "将 neoserial-gpui 合并到已有 mcpServers 中，保留其他服务。已有同名项时更新它，并检查项目配置是否覆盖用户配置。"
                     .into(),
                 docs: "https://cursor.com/docs/mcp".into(),
             }
         }
         McpClient::Vscode => {
             let code = serde_json::to_string_pretty(&serde_json::json!({
-                "servers": { "neoserial": { "type": "http", "url": url } }
+                "servers": { "neoserial-gpui": { "type": "http", "url": url } }
             }))
             .unwrap_or_default();
             SetupGuide {
@@ -179,16 +179,16 @@ pub fn mcp_setup_guide(client: McpClient, scope: McpScope, url: &str) -> SetupGu
                     merge: true,
                 }],
                 verification:
-                    "执行 MCP: List Servers，选择 neoserial 检查或启动；在 Copilot 的工具列表中确认可用。"
+                    "执行 MCP: List Servers，选择 neoserial-gpui 检查或启动；在 Copilot 的工具列表中确认可用。"
                         .into(),
-                notes: "将 neoserial 合并到已有 servers 中，保留其他服务。用户配置按 VS Code 配置文件区分；远程工作区需核对服务运行位置。"
+                notes: "将 neoserial-gpui 合并到已有 servers 中，保留其他服务。用户配置按 VS Code 配置文件区分；远程工作区需核对服务运行位置。"
                     .into(),
                 docs: "https://code.visualstudio.com/docs/agent-customization/mcp-servers".into(),
             }
         }
         McpClient::Generic => SetupGuide {
             instructions:
-                "在客户端的“添加 MCP 服务”中选择 Streamable HTTP，名称填 neoserial，URL 使用上方服务地址。"
+                "在客户端的“添加 MCP 服务”中选择 Streamable HTTP，名称填 neoserial-gpui，URL 使用上方服务地址。"
                     .into(),
             blocks: vec![],
             verification:
@@ -213,7 +213,7 @@ mod tests {
         );
         assert_eq!(mcp_endpoint(true, Some(0)), None);
         assert_eq!(mcp_endpoint(true, None), None);
-        assert_eq!(mcp_endpoint(false, Some(34594)), None);
+        assert_eq!(mcp_endpoint(false, Some(34694)), None);
 
         let url = "http://127.0.0.1:34600/mcp";
         assert_eq!(McpClient::ALL[0], McpClient::Generic);
@@ -224,24 +224,31 @@ mod tests {
         let claude_u = mcp_setup_guide(McpClient::Claude, McpScope::User, url);
         assert_eq!(
             claude_u.blocks[0].code,
-            format!("claude mcp add --scope user --transport http neoserial {url}")
+            format!("claude mcp add --scope user --transport http neoserial-gpui {url}")
         );
         let claude_p = mcp_setup_guide(McpClient::Claude, McpScope::Project, url);
         assert!(claude_p.blocks[0].code.contains("--scope local"));
 
         let codex_u = mcp_setup_guide(McpClient::Codex, McpScope::User, url);
         assert_eq!(codex_u.blocks.len(), 2);
+        assert_eq!(
+            codex_u.blocks[0].code,
+            format!("codex mcp add neoserial-gpui --url {url}")
+        );
+        assert!(codex_u.blocks[1]
+            .code
+            .starts_with("[mcp_servers.neoserial-gpui]"));
         let codex_p = mcp_setup_guide(McpClient::Codex, McpScope::Project, url);
         assert_eq!(codex_p.blocks.len(), 1);
         assert!(codex_p.blocks[0].merge);
 
         let cursor = mcp_setup_guide(McpClient::Cursor, McpScope::User, url);
         let parsed: serde_json::Value = serde_json::from_str(&cursor.blocks[0].code).unwrap();
-        assert_eq!(parsed["mcpServers"]["neoserial"]["url"], url);
+        assert_eq!(parsed["mcpServers"]["neoserial-gpui"]["url"], url);
 
         let vscode = mcp_setup_guide(McpClient::Vscode, McpScope::Project, url);
         let parsed: serde_json::Value = serde_json::from_str(&vscode.blocks[0].code).unwrap();
-        assert_eq!(parsed["servers"]["neoserial"]["type"], "http");
-        assert_eq!(parsed["servers"]["neoserial"]["url"], url);
+        assert_eq!(parsed["servers"]["neoserial-gpui"]["type"], "http");
+        assert_eq!(parsed["servers"]["neoserial-gpui"]["url"], url);
     }
 }

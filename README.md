@@ -154,7 +154,9 @@ NeoSerial 是**单实例**的：再次启动只会把已有窗口拉到前台，
 - agent 建立的连接、或者窗口关掉后留下的连接，会在 **+** 上显示红点。悬停可以看到这些连接，点一下就开窗口接上，并回填历史日志。
 - **托盘常驻**（设置 → 通用 → 后台与退出，默认关）：
   - **开启**：关窗口不断开连接，后台继续收发、存日志、跑序列；关掉所有窗口后应用留在托盘，MCP 照常可用。托盘菜单可以新建窗口、打开或切换到某个连接、退出。
-  - **关闭**：关窗口会断开该窗口建立的连接（agent 建立的连接交还给 agent）；关掉最后一个窗口就退出。如果这时 agent 的连接还活着，会先弹窗确认。
+  - **关闭**时，关闭窗口会释放该窗口建立的串口，并将 agent 建立的串口交还给 agent。关闭最后一个窗口会退出应用。
+  - GPUI 的 MCP 服务运行时，首次关闭最后一个窗口会询问是否开启后台运行。选择「仍然退出」后会记住该选择，取消则下次再问。如果 agent 建立的串口仍在线，退出前仍会确认。
+  - **设置 → 扩展 → MCP 服务 → 关闭窗口后保持 MCP 服务运行** 与「托盘常驻」共用同一设置。应用或保存后生效。
 
 ### 外观
 
@@ -177,7 +179,14 @@ NeoSerial 是**单实例**的：再次启动只会把已有窗口拉到前台，
 
 ## AI agent 接入（MCP）
 
-NeoSerial 启动时会在 `127.0.0.1` 起一个 MCP（Streamable HTTP）服务，默认端口 `34594`，被占用时向上顺延。串口始终由 NeoSerial 持有，agent 不直接打开端口，所以人和 agent 可以同时操作同一个连接。
+MCP 服务使用本机 Streamable HTTP。串口由 NeoSerial 持有，用户和 agent 可以操作同一条连接。
+
+| 版本 | 建议的客户端配置名 | 默认地址 |
+| --- | --- | --- |
+| GPUI | `neoserial-gpui` | `http://127.0.0.1:34694/mcp` |
+| Tauri | `neoserial` | `http://127.0.0.1:34594/mcp` |
+
+旧版 GPUI 的首选端口若为 `34594`，升级后首次启动会改为 `34694`，其他自定义端口保留。需要原端口时可在设置中改回。端口被占用时，服务会向上顺延。**已有客户端需手动更新 GPUI 地址**，请以设置页显示的实际地址为准。下面的示例用于 GPUI。
 
 ### 添加到客户端
 
@@ -187,7 +196,7 @@ NeoSerial 启动时会在 `127.0.0.1` 起一个 MCP（Streamable HTTP）服务�
 <summary>Claude Code</summary>
 
 ```bash
-claude mcp add --scope user --transport http neoserial http://127.0.0.1:34594/mcp
+claude mcp add --scope user --transport http neoserial-gpui http://127.0.0.1:34694/mcp
 ```
 </details>
 
@@ -195,14 +204,14 @@ claude mcp add --scope user --transport http neoserial http://127.0.0.1:34594/mc
 <summary>Codex</summary>
 
 ```bash
-codex mcp add neoserial --url http://127.0.0.1:34594/mcp
+codex mcp add neoserial-gpui --url http://127.0.0.1:34694/mcp
 ```
 
 或者合并进 `~/.codex/config.toml`：
 
 ```toml
-[mcp_servers.neoserial]
-url = "http://127.0.0.1:34594/mcp"
+[mcp_servers.neoserial-gpui]
+url = "http://127.0.0.1:34694/mcp"
 ```
 </details>
 
@@ -210,7 +219,7 @@ url = "http://127.0.0.1:34594/mcp"
 <summary>Cursor（<code>~/.cursor/mcp.json</code>）</summary>
 
 ```json
-{ "mcpServers": { "neoserial": { "url": "http://127.0.0.1:34594/mcp" } } }
+{ "mcpServers": { "neoserial-gpui": { "url": "http://127.0.0.1:34694/mcp" } } }
 ```
 </details>
 
@@ -218,15 +227,15 @@ url = "http://127.0.0.1:34594/mcp"
 <summary>VS Code Copilot（<code>.vscode/mcp.json</code> 或用户配置）</summary>
 
 ```json
-{ "servers": { "neoserial": { "type": "http", "url": "http://127.0.0.1:34594/mcp" } } }
+{ "servers": { "neoserial-gpui": { "type": "http", "url": "http://127.0.0.1:34694/mcp" } } }
 ```
 </details>
 
-其他客户端：传输方式选 Streamable HTTP，名称填 `neoserial`，URL 填上面的地址。
+其他客户端：传输方式选 Streamable HTTP，名称填 `neoserial-gpui`，URL 填上面的地址。
 
 配好后可以在客户端里发这句话来验证：
 
-> 请调用 NeoSerial 的 list_ports，列出可用串口。只读取端口列表，不要连接串口，不要发送数据；如果工具不可用，请说明，不要猜测结果。
+> 请调用 neoserial-gpui 的 list_ports，列出可用串口。只读取端口列表，不要连接串口，不要发送数据；如果工具不可用，请说明，不要猜测结果。
 
 右侧 **MCP 日志** 页签会实时显示 agent 的每次工具调用（工具名、参数、成败、耗时）。
 
@@ -260,7 +269,7 @@ url = "http://127.0.0.1:34594/mcp"
 - **读取 AI 引用**：首次查询、逐段读取、续页和扩展上下文都携带剪贴板中的 `expected_conn_id`。引用失效时请用户重新复制。某页 `dropped=true` 表示待查范围已有缺口，分析时需注明。
 - **异步回包**：用 `send_and_read(port="COM5", text="AT", expect=["^OK$","^ERROR$"], regex=true, timeout_ms=3000)` 等待一整行终结符。若先发送再单独等 URC，先记下 `get_status(port).seq`，再发送，把该值交给 `wait_for.since_seq`，这样发送后立即到达的行也能被匹配。
 - **长日志**：用 `search_history(port="COM5", query="ERROR", context_lines=2)` 同时查看报错和邻近的 Tx。结果中 `dropped` 表示查询范围曾被淘汰，`text_truncated` 标记超长行片段。翻页时使用返回的 `next_since_seq` 或 `next_until_seq`。
-- **发现实例**：读 `%APPDATA%\neoserial\mcp-registry.json`（路径固定，便携模式也写在这里），取 `heartbeat_at` 在 30 秒内的条目，用它的 `port`；`connections` 里列出了已连的 COM 和波特率。没有有效条目说明 NeoSerial 没在运行，可以启动它再等它登记；也可以从 34594 起逐个端口调用 `get_status` 探测。
+- **发现实例**时，GPUI 请读取其数据目录内的 `mcp-registry.json`，默认位于 `%LOCALAPPDATA%\neoserial-gpui`。Tauri 使用 `%APPDATA%\neoserial\mcp-registry.json`。取最近 30 秒有心跳的条目，用 `port` 获取实际监听端口，`connections` 列出该实例的串口与波特率。
 - **波特率不一致会报错**：`connect` 已连着的端口时，如果请求的波特率和现有连接不同会直接报错，不会悄悄沿用旧值。要改波特率得先 `disconnect`，这会断开用户正在用的连接，应先征得用户同意。
 - **重连**：`disconnect` 后立即 `connect` 同一端口，极少数情况下驱动还没释放，会提示"端口被占用"，等 0.5–1 秒重试即可。
 - **枚举参数**（`ending`、`data_bits`、`parity`、`flow_control`）不区分大小写，但写错会直接报错，不会悄悄换成默认值。
@@ -285,7 +294,7 @@ url = "http://127.0.0.1:34594/mcp"
 | `command-index.json` | 缓存目录 | 手册指令缓存，可以重新刷新得到 |
 | `logs\` | 缓存目录 | 默认的日志存盘位置 |
 | `diagnostics\` | 缓存目录 | GPUI 版保留崩溃记录，Tauri 版保留前端诊断日志。与串口日志存盘相互独立 |
-| `mcp-registry.json` | **固定** `%APPDATA%\neoserial` | MCP 端口与已连端口，供 agent 发现实例 |
+| `mcp-registry.json` | GPUI 数据目录，Tauri 固定为 `%APPDATA%\neoserial` | MCP 端口与已连端口，供 agent 发现实例 |
 
 - **便携模式**：在 exe 同目录放一个空文件 `neoserial.portable`，配置和缓存都会存到 `<exe 目录>\data`，WebView2 数据也一样。也可以用环境变量 `NEOSERIAL_DATA_DIR` 指定目录，它的优先级更高。两种方式都只在启动时生效，已有数据不会自动搬过去。
 - **registry 不随便携目录移动**：它是 agent 找实例的约定位置。条目带心跳，读取方会检查是否新鲜，即使被漫游同步到别的机器也不会误导 agent。

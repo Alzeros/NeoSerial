@@ -108,9 +108,11 @@ TX 回显统一走 `emit_tx_line`：手动发送、脚本序列、文件发送�
 
 ## MCP
 
+- GPUI 首选端口为 `34694`，Tauri 保持 `34594`。GPUI 启动时通过 `mcp.gpui_port_migrated` 判断旧配置，仅一次性迁移旧默认值。接入向导使用 `neoserial-gpui` 作为配置名，地址取自当前实际监听端口。
+- GPUI 的 MCP 设置页和通用页都编辑 `ui.background_mode`。MCP 正在运行且未开启常驻时，首次关闭最后一个窗口会询问用户。选择后台或退出后保存 `mcp.background_prompt_answered`，取消不写入。仍存活的 agent 连接和未保存的设置各自保留退出确认。
 - rmcp Streamable HTTP server，`bind_port` 从配置端口起最多尝试 20 个端口，返回已绑定的 listener 交给 tokio，避免先 drop 再 rebind 的竞态。
 - MCP 和 GUI 共享同一个 `connections` Arc，这是"人和 agent 共用连接"的前提。
-- registry（`%APPDATA%\neoserial\mcp-registry.json`）：每个条目记录 `pid`、`port`、`connections[{com, baud}]`、`started_at`、`heartbeat_at`；每 5 秒心跳一次，写入时先写临时文件再改名；退出时注销。
+- GPUI 的 `mcp-registry.json` 保存在 GPUI 数据根，默认位于 `%LOCALAPPDATA%\neoserial-gpui`。Tauri 在 `%APPDATA%\neoserial` 下单独登记。每个条目记录 `pid`、`port`、`connections[{com, baud}]`、`started_at`、`heartbeat_at`；每 5 秒心跳一次，写入时先写临时文件再改名；退出时注销。
 - 调用记录（`mcp/call_log.rs`）：进程内环形缓冲，最多 200 条，参数截断到 500 字符，只存内存，供 MCP 日志页签显示。
 - 本机自检（`mcp/diagnostics.rs`）：只检测本进程实际绑定的地址，做 `initialize` + `tools/list`，不执行串口工具。
 

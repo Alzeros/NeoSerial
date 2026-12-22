@@ -78,7 +78,10 @@ pub fn start_mcp(core: &Arc<AppCore>) -> Option<u16> {
     let preferred_port = if core.policy.mcp_ephemeral_port {
         0
     } else {
-        core.settings.lock().map(|s| s.mcp.port).unwrap_or(34594)
+        core.settings
+            .lock()
+            .map(|s| s.mcp.port)
+            .unwrap_or(config::settings::DEFAULT_MCP_PORT)
     };
     let (port, listener) = match mcp::server::bind_port(preferred_port) {
         Ok(p) => p,

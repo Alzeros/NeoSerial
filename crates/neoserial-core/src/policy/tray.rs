@@ -85,14 +85,14 @@ pub struct ClosePlan {
     pub exit_app: bool,
     /// 后台模式下关掉最后一个窗口 → 该发“仍在后台运行”提示。
     pub tray_hint: bool,
-    /// 轻量模式关最后一个窗口、但 agent 建的连接还活着：先弹确认，本次不退出也不动连接。
+    /// 轻量模式关闭末窗时，保护活跃的 agent 连接并询问首次后台运行选择。
     pub confirm_exit: bool,
 }
 
 pub fn close_plan(
     background_mode: bool,
     is_last_window: bool,
-    has_agent_connections: bool,
+    needs_mcp_confirmation: bool,
 ) -> ClosePlan {
     if background_mode {
         ClosePlan {
@@ -103,7 +103,7 @@ pub fn close_plan(
         }
     } else {
         let would_exit = is_last_window;
-        let confirm_exit = would_exit && has_agent_connections;
+        let confirm_exit = would_exit && needs_mcp_confirmation;
         ClosePlan {
             connections: ConnPolicy::ReleaseGuiKeepAgent,
             exit_app: would_exit && !confirm_exit,

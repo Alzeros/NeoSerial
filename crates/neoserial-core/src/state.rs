@@ -66,7 +66,7 @@ impl AppCore {
         host: Arc<dyn HostBridge>,
     ) -> Arc<Self> {
         crate::config::migrate::run_once(&paths);
-        let settings = Settings::load_from(&paths.settings_file());
+        let settings = Settings::load_for_gpui(&paths.settings_file());
         let send_history = SendHistory::load_from(&paths.send_history_file());
 
         Arc::new(Self {

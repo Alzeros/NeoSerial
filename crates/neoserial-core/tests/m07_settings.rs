@@ -35,6 +35,70 @@ fn core() -> Arc<AppCore> {
 }
 
 #[tokio::test]
+async fn gpui_mcp_default_port_is_separate_and_old_default_migrates_only_once() {
+    let core = core();
+    let paths = core.paths.clone();
+    let path = paths.settings_file();
+    let open = || {
+        AppCore::new(
+            paths.clone(),
+            CorePolicy::dev_isolated(),
+            tokio::runtime::Handle::current(),
+            Arc::new(NoopEventSink),
+            Arc::new(NoopHostBridge),
+        )
+    };
+    for (old_port, expected) in [(34594, 34694), (35200, 35200)] {
+        let mut doc = json!(Settings::default_settings());
+        doc["mcp"] = json!({"port":old_port, "auto_start":false, "future":123});
+        doc["ui"]["background_mode"] = json!(true);
+        fs::write(&path, doc.to_string()).unwrap();
+        let upgraded = open();
+        let settings = config::get_settings(&upgraded).unwrap();
+        assert_eq!(settings.mcp.port, expected);
+        assert_eq!(Settings::load_from(&path).mcp.port, expected);
+        assert!(!settings.mcp.auto_start);
+        assert!(settings.ui.background_mode);
+        assert_eq!(settings.mcp.extra["future"], 123);
+        config::patch_settings_impl(&upgraded, &json!({"mcp":{"port":34594}})).unwrap();
+        assert_eq!(config::get_settings(&open()).unwrap().mcp.port, 34594);
+    }
+    assert_eq!(config::get_settings(&core).unwrap().mcp.port, 34694);
+    let mut doc = json!(Settings::default_settings());
+    doc.as_object_mut().unwrap().remove("mcp");
+    fs::write(&path, doc.to_string()).unwrap();
+    assert_eq!(config::get_settings(&open()).unwrap().mcp.port, 34694);
+    fs::remove_dir_all(paths.config_dir).unwrap();
+}
+
+#[tokio::test]
+async fn mcp_close_choice_survives_stale_settings_and_toggling_from_either_page() {
+    let core = core();
+    let stale = config::get_settings(&core).unwrap();
+    assert!(!stale.mcp.background_prompt_answered);
+    config::save_mcp_close_choice(&core, true).unwrap();
+    assert!(core.background_mode());
+    let mut stale = stale;
+    stale.mcp.gpui_port_migrated = false;
+    config::save_settings(core.clone(), stale).await.unwrap();
+    assert!(!core.background_mode());
+    for enabled in [true, false] {
+        config::commit_dialog(
+            core.clone(),
+            json!({"ui":{"background_mode":enabled}}),
+            None,
+        )
+        .await
+        .unwrap();
+        let saved = Settings::load_from(&core.paths.settings_file());
+        assert_eq!(saved.ui.background_mode, enabled);
+        assert!(saved.mcp.background_prompt_answered && saved.mcp.gpui_port_migrated);
+        assert!(saved.mcp.auto_start);
+    }
+    fs::remove_dir_all(&core.paths.config_dir).unwrap();
+}
+
+#[tokio::test]
 async fn disconnected_and_reassigned_windows_cannot_send_or_reset() {
     let core = core();
     let (tx, rx) = crossbeam_channel::bounded(4);

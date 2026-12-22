@@ -339,6 +339,10 @@ impl Default for PresetSettings {
     }
 }
 
+/// GPUI 与 Tauri 独立监听，避免并行运行时固定地址随启动顺序切换版本。
+pub const DEFAULT_MCP_PORT: u16 = 34694;
+const LEGACY_GPUI_MCP_PORT: u16 = 34594;
+
 /// MCP 服务设置。
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct McpSettings {
@@ -346,12 +350,18 @@ pub struct McpSettings {
     /// 改后需重启软件生效（setup 时读一次决定是否起 server）。
     #[serde(default = "default_mcp_auto_start")]
     pub auto_start: bool,
-    /// MCP server **首选**监听端口（默认 34594）。
-    /// 被占时(别的程序占了该端口)自动向上递增(最多 +20)找空闲绑定。
+    /// MCP server 首选监听端口。
+    /// 被占用时向上尝试，含首选端口共 20 个。
     /// 实际绑定端口见设置页(get_mcp_status)与 registry。
     /// 客户端的固定 URL 需与实际端口一致；端口变化后需更新客户端配置。
     #[serde(default = "default_mcp_port")]
     pub port: u16,
+    /// 旧 GPUI 没有此标志。迁移后允许用户再手动选择原来的端口。
+    #[serde(default)]
+    pub gpui_port_migrated: bool,
+    /// 用户已在末窗提示中明确选择退出或托盘常驻。取消不算一次选择。
+    #[serde(default)]
+    pub background_prompt_answered: bool,
     #[serde(
         flatten,
         default,
@@ -365,7 +375,7 @@ fn default_mcp_auto_start() -> bool {
 }
 
 fn default_mcp_port() -> u16 {
-    34594
+    DEFAULT_MCP_PORT
 }
 
 impl Default for McpSettings {
@@ -373,6 +383,8 @@ impl Default for McpSettings {
         McpSettings {
             auto_start: default_mcp_auto_start(),
             port: default_mcp_port(),
+            gpui_port_migrated: true,
+            background_prompt_answered: false,
             extra: Default::default(),
         }
     }
@@ -671,14 +683,26 @@ impl Settings {
         Self::default_settings()
     }
 
-    /// 用内存态 `current` 覆盖本份配置里"只归后端写"的字段。
-    ///
-    /// 前端/MCP 的 save_settings 回传的是整份 Settings,基于调用方手里(可能已过期)的快照;
-    /// 后端自行改过、调用方拿不到的字段若照单全收就会被冲回旧值。目前只有
-    /// `ui.tray_hint_shown`(主窗口首次收进托盘时由 mark_tray_hint_shown 写),
-    /// 后续再有这类字段加到这里。
+    /// 仅用于 GPUI 启动。在已确认的 GPUI 数据根内迁移，通用配置读取不改写端口。
+    pub(crate) fn load_for_gpui(path: &Path) -> Self {
+        let mut settings = Self::load_from(path);
+        if !settings.mcp.gpui_port_migrated {
+            settings.mcp.gpui_port_migrated = true;
+            if settings.mcp.port == LEGACY_GPUI_MCP_PORT {
+                settings.mcp.port = DEFAULT_MCP_PORT;
+                if let Err(error) = settings.save_to(path) {
+                    log::warn!("保存 GPUI MCP 端口迁移失败，下次启动会重试：{error}");
+                }
+            }
+        }
+        settings
+    }
+
+    /// 前端和 MCP 可能回写旧快照，保留后端持有的提示状态、端口迁移标记与扩展字段。
     pub fn merge_backend_owned(&mut self, current: &Settings) {
         self.ui.tray_hint_shown = current.ui.tray_hint_shown;
+        self.mcp.gpui_port_migrated = current.mcp.gpui_port_migrated;
+        self.mcp.background_prompt_answered = current.mcp.background_prompt_answered;
         for (k, v) in &current.extra {
             self.extra.entry(k.clone()).or_insert_with(|| v.clone());
         }

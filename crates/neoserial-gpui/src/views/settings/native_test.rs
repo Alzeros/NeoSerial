@@ -212,6 +212,20 @@ fn m07_native_windows() {
                     })
                     .unwrap();
                 }
+                // MCP 页与通用页共用一个草稿，切换页面和预览不能提前打开托盘。
+                for (target, enabled) in [(Target::Mcp, true), (Target::General, false)] {
+                    cx.update(|cx| open(target, cx));
+                    ws.update(cx, |_, w, cx| {
+                        s.update(cx, |d, cx| {
+                            assert_eq!(d.draft.current["ui"]["background_mode"], !enabled);
+                            d.set("/ui/background_mode", json!(enabled), cx);
+                        });
+                        w.draw(cx).clear(cx);
+                        assert!(!core.background_mode());
+                    })
+                    .unwrap();
+                }
+                cx.update(|cx| open(Target::Appearance, cx));
                 ws.update(cx, |_, _, cx| {
                     s.update(cx, |d, cx| {
                         assert_eq!(NeoThemeState::global(cx).active_key, "custom");

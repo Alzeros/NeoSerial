@@ -169,6 +169,15 @@ impl SidebarTab {
 
 #[cfg(all(test, windows))]
 mod m05_test;
+#[cfg(all(test, windows))]
+mod mcp_close_test;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ExitPrompt {
+    agents: Vec<String>,
+    unsaved: bool,
+    first_mcp_close: bool,
+}
 
 pub struct SerialWindow {
     window_label: String,
@@ -195,7 +204,7 @@ pub struct SerialWindow {
     shared_mode_warning: Option<String>,
     _shared_warn_task: Option<Task<()>>,
     takeover_menu_open: bool,
-    exit_prompt: Option<(Vec<String>, bool)>,
+    exit_prompt: Option<ExitPrompt>,
     released: bool,
     toggles: OwnedToggles,
     last_persisted: OwnedToggles,
@@ -552,10 +561,19 @@ impl SerialWindow {
         let last = hub.read(cx).host.live_window_count() == 1;
         let tray_active = hub.read(cx).tray_active();
         let agents = neoserial_core::services::connection::agent_connected_ports(&core);
+        let background = core.background_mode();
+        // 自动启动是下次启动的偏好，关窗影响取决于本次 MCP 是否真正监听。
+        let first_mcp_close = last
+            && !background
+            && neoserial_core::get_mcp_status(&core).is_ok_and(|s| s.running)
+            && core
+                .settings
+                .lock()
+                .is_ok_and(|s| !s.mcp.background_prompt_answered);
         let plan = neoserial_core::policy::tray::close_plan(
-            core.background_mode(),
+            background,
             last,
-            !agents.is_empty(),
+            !agents.is_empty() || first_mcp_close,
         );
         if plan.tray_hint && !tray_active {
             // 无托盘宿主（如测试环境或托盘初始化失败）时保留最小化兜底，绝不留下无入口的隐身进程。
@@ -571,8 +589,12 @@ impl SerialWindow {
                 return false;
             }
             if !plan.tray_hint {
-                let reasons = (agents, settings::unsaved(cx));
-                if (plan.confirm_exit || reasons.1)
+                let reasons = ExitPrompt {
+                    agents,
+                    unsaved: settings::unsaved(cx),
+                    first_mcp_close,
+                };
+                if (plan.confirm_exit || reasons.unsaved)
                     && !(confirm && self.exit_prompt.as_ref() == Some(&reasons))
                 {
                     self.exit_prompt = Some(reasons);
@@ -592,6 +614,16 @@ impl SerialWindow {
             }
             core.emit_global(GlobalEvent::SettingsChanged);
         }
+        if confirm && first_mcp_close {
+            // 只读配置目录下仍允许主动退出，下次启动会再次询问。
+            if let Err(error) =
+                neoserial_core::services::config::save_mcp_close_choice(&core, false)
+            {
+                hub.read(cx)
+                    .diagnostics
+                    .record_error("mcp.close_choice_failed", &error);
+            }
+        }
         self.released = true;
         self._subs.clear();
         self.log_view.update(cx, |lv, _| lv.backfill.dispose());
@@ -608,6 +640,25 @@ impl SerialWindow {
             hub.update(cx, |h, cx| h.maybe_send_tray_hint(cx));
         }
         true
+    }
+
+    fn keep_running_and_close(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let hub = cx.global::<GlobalAppHub>().0.clone();
+        let core = Arc::clone(&hub.read(cx).core);
+        if let Err(error) = neoserial_core::services::config::save_mcp_close_choice(&core, true) {
+            self.notifications.update(cx, |n, cx| {
+                n.notify_error("开启后台运行失败", error, cx);
+            });
+            self.exit_prompt = None;
+            cx.notify();
+            return;
+        }
+        // 关窗前同步激活托盘，不等待异步设置事件，否则会走最小化兜底。
+        hub.update(cx, |h, cx| h.refresh_settings(cx));
+        self.exit_prompt = None;
+        if self.request_close(false, w, cx) {
+            w.remove_window();
+        }
     }
 
     fn sync_appearance(&mut self, cx: &mut Context<Self>) {
@@ -1810,18 +1861,24 @@ impl Render for SerialWindow {
                     }),
             )
             // 居中阻塞式模态关窗守卫（含半透明遮罩，Esc 或点击遮罩取消）
-            .when_some(self.exit_prompt.clone(), |el, (agents, unsaved)| {
-                let has_agents = !agents.is_empty();
-                let mut text = String::new();
+            .when_some(self.exit_prompt.clone(), |el, prompt| {
+                let has_agents = !prompt.agents.is_empty();
+                let offer_background = (has_agents || prompt.first_mcp_close) && tray_installed;
+                let mut details = Vec::new();
+                if prompt.first_mcp_close {
+                    details.push(if tray_installed {
+                        "开启托盘常驻后，关闭所有窗口仍可使用 MCP。选择退出会停止服务。应用会记住你的选择，可在设置中更改。".to_owned()
+                    } else {
+                        "退出会停止 MCP 服务。当前托盘不可用，如需继续使用，请取消并最小化窗口。".to_owned()
+                    });
+                }
                 if has_agents {
-                    text = format!("退出将断开 AI/MCP 正在使用的串口：{}。", agents.join("、"));
+                    details.push(format!("退出将断开 AI/MCP 正在使用的串口 {}。", prompt.agents.join("、")));
                 }
-                if unsaved {
-                    if !text.is_empty() {
-                        text.push('\n');
-                    }
-                    text.push_str("尚未应用的设置将被放弃。");
+                if prompt.unsaved {
+                    details.push("退出将放弃尚未应用的设置。".into());
                 }
+                let text = details.join("\n");
                 el.child(
                     div()
                         .id("sw-close-guard-backdrop")
@@ -1860,12 +1917,16 @@ impl Render for SerialWindow {
                                     div()
                                         .text_size(px(15.0))
                                         .text_color(fg)
-                                        .child("确认退出 NeoSerial？"),
+                                        .child(if prompt.first_mcp_close && tray_installed {
+                                            "关闭窗口后保持 MCP 服务运行？"
+                                        } else {
+                                            "确认退出 NeoSerial？"
+                                        }),
                                 )
                                 .child(
                                     div()
                                         .text_size(px(12.5))
-                                        .text_color(err_color)
+                                        .text_color(if has_agents || prompt.unsaved { err_color } else { fg })
                                         .child(text),
                                 )
                                 .child(
@@ -1883,42 +1944,14 @@ impl Render for SerialWindow {
                                                     cx.notify();
                                                 })),
                                         )
-                                        .when(has_agents && tray_installed, |bar| {
+                                        .when(offer_background, |bar| {
                                             bar.child(
                                                 Button::new("bg-instead-exit")
                                                     .small()
                                                     .primary()
                                                     .label("开启后台运行并收起")
                                                     .on_click(cx.listener(|s, _, w, cx| {
-                                                        let hub =
-                                                            cx.global::<GlobalAppHub>().0.clone();
-                                                        let core = Arc::clone(&hub.read(cx).core);
-                                                        if let Err(e) =
-                                                            neoserial_core::services::config::patch_settings_impl(
-                                                                &core,
-                                                                &serde_json::json!({"ui": {"background_mode": true}}),
-                                                            )
-                                                        {
-                                                            s.notifications.update(cx, |n, cx| {
-                                                                n.notify_error(
-                                                                    "开启后台运行失败",
-                                                                    e,
-                                                                    cx,
-                                                                )
-                                                            });
-                                                            return;
-                                                        }
-                                                        core.host.sync_background_mode(true);
-                                                        hub.update(cx, |h, cx| {
-                                                            h.refresh_settings(cx)
-                                                        });
-                                                        core.emit_global(
-                                                            GlobalEvent::SettingsChanged,
-                                                        );
-                                                        s.exit_prompt = None;
-                                                        if s.request_close(false, w, cx) {
-                                                            w.remove_window();
-                                                        }
+                                                        s.keep_running_and_close(w, cx);
                                                     })),
                                             )
                                         })

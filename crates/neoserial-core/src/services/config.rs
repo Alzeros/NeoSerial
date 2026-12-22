@@ -107,6 +107,22 @@ pub fn patch_settings_impl(core: &AppCore, patch: &serde_json::Value) -> Result<
     Ok(next)
 }
 
+/// 只有末窗弹窗中的明确选择才写入。启用托盘与记录选择在同一次原子保存中完成。
+pub fn save_mcp_close_choice(core: &AppCore, keep_running: bool) -> Result<(), String> {
+    {
+        let mut current = core.settings.lock().map_err(|e| e.to_string())?;
+        let mut next = current.clone();
+        next.mcp.background_prompt_answered = true;
+        next.ui.background_mode = keep_running;
+        next.save_to(&core.paths.settings_file())
+            .map_err(|e| e.to_string())?;
+        *current = next;
+    }
+    core.host.sync_background_mode(keep_running);
+    core.emit_global(GlobalEvent::SettingsChanged);
+    Ok(())
+}
+
 /// 设置窗口只提交改动的字段。凭据独立经 DPAPI 写入，绝不并入设置或事件。
 pub async fn commit_dialog(
     core: Arc<AppCore>,

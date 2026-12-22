@@ -33,7 +33,7 @@ pub struct StoragePaths {
     /// 目录来源模式
     pub mode: DirMode,
     /// MCP 实例发现注册表路径。
-    /// - 正式版固定为 `%APPDATA%\neoserial\mcp-registry.json`（不随便携/自定义目录变化）
+    /// - GPUI 发布版位于自己的数据根，Tauri 兼容路径固定在 `%APPDATA%\neoserial`。
     /// - 开发隔离态或测试态设为 `None`（彻底禁止触碰正式注册表）或显式临时路径
     pub mcp_registry: Option<PathBuf>,
 }
