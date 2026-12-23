@@ -69,14 +69,20 @@
     }
   }
 
-  // hover + 号时弹出"后台连接"菜单。用容器 hover(非按钮 hover)避免
-  // 从按钮移到浮层时 leave 关闭。mouseleave 容器才收起。
+  // 指针斜着移向列表时可能短暂经过标题栏，给它留出进入浮层的时间。
   let showTakeoverMenu = $state(false);
+  let takeoverDismissTimer: ReturnType<typeof setTimeout> | undefined;
   function openTakeoverMenu() {
+    clearTimeout(takeoverDismissTimer);
     if (mcpOnlyConnections.value.length > 0) showTakeoverMenu = true;
   }
   function closeTakeoverMenu() {
+    clearTimeout(takeoverDismissTimer);
     showTakeoverMenu = false;
+  }
+  function scheduleTakeoverDismiss() {
+    clearTimeout(takeoverDismissTimer);
+    if (showTakeoverMenu) takeoverDismissTimer = setTimeout(closeTakeoverMenu, 250);
   }
 
   // 拉取"没有窗口显示"的连接列表 + 监听变化刷新。
@@ -104,6 +110,7 @@
     const unlisten = onMcpConnectionsChanged(() => refreshMcpOnly());
     return () => {
       active = false;
+      clearTimeout(takeoverDismissTimer);
       unlisten.then((f) => f());
     };
   });
@@ -153,11 +160,11 @@
   <div
     class="relative h-full flex items-center"
     onmouseenter={openTakeoverMenu}
-    onmouseleave={closeTakeoverMenu}
+    onmouseleave={scheduleTakeoverDismiss}
   >
     <button
       class="relative flex items-center h-full px-3 text-[13px] text-[var(--muted-foreground)] hover:bg-[var(--overlay-hover)] hover:text-[var(--foreground)] cursor-pointer transition-colors"
-      onclick={handleNewWindow}
+      onclick={() => { closeTakeoverMenu(); void handleNewWindow(); }}
       data-diagnostic-action="new-window"
       title={mcpOnlyConnections.value.length > 0 ? '打开新窗口 / 打开后台连接' : '打开新窗口'}
     >

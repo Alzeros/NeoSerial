@@ -3,6 +3,36 @@ import { withHeadlessBrowser } from './headless.mjs';
 
 await withHeadlessBrowser(async ({ call, evaluate, until, click, fresh, delay }) => {
   await fresh('main');
+  await evaluate(`persistenceTest.reply('get_mcp_only_connections',[{port:'COM98',baud:115200,conn_id:'background-98'}]);
+    persistenceTest.emit('mcp-connections-changed',{})`);
+  const plus = `document.querySelector('[data-diagnostic-action="new-window"]')`;
+  await until(`${plus}.title.includes('后台连接')`);
+  const { x, y, left, bottom } = await evaluate(`(() => {
+    const r = ${plus}.getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2, left: r.left, bottom: r.bottom };
+  })()`);
+  const mouse = (type, x, y) => call('Input.dispatchMouseEvent', {
+    type, x, y, ...(type === 'mouseMoved' ? {} : { button: 'left', clickCount: 1 }),
+  });
+  await mouse('mouseMoved', x, y);
+  const portButton = `persistenceTest.button('打开 COM98')`;
+  await until(`Boolean(${portButton})`);
+  const target = await evaluate(`(() => {
+    const r = ${portButton}.getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  })()`);
+  // A diagonal move can leave the button just before crossing into the menu.
+  await mouse('mouseMoved', left - 5, bottom - 2);
+  await mouse('mouseMoved', target.x, target.y);
+  await delay(350);
+  assert.ok(await evaluate(`Boolean(${portButton})`), 'the port menu must survive moving from + to a port');
+  await mouse('mousePressed', target.x, target.y);
+  await mouse('mouseReleased', target.x, target.y);
+  await until(`persistenceTest.calls.some(c=>c.cmd==='open_port_window' && c.args.port==='COM98')`);
+  await until(`!${portButton}`);
+  console.log('PASS: the title-bar port menu stays open along the pointer path and opens the selected background connection');
+
+  await fresh('main');
   const quick = 'persistenceTest.stores.scriptModules[0].pages[0].commands[0]';
   await evaluate(`${quick}.command='EDITED';persistenceTest.tick()`);
   await evaluate(`document.querySelector('button[title="收起脚本面板"]').click();persistenceTest.tick()`);
@@ -87,7 +117,9 @@ await withHeadlessBrowser(async ({ call, evaluate, until, click, fresh, delay })
     const page = document.querySelector('[data-about-page]');
     const clip = page.parentElement.getBoundingClientRect();
     return page.textContent.includes('当前使用经典版 Tauri')
+      && page.textContent.includes('当前使用')
       && page.textContent.includes('Rust 原生界面，无需 WebView2')
+      && page.textContent.includes('界面成熟，细节与兼容性更稳')
       && ['切换至原生版', '同时打开', '检查更新'].every(label => {
         const button = persistenceTest.button(label);
         const bounds = button?.getBoundingClientRect();
@@ -123,6 +155,9 @@ await withHeadlessBrowser(async ({ call, evaluate, until, click, fresh, delay })
   await click('重新检测');
   await until(`!!persistenceTest.button('切换至原生版')`);
   await click('切换至原生版');
+  await until(`!!persistenceTest.button('确认切换')`);
+  assert.equal(await evaluate(`persistenceTest.calls.some(c=>c.cmd==='open_native_interface' && c.args.keep===false)`), false, 'requires explicit confirmation even with no open port');
+  await click('确认切换');
   await until(`persistenceTest.calls.some(c=>c.cmd==='open_native_interface' && c.args.keep===false)`);
   await evaluate(`persistenceTest.reply('get_mcp_status',{running:false,port:null,error:'MCP 端口 34594 正由原生版 GPUI 使用。'});
     persistenceTest.reply('set_mcp_running',{running:true,port:34594})`);
