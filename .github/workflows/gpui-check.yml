@@ -2,16 +2,6 @@ name: GPUI Check
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - dev/gpui
-    paths:
-      - Cargo.toml
-      - Cargo.lock
-      - rust-toolchain.toml
-      - crates/**
-      - packaging/windows/**
-      - .github/workflows/gpui-check.yml
   pull_request:
     paths:
       - Cargo.toml
