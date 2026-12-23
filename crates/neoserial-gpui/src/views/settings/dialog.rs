@@ -184,6 +184,7 @@ pub(super) struct SettingsDialog {
     pub(super) other_interface: neoserial_core::shared::switch::SwitchInfo,
     pub(super) switch_message: String,
     pub(super) switch_ports: Vec<String>,
+    pub(super) switch_confirm: bool,
     pub(super) exit_armed: bool,
     pub(super) history_cleared: bool,
     pub(super) copied_key: Option<&'static str>,
@@ -551,6 +552,7 @@ impl SettingsDialog {
             other_interface: hub.read(cx).core.switch_info(),
             switch_message: String::new(),
             switch_ports: Vec::new(),
+            switch_confirm: false,
             hub,
             target,
             ext_list: false,
@@ -810,6 +812,7 @@ impl SettingsDialog {
         if target == Target::About {
             self.other_interface = self.hub.read(cx).core.switch_info();
             self.switch_ports.clear();
+            self.switch_confirm = false;
             self.switch_message.clear();
         }
         let prev_group = self.target.group();

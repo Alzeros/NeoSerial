@@ -501,28 +501,33 @@ impl SettingsDialog {
         let previous = self.other_interface.release_id.clone();
         self.other_interface = core.switch_info();
         let info = &self.other_interface;
+        let ports_changed = self.switch_ports != info.ports || previous != info.release_id;
         self.switch_message = if !info.compatible {
+            self.switch_confirm = false;
+            self.switch_ports.clear();
             cx.open_url("https://github.com/Alzeros/NeoSerial/releases");
             "请选择 NeoSerial 的 x64 安装包，安装后点击「重新检测」。".into()
         } else if self.dirty() {
+            self.switch_confirm = false;
             "请先保存或取消设置修改。".into()
         } else if info.busy {
+            self.switch_confirm = false;
             "正在连接、发送文件或执行序列，请完成后再切换。".into()
-        } else if !keep
-            && !info.ports.is_empty()
-            && (self.switch_ports != info.ports
-                || previous != info.release_id
-                || info.release_id.is_none())
-        {
+        } else if !keep && !info.ports.is_empty() && info.release_id.is_none() {
+            self.switch_confirm = false;
             self.switch_ports = info.ports.clone();
-            if info.release_id.is_some() {
-                format!(
-                    "切换将断开 {} 并退出原生版。需要保留连接时请选择「同时打开」。",
-                    info.ports.join("、")
-                )
+            format!(
+                "{} 仍在使用。请先停止记录、重连或断开串口，也可以选择「同时打开」。",
+                info.ports.join("、")
+            )
+        } else if !keep && (!self.switch_confirm || ports_changed) {
+            self.switch_confirm = true;
+            self.switch_ports = info.ports.clone();
+            if info.ports.is_empty() {
+                "将保存草稿并退出原生版，由经典版接管 MCP 服务。".into()
             } else {
                 format!(
-                    "{} 仍在使用。请先停止记录、重连或断开串口，也可以选择「同时打开」。",
+                    "将断开 {} 并退出原生版，由经典版接管 MCP 服务。如需保留连接请选「同时打开」。",
                     info.ports.join("、")
                 )
             }
@@ -530,6 +535,7 @@ impl SettingsDialog {
             e
         } else {
             let release_id = if keep { None } else { info.release_id.clone() };
+            self.switch_confirm = false;
             self.switch_ports.clear();
             self.busy = true;
             let runtime = core.runtime.clone();
@@ -565,6 +571,31 @@ impl SettingsDialog {
         cx.notify();
     }
 
+    fn edition_trait_row(
+        label: &'static str,
+        text: &'static str,
+        p: &crate::theme::NeoPalette,
+    ) -> Div {
+        div()
+            .flex()
+            .items_baseline()
+            .gap(px(6.))
+            .text_size(px(11.))
+            .line_height(px(16.))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_color(p.foreground.opacity(0.75))
+                    .child(label),
+            )
+            .child(
+                div()
+                    .min_w(px(0.))
+                    .text_color(p.muted_foreground)
+                    .child(text),
+            )
+    }
+
     fn interface_card(&self, p: &crate::theme::NeoPalette, cx: &Context<Self>) -> Div {
         let info = &self.other_interface;
         let detail = match &info.version {
@@ -572,9 +603,18 @@ impl SettingsDialog {
             Some(v) => format!("v{v} 需升级"),
             None => "未安装".into(),
         };
-        let confirming = !self.switch_ports.is_empty() && info.release_id.is_some();
+        let confirming = self.switch_confirm && info.compatible;
+        let has_port_disconnect = confirming && !self.switch_ports.is_empty();
         let has_details = info.compatible || !info.notice.is_empty();
         let busy = self.busy || self.saving;
+        let active_bg = gpui_kit::gpui::Hsla {
+            a: 0.06,
+            ..p.primary
+        };
+        let badge_bg = gpui_kit::gpui::Hsla {
+            a: 0.14,
+            ..p.primary
+        };
         div()
             .w_full()
             .p(px(12.))
@@ -587,18 +627,15 @@ impl SettingsDialog {
             .child(
                 div()
                     .flex()
-                    .flex_wrap()
                     .items_center()
                     .justify_between()
-                    .gap(px(6.))
+                    .gap(px(8.))
                     .child(
                         div()
-                            .flex()
-                            .flex_wrap()
-                            .items_baseline()
-                            .gap(px(8.))
-                            .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child("经典版 Tauri"))
-                            .child(div().text_size(px(11.)).text_color(p.muted_foreground).child(detail)),
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(p.muted_foreground)
+                            .child("界面版本"),
                     )
                     .child(
                         div()
@@ -611,6 +648,7 @@ impl SettingsDialog {
                                 cx.listener(|s, _, _, cx| {
                                     s.other_interface = s.hub.read(cx).core.switch_info();
                                     s.switch_ports.clear();
+                                    s.switch_confirm = false;
                                     s.switch_message.clear();
                                     cx.notify();
                                 }),
@@ -621,28 +659,134 @@ impl SettingsDialog {
             .child(
                 div()
                     .flex()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .rounded(px(6.))
+                            .border_1()
+                            .border_color(p.primary)
+                            .bg(active_bg)
+                            .px(px(10.))
+                            .py(px(8.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(6.))
+                                    .child(
+                                        div()
+                                            .text_size(px(13.))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(p.foreground)
+                                            .child("原生版 GPUI"),
+                                    )
+                                    .child(
+                                        div()
+                                            .px(px(6.))
+                                            .py(px(2.))
+                                            .rounded(px(4.))
+                                            .bg(badge_bg)
+                                            .text_size(px(10.))
+                                            .line_height(px(10.))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(p.primary)
+                                            .child("当前使用"),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.))
+                                    .child(Self::edition_trait_row("优点", "Rust 原生界面，无需 WebView2", p))
+                                    .child(Self::edition_trait_row("不足", "架构较新，部分细节仍在完善", p)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .rounded(px(6.))
+                            .border_1()
+                            .border_color(p.border)
+                            .px(px(10.))
+                            .py(px(8.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(6.))
+                                    .child(
+                                        div()
+                                            .text_size(px(13.))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(p.muted_foreground)
+                                            .child("经典版 Tauri"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(11.))
+                                            .text_color(p.muted_foreground)
+                                            .child(detail),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.))
+                                    .child(Self::edition_trait_row("优点", "界面成熟，细节与兼容性更稳", p))
+                                    .child(Self::edition_trait_row("不足", "依赖 WebView2，内存占用偏高", p)),
+                            ),
+                    ),
+            )
+            .when(!self.switch_message.is_empty(), |el| {
+                el.child(
+                    div()
+                        .pt(px(8.))
+                        .border_t_1()
+                        .border_color(p.border)
+                        .text_size(px(12.))
+                        .line_height(px(18.))
+                        .text_color(p.foreground)
+                        .child(self.switch_message.clone()),
+                )
+            })
+            .child(
+                div()
+                    .flex()
                     .flex_wrap()
                     .items_center()
                     .gap(px(8.))
-                    .child(btn_primary(
-                        "switch-interface",
-                        if confirming {
-                            "断开并切换"
-                        } else if info.compatible {
-                            "切换至经典版"
-                        } else {
-                            "获取经典版"
-                        },
-                        None,
-                        busy,
-                        28.,
-                        12.,
-                        12.,
-                        p,
-                        cx.listener(|s, _, _, cx| s.switch_interface(false, cx)),
-                    ))
-                    .when(info.compatible, |el| {
-                        el.child(btn_secondary(
+                    .when(confirming, |el| {
+                        el.child(btn_primary(
+                            "confirm-switch-interface",
+                            if has_port_disconnect {
+                                "断开并切换"
+                            } else {
+                                "确认切换"
+                            },
+                            None,
+                            busy,
+                            28.,
+                            12.,
+                            12.,
+                            p,
+                            cx.listener(|s, _, _, cx| s.switch_interface(false, cx)),
+                        ))
+                        .child(btn_secondary(
                             "open-both",
                             "同时打开",
                             None,
@@ -655,9 +799,7 @@ impl SettingsDialog {
                             p,
                             cx.listener(|s, _, _, cx| s.switch_interface(true, cx)),
                         ))
-                    })
-                    .when(confirming, |el| {
-                        el.child(btn_ghost(
+                        .child(btn_ghost(
                             "cancel-switch",
                             "取消",
                             busy,
@@ -666,11 +808,46 @@ impl SettingsDialog {
                             12.,
                             p,
                             cx.listener(|s, _, _, cx| {
+                                s.switch_confirm = false;
                                 s.switch_ports.clear();
                                 s.switch_message.clear();
                                 cx.notify();
                             }),
                         ))
+                    })
+                    .when(!confirming, |el| {
+                        el.child(btn_secondary(
+                            "switch-interface",
+                            if info.compatible {
+                                "切换至经典版"
+                            } else {
+                                "获取经典版"
+                            },
+                            None,
+                            None,
+                            busy,
+                            28.,
+                            12.,
+                            12.,
+                            false,
+                            p,
+                            cx.listener(|s, _, _, cx| s.switch_interface(false, cx)),
+                        ))
+                        .when(info.compatible, |el| {
+                            el.child(btn_secondary(
+                                "open-both",
+                                "同时打开",
+                                None,
+                                None,
+                                busy,
+                                28.,
+                                10.,
+                                12.,
+                                false,
+                                p,
+                                cx.listener(|s, _, _, cx| s.switch_interface(true, cx)),
+                            ))
+                        })
                     })
                     .when(has_details, |el| {
                         let label = if info.notice.is_empty() {
@@ -683,14 +860,6 @@ impl SettingsDialog {
                         el.child(div().ml_auto().child(self.about_disclosure("about-switch-details", label, p, cx)))
                     }),
             )
-            .when(!self.switch_message.is_empty(), |el| {
-                el.child(
-                    div()
-                        .text_size(px(12.))
-                        .line_height(px(18.))
-                        .child(self.switch_message.clone()),
-                )
-            })
             .when(has_details && self.is_section_open("about-switch-details"), |el| {
                 el.child(
                     div()
@@ -854,7 +1023,7 @@ impl SettingsDialog {
                                         div()
                                             .text_size(px(12.))
                                             .text_color(muted)
-                                            .child("当前使用原生版 GPUI，无需 WebView2"),
+                                            .child("当前使用原生版 GPUI"),
                                     ),
                             ),
                     )

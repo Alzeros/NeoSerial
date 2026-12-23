@@ -49,6 +49,8 @@ use crate::dev_profile::DEV_PRODUCT_NAME as WINDOW_PRODUCT_NAME;
 #[cfg(feature = "gpui-release")]
 use crate::dev_profile::GPUI_PRODUCT_NAME as WINDOW_PRODUCT_NAME;
 
+const TAKEOVER_DISMISS_DELAY: Duration = Duration::from_millis(250);
+
 /// 主界面上直接拨动的开关快照（用于 200ms 防抖差异回写与跨窗口防回声）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct OwnedToggles {
@@ -206,6 +208,9 @@ pub struct SerialWindow {
     shared_mode_warning: Option<String>,
     _shared_warn_task: Option<Task<()>>,
     takeover_menu_open: bool,
+    takeover_trigger_hovered: bool,
+    takeover_menu_hovered: bool,
+    takeover_dismiss_task: Option<Task<()>>,
     exit_prompt: Option<ExitPrompt>,
     released: bool,
     toggles: OwnedToggles,
@@ -216,6 +221,27 @@ pub struct SerialWindow {
 }
 
 impl SerialWindow {
+    fn dismiss_takeover_menu(&mut self) {
+        self.takeover_menu_open = false;
+        self.takeover_menu_hovered = false;
+        self.takeover_dismiss_task = None;
+    }
+
+    fn update_takeover_dismiss(&mut self, cx: &mut Context<Self>) {
+        if self.takeover_trigger_hovered || self.takeover_menu_hovered || !self.takeover_menu_open {
+            self.takeover_dismiss_task = None;
+        } else if self.takeover_dismiss_task.is_none() {
+            // 浮层有独立热区，指针可以在进入菜单前短暂离开「＋」。
+            self.takeover_dismiss_task = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(TAKEOVER_DISMISS_DELAY).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.dismiss_takeover_menu();
+                    cx.notify();
+                });
+            }));
+        }
+    }
+
     #[cfg(all(test, windows))]
     pub(super) fn test_data_window(
         label: &str,
@@ -546,6 +572,9 @@ impl SerialWindow {
             shared_mode_warning: None,
             _shared_warn_task: None,
             takeover_menu_open: false,
+            takeover_trigger_hovered: false,
+            takeover_menu_hovered: false,
+            takeover_dismiss_task: None,
             exit_prompt: None,
             released: false,
             last_persisted: toggles.clone(),
@@ -938,7 +967,7 @@ impl SerialWindow {
                     .mcp_only_connections
                     .is_empty()
                 {
-                    self.takeover_menu_open = false;
+                    self.dismiss_takeover_menu();
                 }
             }
             GlobalEvent::McpActivity(state) => {
@@ -1230,7 +1259,7 @@ impl Render for SerialWindow {
                         cx.stop_propagation();
                         cx.notify();
                     } else if this.takeover_menu_open {
-                        this.takeover_menu_open = false;
+                        this.dismiss_takeover_menu();
                         cx.stop_propagation();
                         cx.notify();
                     } else if this.bottom_panel.read(cx).is_options_open() {
@@ -1348,17 +1377,15 @@ impl Render for SerialWindow {
                                     .flex()
                                     .items_center()
                                     .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                                        let has_mcp = !cx
-                                            .global::<GlobalAppHub>()
-                                            .0
-                                            .read(cx)
-                                            .mcp_only_connections
-                                            .is_empty();
-                                        let next = *hovered && has_mcp;
-                                        if this.takeover_menu_open != next {
-                                            this.takeover_menu_open = next;
+                                        this.takeover_trigger_hovered = *hovered;
+                                        if *hovered
+                                            && !this.takeover_menu_open
+                                            && !cx.global::<GlobalAppHub>().0.read(cx).mcp_only_connections.is_empty()
+                                        {
+                                            this.takeover_menu_open = true;
                                             cx.notify();
                                         }
+                                        this.update_takeover_dismiss(cx);
                                     }))
                                     .child(
                                         div()
@@ -1376,7 +1403,7 @@ impl Render for SerialWindow {
                                                 MouseButton::Left,
                                                 cx.listener(|this, _, _, cx| {
                                                     cx.stop_propagation();
-                                                    this.takeover_menu_open = false;
+                                                    this.dismiss_takeover_menu();
                                                     let next_label = cx
                                                         .global::<GlobalAppHub>()
                                                         .0
@@ -1415,6 +1442,10 @@ impl Render for SerialWindow {
                                                 .bg(bg_elev)
                                                 .shadow_lg()
                                                 .occlude()
+                                                .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                                                    this.takeover_menu_hovered = *hovered;
+                                                    this.update_takeover_dismiss(cx);
+                                                }))
                                                 .flex()
                                                 .flex_col()
                                                 .children(
@@ -1439,8 +1470,7 @@ impl Render for SerialWindow {
                                                                     cx.listener(
                                                                         move |this, _, _, cx| {
                                                                             cx.stop_propagation();
-                                                                            this.takeover_menu_open =
-                                                                                false;
+                                                                            this.dismiss_takeover_menu();
                                                                             let next_label = cx
                                                                                 .global::<GlobalAppHub>(
                                                                                 )
@@ -1503,7 +1533,7 @@ impl Render for SerialWindow {
                                                             MouseButton::Left,
                                                             cx.listener(|this, _, _, cx| {
                                                                 cx.stop_propagation();
-                                                                this.takeover_menu_open = false;
+                                                                this.dismiss_takeover_menu();
                                                                 let next_label = cx
                                                                     .global::<GlobalAppHub>()
                                                                     .0

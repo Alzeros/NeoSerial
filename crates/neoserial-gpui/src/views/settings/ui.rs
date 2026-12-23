@@ -80,11 +80,7 @@ pub(super) fn app_icon_element(size_px: f32) -> impl IntoElement {
             ))
         })
         .clone();
-    img(image)
-        .w(px(size_px))
-        .h(px(size_px))
-        .rounded(px(8.0))
-        .shadow_sm()
+    img(image).w(px(size_px)).h(px(size_px)).rounded(px(8.0))
 }
 
 /// 对应 `Input` 在亮色模式下显式纯白底色。
