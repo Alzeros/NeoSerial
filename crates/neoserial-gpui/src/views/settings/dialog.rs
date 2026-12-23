@@ -197,6 +197,8 @@ pub(super) struct SettingsDialog {
     pub(super) kb_refresh_msg: Option<(bool, String)>,
     pub(super) open_sections: HashSet<&'static str>,
     pub(super) open_help: Option<&'static str>,
+    pub(super) open_help_bounds:
+        std::rc::Rc<std::cell::Cell<Option<gpui_kit::gpui::Bounds<gpui_kit::gpui::Pixels>>>>,
     pub(super) expanded_doc_groups: HashSet<String>,
     pub(super) key_edited: bool,
     context_menu: Option<(ContextMenuState, EditMenuTarget)>,
@@ -585,6 +587,7 @@ impl SettingsDialog {
             kb_refresh_msg: None,
             open_sections: HashSet::new(),
             open_help: None,
+            open_help_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
             expanded_doc_groups: HashSet::new(),
             _exit_timer: None,
             _history_timer: None,
@@ -608,6 +611,7 @@ impl SettingsDialog {
             self.open_sections.insert(key);
         }
         self.open_help = None;
+        self.open_help_bounds.set(None);
         cx.notify();
     }
 
@@ -625,20 +629,28 @@ impl SettingsDialog {
             id,
             is_alert,
             open,
+            self.open_help_bounds.clone(),
             title,
             body,
             p,
-            cx.listener(move |s, _, _, cx| {
-                s.open_help = if s.open_help == Some(id) {
-                    None
+            cx.listener(move |s, ev: &gpui_kit::gpui::MouseDownEvent, _, cx| {
+                if s.open_help == Some(id) {
+                    s.open_help = None;
+                    s.open_help_bounds.set(None);
                 } else {
-                    Some(id)
-                };
+                    s.open_help = Some(id);
+                    s.open_help_bounds
+                        .set(Some(gpui_kit::gpui::Bounds::from_corners(
+                            ev.position,
+                            ev.position,
+                        )));
+                }
                 cx.notify();
             }),
             cx.listener(move |s, _, _, cx| {
                 if s.open_help == Some(id) {
                     s.open_help = None;
+                    s.open_help_bounds.set(None);
                     cx.notify();
                 }
             }),
@@ -822,6 +834,7 @@ impl SettingsDialog {
         self.ext_list = false;
         self.confirm = None;
         self.open_help = None;
+        self.open_help_bounds.set(None);
         let next_group = target.group();
         if prev_group != next_group {
             let dir = if Self::group_index(next_group) > Self::group_index(prev_group) {
@@ -849,6 +862,7 @@ impl SettingsDialog {
         self.ext_list = true;
         self.confirm = None;
         self.open_help = None;
+        self.open_help_bounds.set(None);
         if was_ext_subpage {
             self.page_epoch = self.page_epoch.wrapping_add(1);
             self.page_offset = (-8.0, 0.0);
@@ -980,7 +994,7 @@ impl Render for SettingsDialog {
             (Target::Quick, "扩展", true),
         ];
         let page = match self.target {
-            Target::About => self.about(cx),
+            Target::About => self.about(window, cx),
             Target::General | Target::Baud => self.general(cx),
             Target::Logs => self.logs(cx),
             Target::Appearance => self.appearance(cx),
@@ -1009,6 +1023,7 @@ impl Render for SettingsDialog {
             .capture_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
                 if e.keystroke.key == "escape" {
                     if s.open_help.take().is_some() {
+                        s.open_help_bounds.set(None);
                         cx.notify();
                         cx.stop_propagation();
                         return;

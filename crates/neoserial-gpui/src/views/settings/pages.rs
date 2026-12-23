@@ -879,7 +879,7 @@ impl SettingsDialog {
             })
     }
 
-    pub(super) fn about(&self, cx: &Context<Self>) -> Div {
+    pub(super) fn about(&self, window: &Window, cx: &Context<Self>) -> Div {
         let p = NeoThemeState::global(cx).palette.clone();
         let diag_dir = self.hub.read(cx).diagnostics.panics_dir().to_path_buf();
         let muted = p.muted_foreground;
@@ -1005,7 +1005,11 @@ impl SettingsDialog {
                             .flex()
                             .items_center()
                             .gap(px(12.))
-                            .child(div().flex_shrink_0().child(app_icon_element(40.)))
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .child(app_icon_element(40., window.scale_factor())),
+                            )
                             .child(
                                 div()
                                     .flex()

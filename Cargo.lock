@@ -4412,6 +4412,7 @@ dependencies = [
  "dunce",
  "embed-resource",
  "gpui-kit",
+ "image",
  "neoserial-core",
  "raw-window-handle",
  "reqwest 0.13.5",

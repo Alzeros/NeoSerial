@@ -1,10 +1,12 @@
 //! 对齐 Tauri v0.3.13 设置页的共享视觉原语（`SettingsGroup`、`Collapsible`、`SettingsHelp`、开关行、胶囊与按钮）。
 
-use std::sync::{Arc, OnceLock};
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::components::motion::{
-    animated_chevron, child_motion_id, lerp_hsla, state_spring, with_popover_enter, CollapseReveal,
-    PopoverAnchor,
+    animated_chevron, child_motion_id, lerp_hsla, state_spring, with_menu_enter, CollapseReveal,
 };
 use crate::components::neo_icon;
 use crate::theme::NeoPalette;
@@ -13,10 +15,10 @@ use gpui_kit::component::{
     Sizable as _,
 };
 use gpui_kit::gpui::{
-    deferred, div, img, prelude::FluentBuilder as _, px, white, AnimationExt as _, AnyElement, App,
-    CursorStyle, Div, ElementId, Entity, FontWeight, Image, ImageFormat, InteractiveElement as _,
-    IntoElement, MouseButton, MouseDownEvent, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window,
+    anchored, canvas, deferred, div, img, point, prelude::FluentBuilder as _, px, white, Anchor,
+    AnimationExt as _, AnyElement, App, Bounds, CursorStyle, Div, ElementId, Entity, FontWeight,
+    Image, ImageFormat, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
+    ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
 };
 
 pub(super) const LATIN_FONT_PRESETS: &[(&str, &str)] = &[
@@ -69,18 +71,68 @@ pub(super) fn normalize_font_key(presets: &[(&str, &str)], raw: &str) -> String 
         })
 }
 
-/// 加载并缓存 NeoSerial 应用图标（只读复用已入库的 `src/assets/icon.png`，避开 `.gitignore` 对 `*.png` 的忽略）。
-pub(super) fn app_icon_element(size_px: f32) -> impl IntoElement {
-    static ICON: OnceLock<Arc<Image>> = OnceLock::new();
-    let image = ICON
-        .get_or_init(|| {
-            Arc::new(Image::from_bytes(
-                ImageFormat::Png,
-                include_bytes!("../../../../../src/assets/icon.png").to_vec(),
-            ))
-        })
-        .clone();
+/// 按当前 DPI 物理像素重采样 NeoSerial 应用图标，避免 GPUI 单级纹理缩小时出现条纹和透明黑边。
+pub(super) fn app_icon_element(size_px: f32, scale_factor: f32) -> impl IntoElement {
+    let target_px = (size_px * scale_factor.max(1.0)).round().clamp(16.0, 256.0) as u32;
+    static ICONS: OnceLock<Mutex<HashMap<u32, Arc<Image>>>> = OnceLock::new();
+    let image = {
+        let mut cache = ICONS
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        cache
+            .entry(target_px)
+            .or_insert_with(|| {
+                Arc::new(Image::from_bytes(
+                    ImageFormat::Png,
+                    build_app_icon_png(target_px),
+                ))
+            })
+            .clone()
+    };
     img(image).w(px(size_px)).h(px(size_px)).rounded(px(8.0))
+}
+
+fn build_app_icon_png(target_px: u32) -> Vec<u8> {
+    use image::imageops::{crop_imm, resize, FilterType};
+    use image::{ExtendedColorType, ImageEncoder as _, RgbaImage};
+
+    const MASTER_PNG: &[u8] = include_bytes!("../../../../../assets/neoserial_icon_512.png");
+    const BG: [u8; 3] = [244, 241, 232];
+    const INSET: u32 = 24;
+
+    let decoded = image::load_from_memory_with_format(MASTER_PNG, image::ImageFormat::Png)
+        .expect("embedded NeoSerial 512px icon must be valid PNG")
+        .into_rgba8();
+    let cropped = crop_imm(
+        &decoded,
+        INSET,
+        INSET,
+        decoded.width() - INSET * 2,
+        decoded.height() - INSET * 2,
+    )
+    .to_image();
+    // 合成到图标自身暖米色底色，彻底去除透明边缘在直线 alpha 双线性插值下的灰边。
+    let mut opaque = RgbaImage::new(cropped.width(), cropped.height());
+    for (dst, src) in opaque.pixels_mut().zip(cropped.pixels()) {
+        let a = src[3] as u32;
+        let inv = 255 - a;
+        dst[0] = ((src[0] as u32 * a + BG[0] as u32 * inv + 127) / 255) as u8;
+        dst[1] = ((src[1] as u32 * a + BG[1] as u32 * inv + 127) / 255) as u8;
+        dst[2] = ((src[2] as u32 * a + BG[2] as u32 * inv + 127) / 255) as u8;
+        dst[3] = 255;
+    }
+    let resized = resize(&opaque, target_px, target_px, FilterType::Lanczos3);
+    let mut out = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut out)
+        .write_image(
+            resized.as_raw(),
+            target_px,
+            target_px,
+            ExtendedColorType::Rgba8,
+        )
+        .expect("encoding resized NeoSerial icon PNG must succeed");
+    out
 }
 
 /// 对应 `Input` 在亮色模式下显式纯白底色。
@@ -380,12 +432,13 @@ pub(super) fn switch_row(
         .when_some(help, |el, h| el.child(h))
 }
 
-/// 对应 `SettingsHelp.svelte`：紧凑 `Info` / `CircleAlert` 图标按钮 + `deferred` 浮层说明气泡。
+/// 对应 `SettingsHelp.svelte`：紧凑 `Info` / `CircleAlert` 图标按钮 + 窗口内自动避让的浮层说明气泡。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn help_icon(
     id: &'static str,
     is_alert: bool,
     open: bool,
+    bounds_slot: Rc<Cell<Option<Bounds<Pixels>>>>,
     title: &'static str,
     body: &'static str,
     p: &NeoPalette,
@@ -400,12 +453,15 @@ pub(super) fn help_icon(
     let fg = if open { p.primary } else { p.muted_foreground };
     let hover_bg = p.overlay_hover;
     let hover_fg = p.foreground;
+    let target_bounds = if open { bounds_slot.get() } else { None };
+    let bounds_capture = bounds_slot;
     div()
         .relative()
         .flex_shrink_0()
         .child(
             div()
                 .id(SharedString::from(format!("help-{id}")))
+                .relative()
                 .flex()
                 .items_center()
                 .justify_center()
@@ -418,50 +474,67 @@ pub(super) fn help_icon(
                     cx.stop_propagation();
                     on_toggle(ev, w, cx);
                 })
+                .when(open, |el| {
+                    el.child(
+                        canvas(
+                            move |bounds, _, _| {
+                                bounds_capture.set(Some(bounds));
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .inset_0(),
+                    )
+                })
                 .child(neo_icon(icon_path, 13.0, fg)),
         )
-        .when(open, |el| {
+        .when_some(target_bounds, |el, target| {
             let pop_anim_id = SharedString::from(format!("help-pop-anim-{id}"));
-            el.child(deferred(with_popover_enter(
-                div()
-                    .id(SharedString::from(format!("help-pop-{id}")))
-                    .absolute()
-                    .top(px(22.0))
-                    .right_0()
-                    .w(px(260.0))
-                    .p(px(10.0))
-                    .rounded(px(p.radius_sm))
-                    .border_1()
-                    .border_color(p.border)
-                    .bg(p.background_elevated)
-                    .shadow_md()
-                    .occlude()
-                    .on_mouse_down_out(move |ev, w, cx| {
-                        on_close(ev, w, cx);
-                    })
-                    .child(
+            el.child(deferred(
+                anchored()
+                    .attach(target, Anchor::BottomLeft)
+                    .anchor(Anchor::TopLeft)
+                    .offset(point(px(0.0), px(4.0)))
+                    .snap_to_window_with_margin(px(8.0))
+                    .child(with_menu_enter(
                         div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.0))
+                            .id(SharedString::from(format!("help-pop-{id}")))
+                            .relative()
+                            .w(px(260.0))
+                            .p(px(10.0))
+                            .rounded(px(p.radius_sm))
+                            .border_1()
+                            .border_color(p.border)
+                            .bg(p.background_elevated)
+                            .shadow_md()
+                            .occlude()
+                            .on_mouse_down_out(move |ev, w, cx| {
+                                on_close(ev, w, cx);
+                            })
                             .child(
                                 div()
-                                    .text_size(px(12.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(p.foreground)
-                                    .child(title),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(12.0))
-                                    .line_height(px(18.0))
-                                    .text_color(p.muted_foreground)
-                                    .child(body),
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(4.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(12.0))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(p.foreground)
+                                            .child(title),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(12.0))
+                                            .line_height(px(18.0))
+                                            .text_color(p.muted_foreground)
+                                            .child(body),
+                                    ),
                             ),
-                    ),
-                pop_anim_id,
-                PopoverAnchor::Top(22.0),
-            )))
+                        pop_anim_id,
+                        0.0,
+                    )),
+            ))
         })
         .into_any_element()
 }
@@ -928,4 +1001,21 @@ pub(super) fn ext_subpage_header(
                     )
                 }),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_app_icon_png;
+
+    #[test]
+    fn resampled_app_icon_is_opaque_and_matches_target_size() {
+        let png = build_app_icon_png(40);
+        let img = image::load_from_memory_with_format(&png, image::ImageFormat::Png)
+            .unwrap()
+            .into_rgba8();
+        assert_eq!(img.dimensions(), (40, 40));
+        assert!(img.pixels().all(|p| p[3] == 255));
+        let top = img.get_pixel(20, 0);
+        assert!(top[0] >= 240 && top[1] >= 237 && top[2] >= 228, "{top:?}");
+    }
 }
