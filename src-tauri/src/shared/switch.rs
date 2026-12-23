@@ -29,7 +29,7 @@ pub fn guard(busy: bool, ports: &[String], keep: bool) -> Result<(), String> {
     }
     if !ports.is_empty() && !keep {
         return Err(format!(
-            "{} 正被占用。要在另一版使用这些串口，请先断开，或保留当前连接并打开另一版。",
+            "{} 正被占用。请先在当前版本结束任务并断开，或选择「同时打开」。",
             ports.join("、")
         ));
     }
@@ -53,16 +53,46 @@ pub fn info(native: bool, store: Option<&Store>, mut ports: Vec<String>, busy: b
     }
 }
 
-pub fn launch(native: bool, info: &SwitchInfo, keep: bool) -> Result<(), String> {
-    guard(info.busy, &info.ports, keep)?;
+/// 「同时打开」只唤醒另一版。「切换」在对端收到并确认请求后返回，由宿主真正退出。
+pub fn launch(
+    native: bool,
+    keep: bool,
+    release_id: Option<&str>,
+    source_port: Option<u16>,
+    current: impl Fn() -> SwitchInfo,
+    stop: impl FnOnce() -> Result<(), String>,
+    restore: impl FnOnce() -> Result<u16, String>,
+) -> Result<(), String> {
+    let validate = || {
+        let info = current();
+        if let Some(expected) = release_id {
+            check_release(&info, expected)?;
+        } else {
+            guard(info.busy, &info.ports, keep)?;
+        }
+        Ok(())
+    };
+    validate()?;
     let (path, version) = installed(native).ok_or("未找到已安装的另一版本，请先下载安装包")?;
     if !compatible(&version) {
         return Err("请先将另一版本升级到 0.4.0 或更高版本".into());
     }
-    std::process::Command::new(&path)
-        .spawn()
-        .map_err(|e| format!("启动失败：{e}"))?;
-    Ok(())
+    let mut cmd = std::process::Command::new(path);
+    let spawn = |cmd: &mut std::process::Command| {
+        cmd.spawn()
+            .map(|_| ())
+            .map_err(|e| format!("启动失败：{e}"))
+    };
+    if keep {
+        return spawn(&mut cmd);
+    }
+    super::handoff::transfer(
+        source_port,
+        |arg| spawn(cmd.arg(arg)),
+        validate,
+        stop,
+        restore,
+    )
 }
 
 #[cfg(windows)]

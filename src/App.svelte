@@ -13,7 +13,7 @@
   import {
     appendLogLines,
     insertLogLines,
-    applySharedSettings,
+    applySharedSettings, mcpLive,
     autoConnection,
     cachedSettings,
     connected,
@@ -52,6 +52,7 @@
   import { loadSettingsOnce } from '$lib/startup';
   import {
     getSettings,
+    getMcpStatus, interfaceReady, onMcpStatusChanged,
     getWindowConnState,
     getWindowHistory,
     patchSettings,
@@ -190,6 +191,13 @@
     if (isThemeEditorWindow || isSettingsWindow) return;
 
     let mounted = true;
+    const mcpListener = onMcpStatusChanged(status => { mcpLive.running = status.running; });
+    void interfaceReady().then(async switching => {
+      const status = await getMcpStatus();
+      if (!mounted || !status) return;
+      mcpLive.running = status.running;
+      if (status.error && !switching) notifyError('MCP 未启动', status.error);
+    }).catch(error => console.error('读取 MCP 状态失败', error));
     async function takeOverOnMount() {
       const t = await takePendingTakeover();
       if (!t || !mounted) return;
@@ -371,6 +379,7 @@
       mounted = false;
       logs.dispose();
       cleanupCommandIndex();
+      mcpListener.then(remove => remove());
       unlistenGuard.then((f) => f());
       unlistenSettings.then((f) => f());
       unlistenRxLine.then((f) => f());

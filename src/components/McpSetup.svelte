@@ -1,10 +1,12 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
-  import { checkMcpConnection, getMcpStatus, openUrl, type McpStatus } from '$lib/tauri';
+  import { checkMcpConnection, getMcpStatus, setMcpRunning, onMcpStatusChanged, openUrl, type McpStatus } from '$lib/tauri';
   import { MCP_CLIENTS, MCP_VERIFY_PROMPT, mcpEndpoint, mcpSetupGuide, type SetupBlock, type McpClient, type McpScope } from '$lib/mcpSetup';
 
   import Collapsible from '$components/ui/Collapsible.svelte';
 
+  let { portEdited = false }: { portEdited?: boolean } = $props();
+  let changing = $state(false);
   let showAlternative = $state(false);
   let showTroubleshooting = $state(false);
   let client = $state<McpClient>('generic');
@@ -92,7 +94,35 @@
     }
   }
 
-  onMount(() => { void refresh(); });
+  async function toggleServer() {
+    if (loading || changing || checking) return;
+    changing = true;
+    statusError = '';
+    checkMessage = '';
+    ++requestId;
+    try {
+      status = await setMcpRunning(!status.running);
+    } catch (error) {
+      statusError = String(error);
+      status = await getMcpStatus().catch(() => status);
+    } finally {
+      changing = false;
+    }
+  }
+
+  onMount(() => {
+    void refresh();
+    const sub = onMcpStatusChanged(next => {
+      if (!alive) return;
+      ++requestId;
+      loading = false;
+      checking = false;
+      status = next;
+      statusError = '';
+      checkMessage = '';
+    });
+    return () => { void sub.then(remove => remove()); };
+  });
   onDestroy(() => {alive = false; requestId++; copyId++; clearTimeout(copyTimer);});
 </script>
 
@@ -106,10 +136,17 @@
       {#if loading}正在读取服务状态…
       {:else if statusError}<span class="text-[var(--error)] select-text">{statusError}</span>
       {:else if endpoint}服务运行中 · Streamable HTTP · 仅本机
-      {:else}服务未运行。启用 MCP 服务并保存后，重启应用，再刷新状态。
+      {:else if status.error}<span class="text-[var(--error)] select-text">{status.error}</span>
+      {:else}服务未运行。可在此启动本次服务。
       {/if}
     </div>
-    <button class="btn btn-secondary shrink-0" style="height: 32px; padding: 0 12px; font-size: 12px;" onclick={refresh} disabled={loading || checking}>刷新状态</button>
+    <button class="btn btn-secondary shrink-0" style="height: 32px; padding: 0 12px; font-size: 12px;" onclick={refresh} disabled={loading || checking || changing}>刷新状态</button>
+  </div>
+  <div class="mt-2 flex items-center justify-between gap-3">
+    <span class="text-xs text-[var(--muted-foreground)]">{portEdited ? '请先应用端口修改。' : '停止服务会断开 Agent 会话，串口连接和启动偏好保持不变。'}</span>
+    <button class="btn btn-secondary shrink-0 text-xs" onclick={toggleServer} disabled={changing || checking || loading || (portEdited && !status.running)}>
+      {changing ? '处理中…' : status.running ? '停止服务' : status.error ? '重新尝试启动' : '启动服务'}
+    </button>
   </div>
 
   {#if endpoint && !loading}

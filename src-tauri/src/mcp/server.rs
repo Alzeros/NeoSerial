@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use rmcp::RoleServer;
 use rmcp::ServerHandler;
-use tauri::Emitter;
+use tauri::{Emitter,Manager};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, JsonObject, ListToolsResult,
     PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool, ToolAnnotations,
@@ -57,18 +57,20 @@ pub fn server_info() -> ServerConfig {
     info.with_server_info(rmcp::model::Implementation::new("NeoSerial", env!("CARGO_PKG_VERSION")))
 }
 
-/// 从 start_port 起递增找空闲端口,上限 start_port+20。
-/// 默认端口用没规律的值(34594)降低冲突概率;被占才递增兜底。
-/// 成功返回 (端口号, 已绑定的 TcpListener);全被占返回错误。
-/// 返回 listener 而非端口号,避免 drop 后 rebind 的 TOCTOU 竞态。
-pub fn bind_port(start_port: u16) -> Result<(u16, std::net::TcpListener), String> {
-    for port in start_port..start_port.saturating_add(20) {
-        match TcpListener::bind(("127.0.0.1", port)) {
-            Ok(listener) => return Ok((port, listener)),
-            Err(_) => continue,
+/// 只绑定指定回环端口。0 仅供隔离测试请求系统分配端口。
+pub fn bind_port(port: u16) -> Result<(u16, TcpListener), String> {
+    let listener = TcpListener::bind(("127.0.0.1", port)).map_err(|e| {
+        if matches!(
+            e.kind(),
+            std::io::ErrorKind::AddrInUse | std::io::ErrorKind::PermissionDenied
+        ) {
+            crate::shared::handoff::occupied(port)
+        } else {
+            format!("无法监听 MCP 端口 {port}：{e}")
         }
-    }
-    Err(format!("端口 {}-{} 均被占用", start_port, start_port + 19))
+    })?;
+    let actual = listener.local_addr().map_err(|e| e.to_string())?.port();
+    Ok((actual, listener))
 }
 
 /// 工具名常量
@@ -1274,7 +1276,7 @@ impl CallRecorder {
         });
         if let (Some(app), Some((_, snapshot))) = (&shared.app_handle, &activity) {
             let _ = app.emit("mcp-activity", super::activity::McpActivityState {
-                running: true,
+                running: app.try_state::<crate::state::AppState>().is_some_and(|s|s.mcp.port().is_some()),
                 activity: snapshot.clone(),
             });
         }
@@ -1321,7 +1323,7 @@ impl Drop for CallRecorder {
             let _ = app.emit("mcp-call", rec);
             if let Some(snapshot) = activity {
                 let _ = app.emit("mcp-activity", super::activity::McpActivityState {
-                    running: true,
+                    running: app.try_state::<crate::state::AppState>().is_some_and(|s|s.mcp.port().is_some()),
                     activity: snapshot,
                 });
             }
@@ -1538,15 +1540,22 @@ pub fn mcp_router(shared: Arc<McpShared>) -> axum::Router {
 
 /// 起 MCP streamable HTTP server,bind 127.0.0.1:port/mcp。
 /// 接收已绑定的 std TcpListener(由 bind_port 返回),转 tokio listener 避免竞态。
-/// 在 lib.rs setup 里用 tauri::async_runtime::spawn 调用。
-pub async fn run_server(shared: Arc<McpShared>, listener: std::net::TcpListener) -> Result<(), String> {
+/// 仅在监听器已转入运行时且路由构建完毕后通知切换发起端。
+pub async fn run_server(
+    shared: Arc<McpShared>,
+    listener: std::net::TcpListener,
+    ready: std::sync::mpsc::Sender<()>,
+) -> Result<(), String> {
     let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
     let app = mcp_router(shared);
     // from_std 接管已绑定的 listener,不会重新 bind
-    listener.set_nonblocking(true).map_err(|e| format!("set_nonblocking 失败: {}", e))?;
-    let tokio_listener = tokio::net::TcpListener::from_std(listener)
-        .map_err(|e| format!("from_std 失败: {}", e))?;
+    listener
+        .set_nonblocking(true)
+        .map_err(|e| format!("set_nonblocking 失败: {}", e))?;
+    let tokio_listener =
+        tokio::net::TcpListener::from_std(listener).map_err(|e| format!("from_std 失败: {}", e))?;
     log::info!("MCP server listening on 127.0.0.1:{}/mcp", port);
+    ready.send(()).map_err(|_| "启动已取消")?;
     axum::serve(tokio_listener, app)
         .await
         .map_err(|e| format!("axum serve 失败: {}", e))?;
@@ -1556,3 +1565,18 @@ pub async fn run_server(shared: Arc<McpShared>, listener: std::net::TcpListener)
 #[cfg(test)]
 #[path = "activity_recorder_tests.rs"]
 mod activity_recorder_tests;
+
+#[cfg(test)]
+mod fixed_port_tests {
+    use super::bind_port;
+    #[test]
+    fn occupied_port_does_not_create_a_second_server() {
+        let held = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = held.local_addr().unwrap().port();
+        assert!(bind_port(port).is_err(), "不允许自动换端口");
+        drop(held);
+        let (actual, listener) = bind_port(port).unwrap();
+        assert_eq!(actual, port);
+        assert_eq!(listener.local_addr().unwrap().port(), port);
+    }
+}

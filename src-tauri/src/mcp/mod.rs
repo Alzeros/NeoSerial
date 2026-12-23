@@ -7,6 +7,7 @@ mod wait;
 mod wait_tests;
 pub mod registry;
 pub mod server;
+pub mod service;
 pub mod call_log;
 pub mod diagnostics;
 pub mod activity;

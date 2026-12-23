@@ -261,83 +261,125 @@ async fn open_native_interface(
 ) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app_handle.state::<AppState>();
-        let info = state.switch_info();
-        if let Some(id) = release_id {
-            let port = shared::switch::check_release(&info, &id)?;
-            shared::switch::launch(true, &info, true)?;
-            commands::connection::disconnect_checked(&state, &app_handle, &port, Some(&id))
-        } else {
-            shared::switch::launch(true, &info, keep)
+        let port = state.mcp.port();
+        shared::switch::launch(
+            true,
+            keep,
+            release_id.as_deref(),
+            port,
+            || state.switch_info(),
+            || stop_checked(&state),
+            || start_at(&state, port.ok_or("原版本未启动 MCP")?),
+        )?;
+        if !keep {
+            cleanup_and_exit(&state, &app_handle);
         }
+        Ok::<(), String>(())
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
-/// 查询 MCP server 运行状态:是否在跑 + 实际监听端口。
-/// 供前端设置页显示实际连接指令。
 #[tauri::command]
-fn get_mcp_status(state: tauri::State<'_, AppState>) -> std::result::Result<McpStatusResp, String> {
-    let port = state.mcp_port.lock().map_err(|e| e.to_string())?.clone();
-    Ok(McpStatusResp {
-        running: port.is_some(),
-        port,
-    })
+fn get_mcp_status(state: tauri::State<'_, AppState>) -> mcp::service::Status {
+    state.mcp.status()
 }
 
-#[derive(serde::Serialize)]
-struct McpStatusResp {
-    running: bool,
-    port: Option<u16>,
-}
-
-/// 选端口 + 登记 registry + 起 MCP HTTP server + 心跳 task。
-/// 从 AppState 提取共享字段给 MCP(必须是同一 Arc clone)。
-/// 返回 RegistryHandle(供 connect/disconnect 工具调 update_connections)。
-fn start_mcp(handle: &tauri::AppHandle, state: &AppState) -> Option<mcp::registry::RegistryHandle> {
-    // 从设置读首选端口(默认 34594)。被占时 bind_port 向上递增最多 20 个找空闲
-    // (单实例后只剩"别的程序占了端口"这种情况),实际端口写进 registry,
-    // agent 经 registry(或从 34594 起逐端口探测)找到实际端口。
-    // 客户端的固定 URL 只命中配置的端口，接入页始终展示实际端口。
-    let port = state.settings.lock().ok().map(|s| s.mcp.port).unwrap_or(34594);
-    let (port, listener) = match mcp::server::bind_port(port) {
-        Ok(p) => p,
-        Err(e) => {
-            log::error!("MCP 端口 {} bind 失败: {}", port, e);
-            return None;
-        }
-    };
-    // 记录端口供前端查询(get_mcp_status)
-    if let Ok(mut mp) = state.mcp_port.lock() {
-        *mp = Some(port);
+fn notify_service(state: &AppState) {
+    if let Ok(log) = state.call_log.lock() {
+        let _ = state.handle.emit(
+            "mcp-activity",
+            mcp::activity::McpActivityState {
+                running: state.mcp.port().is_some(),
+                activity: log.activity.snapshot(),
+            },
+        );
     }
-    let registry = mcp::registry::RegistryHandle::register(port).ok();
-    // 从 AppState 提取共享字段给 MCP(必须是同一 Arc clone),registry 同一 clone 供工具调 update_connections
-    let mcp_shared = std::sync::Arc::new(mcp::state::McpShared::new(
-        handle.clone(),
-        state.connections.clone(),
-        state.connecting.clone(),
-        registry.clone(),
-        state.call_log.clone(),
-    ));
-    // 起 HTTP server(tauri::async_runtime::spawn,勿用 tokio::spawn)
-    let shared_clone = mcp_shared.clone();
-    tauri::async_runtime::spawn(async move {
-        if let Err(e) = mcp::server::run_server(shared_clone, listener).await {
-            log::error!("MCP server 退出: {}", e);
-        }
+    let _ = state.handle.emit("mcp-status-changed", state.mcp.status());
+}
+
+fn start_at(state: &AppState, port: u16) -> Result<u16, String> {
+    let result = state.mcp.start(false, port, false, |bound| {
+        let registry = mcp::registry::RegistryHandle::register(bound).ok();
+        std::sync::Arc::new(mcp::state::McpShared::new(
+            state.handle.clone(),
+            state.connections.clone(),
+            state.connecting.clone(),
+            registry,
+            state.call_log.clone(),
+        ))
     });
-    // 心跳:每 5s 更新 registry(若登记成功)
-    if let Some(reg) = registry.clone() {
-        tauri::async_runtime::spawn(async move {
-            let mut interval = tokio::time::interval(std::time::Duration::from_secs(5));
-            loop {
-                interval.tick().await;
-                let _ = reg.heartbeat();
-            }
-        });
+    notify_service(state);
+    result
+}
+
+fn stop_checked(state: &AppState) -> Result<(), String> {
+    if !state
+        .call_log
+        .lock()
+        .map_err(|e| e.to_string())?
+        .activity
+        .snapshot()
+        .active
+        .is_empty()
+    {
+        return Err("MCP 正在执行工具，请稍后重试".into());
     }
-    registry
+    state.mcp.stop_when_idle()?;
+    notify_service(state);
+    Ok(())
+}
+
+#[tauri::command]
+async fn set_mcp_running(
+    app_handle: tauri::AppHandle,
+    running: bool,
+) -> Result<mcp::service::Status, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app_handle.state::<AppState>();
+        if shared::handoff::switching() {
+            return Err("正在切换版本，请稍候".into());
+        }
+        if running {
+            let port = state.settings.lock().map_err(|e| e.to_string())?.mcp.port;
+            start_at(&state, port)?;
+        } else {
+            stop_checked(&state)?;
+        }
+        Ok(state.mcp.status())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn accept_switch(app: &tauri::AppHandle, request: shared::handoff::Request) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let Ok(config) = state.settings.lock().map(|s| s.mcp.clone()) else {
+        return;
+    };
+    let handle = app.clone();
+    request.receive(
+        config.auto_start,
+        config.port,
+        state.mcp.port(),
+        move || start_at(&handle.state::<AppState>(), config.port),
+    );
+}
+
+#[tauri::command]
+fn interface_ready(app_handle: tauri::AppHandle, webview_window: tauri::WebviewWindow) -> bool {
+    if !tray::is_serial_window_label(webview_window.label()) {
+        return false;
+    }
+    let state = app_handle.state::<AppState>();
+    let request = state.incoming_switch.lock().ok().and_then(|mut r| r.take());
+    if let Some(r) = request {
+        accept_switch(&app_handle, r);
+        return true;
+    }
+    false
 }
 
 /// 断开所有连接 + 写完文件日志 + 注销 registry + 退出应用。
@@ -356,9 +398,7 @@ pub(crate) fn cleanup_and_exit(state: &AppState, app_handle: &tauri::AppHandle) 
     // 断开之后再停日志:reader 退出前最后一次 flush 的行还在存盘通道里,stop 会等它们写进文件。
     // Tauri 的 exit 走 process::exit,托管状态不析构,不在这里停的话 BufWriter 里的尾巴就丢了。
     let _ = crate::commands::logging::stop_all_logging_impl(app_handle);
-    if let Some(reg) = &state.registry {
-        let _ = reg.unregister();
-    }
+    state.mcp.stop();
     app_handle.exit(0);
 }
 
@@ -424,10 +464,15 @@ pub fn run() {
     }
     tauri::Builder::default()
         .append_invoke_initialization_script(include_str!("logging/bridge-bootstrap.js"))
-        // 单实例必须最先注册。应用在托盘里跑着(或窗口都关了)时用户再双击图标"打开软件",
-        // 若起了第二个进程:MCP 落到 34595、第一个进程还占着 COM 口,第二个里连同一口报
-        // "被占用"。二次启动只把已有实例的窗口拉出来(没有窗口就新建一个),然后自行退出。
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        // 新启动与唤醒托盘中的已有实例都能处理显式切换，普通双击只聚焦。
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if let Some(request)=shared::handoff::Request::from_args(args) {
+                if app.webview_windows().keys().any(|label|tray::is_serial_window_label(label)){
+                    accept_switch(app,request);
+                }else if let Some(state)=app.try_state::<AppState>(){
+                    if let Ok(mut pending)=state.incoming_switch.lock(){*pending=Some(request);}
+                }
+            }
             tray::focus_any_or_create(app);
         }))
         .plugin(tauri_plugin_notification::init())
@@ -447,17 +492,15 @@ pub fn run() {
         .setup(move |app| {
             let handle = app.handle().clone();
             logging::runtime::start(&handle);
-            let mut state = AppState::new(handle.clone(), settings);
-            // 清理 registry 中前次/崩溃残留的死 pid 条目(无论是否起 MCP)
+            let state = AppState::new(handle.clone(), settings);
             mcp::registry::cleanup_dead();
-            // 读 MCP 配置:是否启动时自动起 MCP server
-            let auto_start = state.settings.lock().ok().map(|s| s.mcp.auto_start).unwrap_or(true);
-            let registry = if auto_start {
-                start_mcp(&handle, &state)
-            } else {
-                None
-            };
-            state.registry = registry;
+            let request=shared::handoff::Request::from_args(std::env::args());
+            let wait=request.as_ref().is_some_and(|r|r.port!=0);
+            *state.incoming_switch.lock().unwrap()=request;
+            let config=state.settings.lock().unwrap().mcp.clone();
+            if config.auto_start && !wait {
+                if let Err(error)=start_at(&state,config.port){log::warn!("{error}");}
+            }
             // 指令联想:配了知识库地址和 Key 且开了自动刷新 → 后台刷新一次缓存(进程级一次,不按窗口)
             let cidx_cfg = state.settings.lock().ok().map(|s| s.command_index.clone());
             app.manage(state);
@@ -536,6 +579,8 @@ pub fn run() {
             interface_status,
             open_native_interface,
             get_mcp_status,
+            set_mcp_running,
+            interface_ready,
             mcp::diagnostics::check_mcp_connection,
             connect,
             disconnect,
@@ -615,9 +660,7 @@ pub fn run() {
                 logging::webview::shutdown();
                 let _ = crate::commands::logging::stop_all_logging_impl(app);
                 if let Some(state) = app.try_state::<AppState>() {
-                    if let Some(reg) = &state.registry {
-                        let _ = reg.unregister();
-                    }
+                    state.mcp.stop();
                 }
             }
             _ => {}

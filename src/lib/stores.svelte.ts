@@ -400,3 +400,6 @@ export function reorderScriptRow(from: number, to: number) {
   const [item] = page.commands.splice(from, 1);
   page.commands.splice(to, 0, item);
 }
+
+// 本次运行的 MCP 状态与下次启动偏好分开记录。
+export const mcpLive = $state({ running: false });

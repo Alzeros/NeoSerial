@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { mcpLive } from '$lib/stores';
   import { onMount } from 'svelte';
   import { autoConnection, connected, currentPort, rxBytes, txBytes, logDirLabelStyle, windowPort, cachedSettings } from '$lib/stores';
   import { getModemStatus, onModemStatus, resetStats } from '$lib/tauri';
@@ -103,7 +104,7 @@
     title="清零收发统计"
     onclick={handleResetStats}
   >清空</button>
-  {#if cachedSettings.value?.mcp?.auto_start ?? true}
+  {#if mcpLive.running || (cachedSettings.value?.mcp?.auto_start ?? true)}
     <McpActivityStatus />
   {/if}
 </div>

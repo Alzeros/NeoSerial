@@ -22,7 +22,7 @@ pub fn get_mcp_call_log(state: State<'_, AppState>) -> Vec<McpCallRecord> {
 /// 不然别的窗口(或本窗口切回 tab 重新拉快照时)会把已清的记录再显示出来。
 #[tauri::command]
 pub fn clear_mcp_call_log(state: State<'_, AppState>, app: AppHandle) -> Result<(), String> {
-    let running = state.mcp_port.lock().map_err(|error| error.to_string())?.is_some();
+    let running = state.mcp.port().is_some();
     let activity = {
         let mut log = state.call_log.lock().map_err(|error| error.to_string())?;
         log.clear();
@@ -35,7 +35,7 @@ pub fn clear_mcp_call_log(state: State<'_, AppState>, app: AppHandle) -> Result<
 
 #[tauri::command]
 pub fn get_mcp_activity(state: State<'_, AppState>) -> Result<McpActivityState, String> {
-    let running = state.mcp_port.lock().map_err(|error| error.to_string())?.is_some();
+    let running = state.mcp.port().is_some();
     let activity = state.call_log.lock().map_err(|error| error.to_string())?.activity.snapshot();
     Ok(McpActivityState { running, activity })
 }

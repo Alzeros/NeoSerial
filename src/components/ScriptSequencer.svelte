@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { mcpLive } from '$lib/stores';
   import { onMount, tick } from 'svelte';
   // 滑块图标而非齿轮:标题栏右上角已经有一枚齿轮(应用设置),两枚一模一样的齿轮上下挨着
   // 分不清谁是谁。滑块 = "调这个模块的参数",跟"应用设置"一眼区分开。
@@ -19,7 +20,7 @@
     (cachedSettings.value?.ui?.show_suggest_tab ?? true),
   );
   const showMcpTab = $derived(
-    (cachedSettings.value?.mcp?.auto_start ?? true) &&
+    (mcpLive.running || (cachedSettings.value?.mcp?.auto_start ?? true)) &&
     (cachedSettings.value?.ui?.show_mcp_tab ?? false),
   );
   $effect(() => {

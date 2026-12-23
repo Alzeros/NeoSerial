@@ -155,6 +155,19 @@ export async function openUrl(url: string): Promise<void> {
 export interface McpStatus {
   running: boolean;
   port: number | null;
+  error?: string;
+}
+
+export function setMcpRunning(running: boolean) {
+  return invoke<McpStatus>('set_mcp_running', { running });
+}
+
+export function onMcpStatusChanged(cb: (status: McpStatus) => void) {
+  return getCurrentWebview().listen<McpStatus>('mcp-status-changed', event => cb(event.payload));
+}
+
+export function interfaceReady() {
+  return invoke<boolean>('interface_ready');
 }
 
 /** 查询 MCP server 运行状态(是否在跑 + 实际端口)。供设置页显示连接指令。 */

@@ -163,7 +163,7 @@ fn connect_impl(
     }; // conns 锁在此释放,只有 guard 还占着位
 
     // 锁外执行阻塞的打开操作。任何 return 路径上 guard 都会析构并清掉占位。
-    let (handle, _mode) = match spawn_connection(params, app_handle.clone(), caller_label.clone(), state.connections.clone(), state.registry.clone(), false) {
+    let (handle, _mode) = match spawn_connection(params, app_handle.clone(), caller_label.clone(), state.connections.clone(), state.mcp.registry(), false) {
         Ok(h) => h,
         Err(e) => {
             // 端口被占用类:Windows "Access is denied" / "being used by another process"
@@ -197,7 +197,7 @@ fn connect_impl(
     crate::commands::logging::on_port_attached(app_handle, state, &port, &caller_label);
     // 与 MCP connect 同步:registry 记下 GUI 连的口,agent 按 COM 找实例才找得到;
     // 全局广播连接集合变化(托盘 tooltip 靠它刷新;chip 列表多刷一次无害)。
-    if let Some(reg) = state.registry.as_ref() {
+    if let Some(reg) = state.mcp.registry() {
         let _ = reg.update_connections(snapshot);
     }
     let _ = app_handle.emit("mcp-connections-changed", ());
@@ -326,30 +326,8 @@ pub fn disconnect_port(
     app_handle: &tauri::AppHandle,
     port: &str,
 ) -> Result<(), String> {
-    disconnect_checked(state, app_handle, port, None)
-}
-
-pub(crate) fn disconnect_checked(
-    state: &AppState,
-    app_handle: &tauri::AppHandle,
-    port: &str,
-    expected: Option<&str>,
-) -> Result<(), String> {
     let (handle, seq_stopped) = {
         let mut conns = state.connections.lock().map_err(|e| e.to_string())?;
-        if let Some(id) = expected {
-            if conns
-                .get(port)
-                .and_then(crate::shared::switch::release_id)
-                .as_deref()
-                != Some(id)
-                || crate::connection::file_send::transferring()
-                || crate::commands::sequence::sequence_get_state(port).0
-                || state.port_loggers.status_for_port(port).active
-            {
-                return Err("连接已变化或正在使用，已保留当前连接".into());
-            }
-        }
         let stopped = conns.contains_key(port) && crate::commands::sequence::sequence_abort(port);
         (conns.remove(port), stopped)
     };
@@ -566,7 +544,7 @@ fn validate_ref(
 pub fn validate_ai_log_ref(
     state: State<'_, AppState>, port: String, conn_id: String, min_seq: u64, max_seq: u64,
 ) -> Result<AiLogRefValidation, String> {
-    let running = state.mcp_port.lock().map_err(|e| e.to_string())?.is_some();
+    let running = state.mcp.port().is_some();
     let conns = state.connections.lock().map_err(|e| e.to_string())?;
     Ok(validate_ref(running, conns.get(&port), &conn_id, min_seq, max_seq))
 }

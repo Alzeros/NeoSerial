@@ -20,8 +20,8 @@ pub struct McpCheckResult {
 /// 只检测本进程实际绑定的 MCP 地址，不接收任意 URL，也不执行串口工具。
 #[tauri::command]
 pub async fn check_mcp_connection(state: State<'_, AppState>) -> Result<McpCheckResult, String> {
-    let port = state.mcp_port.lock().map_err(|e| e.to_string())?
-        .ok_or("MCP 服务未运行，请启用后重启应用")?;
+    let port = state.mcp.port()
+        .ok_or("MCP 服务未运行，请在设置中启动")?;
     check_endpoint(port).await
 }
 

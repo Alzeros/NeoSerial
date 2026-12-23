@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { mcpLive } from '$lib/stores';
   import { onMount } from 'svelte';
   import { connected, currentPort, windowPort, connectionParams, cachedSettings, settingsRequest, scriptPanelOpen, mcpLogRequest } from '$lib/stores';
   import { getMcpActivity, onMcpActivity } from '$lib/tauri';
@@ -10,7 +11,7 @@
   let now = $state(Date.now());
   const port = $derived(activityPort(connected.value, currentPort.value, windowPort.value, connectionParams.port));
   const showMcpTab = $derived(
-    (cachedSettings.value?.mcp?.auto_start ?? true) &&
+    (mcpLive.running || (cachedSettings.value?.mcp?.auto_start ?? true)) &&
     (cachedSettings.value?.ui?.show_mcp_tab ?? false),
   );
   const logAction = $derived(showMcpTab ? '查看 MCP 日志' : '打开 MCP 服务设置');

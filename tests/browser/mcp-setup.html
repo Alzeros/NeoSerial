@@ -3,7 +3,8 @@
 <script type="module">
 import '/src/app.css';
 import {mount,unmount,tick} from 'svelte';
-import {mockIPC} from '@tauri-apps/api/mocks';
+import {mockIPC, mockWindows} from '@tauri-apps/api/mocks';
+mockWindows('settings');
 import McpSetup from '/src/components/McpSetup.svelte';
 window.mcpSetupTest={status:{running:true,port:34601},error:'',delay:0,calls:[],clipboard:'',copyFails:false,tick};
 // Isolate OS clipboard ownership in headless mode; native harness checks real clipboard.
@@ -23,7 +24,7 @@ mockIPC(async(command,args)=>{
   }
   if(command==='open_url'){test.link=args.url;return;}
   throw Error('Unexpected IPC: '+command);
-});
+}, { shouldMockEvents: true });
 let instance=mount(McpSetup,{target:document.querySelector('#setup')});
 mcpSetupTest.remount=async()=>{await unmount(instance);instance=mount(McpSetup,{target:document.querySelector('#setup')});await tick();};
 </script></body></html>

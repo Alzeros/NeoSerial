@@ -162,7 +162,7 @@ fn attempt_connection(app_handle: &tauri::AppHandle, label: &str, binding_id: u6
         app_handle.clone(),
         format!("auto-connect-pending-{}", binding_id),
         state.connections.clone(),
-        state.registry.clone(),
+        state.mcp.registry(),
         false,
     )?;
     let pending = PendingConnection(Some(handle));
@@ -185,7 +185,7 @@ fn attempt_connection(app_handle: &tauri::AppHandle, label: &str, binding_id: u6
     let _ = app_handle.emit_to(label, "connection-mode", ConnectionMode { mode });
     drop(bindings);
     crate::commands::logging::on_port_attached(app_handle, &state, &params.port, label);
-    if let Some(registry) = &state.registry {
+    if let Some(registry) = state.mcp.registry() {
         let _ = registry.update_connections(snapshot);
     }
     let _ = app_handle.emit("mcp-connections-changed", ());

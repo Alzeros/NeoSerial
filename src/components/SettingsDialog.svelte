@@ -1636,8 +1636,8 @@
                 <button class="flex flex-1 min-w-0 items-center text-left" onclick={() => (extModule = 'mcp')}>
                   <span class="text-[14px] font-medium text-[var(--foreground)]">MCP 服务</span>
                 </button>
-                <label class="switch shrink-0" title={editMcpAutoStart ? '关闭 MCP 服务' : '启用 MCP 服务'}>
-                  <input type="checkbox" aria-label="启用 MCP 服务" bind:checked={editMcpAutoStart} />
+                <label class="switch shrink-0" title="随应用启动 MCP。当前服务可在详情页单独启停。">
+                  <input type="checkbox" aria-label="随应用启动 MCP 服务" bind:checked={editMcpAutoStart} />
                   <span class="switch-track"></span>
                 </label>
                 <button class="shrink-0 px-1 text-[var(--muted-foreground)] hover:text-[var(--foreground)]" aria-label="进入 MCP 服务设置" onclick={() => (extModule = 'mcp')}>›</button>
@@ -2117,19 +2117,26 @@
                 <div class="mt-3 rounded-[var(--radius)]" style="border: 1px solid var(--border);">
                   <div class="px-3 py-2">
                     <label class="switch switch-row">
+                      <input type="checkbox" bind:checked={editMcpAutoStart} />
+                      <span class="switch-track"></span>
+                      <span class="switch-label">随应用启动 MCP 服务</span>
+                    </label>
+                  </div>
+                  <div class="px-3 py-2 border-t border-[var(--border)]">
+                    <label class="switch switch-row">
                       <input type="checkbox" bind:checked={editShowMcpTab} />
                       <span class="switch-track"></span>
                       <span class="switch-label">显示 MCP 日志标签页</span>
                     </label>
                   </div>
                   <div class="flex items-center gap-3 px-3 py-2" style="border-top: 1px solid var(--border);">
-                    <span class="flex items-center gap-1 w-20 text-[13px] text-[var(--foreground)] shrink-0">端口<SettingsHelp label="MCP 端口" text="端口被占用时，会自动向上寻找可用端口。修改后需重启应用生效。" /></span>
+                    <span class="flex items-center gap-1 w-20 text-[13px] text-[var(--foreground)] shrink-0">端口<SettingsHelp label="MCP 端口" text="两版默认共用 34594。被占用时不会改用其他端口。改动后先应用，再停止并启动 MCP。" /></span>
                     <input type="number" class="w-24 px-2 py-1 text-[13px] rounded border border-[var(--border)] bg-[var(--background-input)] text-[var(--foreground)]" bind:value={editMcpPort} min="1024" max="65535" />
                   </div>
                 </div>
 
               <SettingsGroup label="客户端接入" variant="padded">
-                <McpSetup />
+                <McpSetup portEdited={editMcpPort !== cachedSettings.value?.mcp.port} />
               </SettingsGroup>
             {/if}
           {/if}

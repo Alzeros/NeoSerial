@@ -19,7 +19,7 @@
   }
   onMount(() => { void refresh(); });
 
-  async function launch(releaseId?: string) {
+  async function launch(keep = false, releaseId?: string) {
     if (pending) return;
     pending = true;
     try {
@@ -39,16 +39,17 @@
         return;
       }
       const ports = current.ports.join('、');
-      if (ports && confirmed !== ports) {
-        confirmed = ports;
+      if (!keep && ports && (confirmed !== ports || !releaseId || releaseId !== current.release_id)) {
+        confirmed = current.release_id ? ports : '';
         message = current.release_id
-          ? ports + ' 正在使用。断开后需要在原生版手动连接。'
+          ? '切换将断开 ' + ports + ' 并退出经典版。需要保留连接时请选择「同时打开」。'
           : '如需在原生版使用 ' + ports + '，请先在经典版断开。也可保留连接并打开原生版。';
         return;
       }
+      message = keep ? '正在打开…' : '正在等待原生版就绪…';
       await flushAllSequences();
-      await openNativeInterface(Boolean(ports) && !releaseId, releaseId);
-      message = releaseId ? '已请求打开原生版并释放串口，请在原生版中连接。' : '已请求打开原生版。当前连接和 MCP 服务保持不变。';
+      await openNativeInterface(keep, releaseId);
+      message = keep ? '已请求打开原生版。当前连接和 MCP 服务保持不变。' : '切换成功，正在退出经典版。';
       confirmed = '';
     } catch (error) { message = String(error); }
     finally { pending = false; }
@@ -71,13 +72,16 @@
       正在检测原生版…
     {/if}
   </p>
+  {#if info?.compatible}
+    <p class="mb-2 text-xs leading-5 text-[var(--muted-foreground)]">切换会退出经典版，由原生版接管 MCP。若同时打开，MCP 仍由先启动服务的版本提供。</p>
+  {/if}
   {#if info?.notice}<p class="mb-2 text-xs leading-5">{info.notice}</p>{/if}
   <div class="flex items-center gap-3">
-    <button class="btn btn-secondary text-[13px]" disabled={pending || !info} onclick={() => launch()}>
-      {confirmed ? '保留连接并打开' : info?.compatible ? '切换至原生版' : '获取原生版'}
+    <button class="btn btn-secondary text-[13px]" disabled={pending || !info} onclick={() => launch(false, confirmed ? info?.release_id ?? undefined : undefined)}>
+      {confirmed ? '断开并切换' : info?.compatible ? '切换至原生版' : '获取原生版'}
     </button>
-    {#if confirmed && info?.release_id}
-      <button class="btn btn-secondary text-[13px]" disabled={pending} onclick={() => launch(info?.release_id ?? undefined)}>断开并切换</button>
+    {#if info?.compatible}
+      <button class="btn btn-secondary text-[13px]" disabled={pending} onclick={() => launch(true)}>同时打开</button>
     {/if}
     {#if confirmed}<button class="text-xs" onclick={() => { confirmed = ''; message = ''; }}>取消</button>{/if}
   </div>

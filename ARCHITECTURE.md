@@ -107,7 +107,8 @@ TX 回显统一走 `emit_tx_line`：手动发送、脚本序列、文件发送�
 
 ## MCP
 
-- rmcp Streamable HTTP server，`bind_port` 从配置端口起最多尝试 20 个端口，返回已绑定的 listener 交给 tokio，避免先 drop 再 rebind 的竞态。
+- 两版只监听配置的回环端口，默认 `34594`。每个 MCP 服务使用可停止的独立运行时。停服会关闭 HTTP 会话、停止心跳并注销当前登记，串口由应用继续持有。
+- 主动切换使用一次性 Windows 命名事件。源程序等待新窗口就绪或已运行的实例响应，复查串口与工具状态，再释放监听器。目标确认原端口已绑定后，源程序走正常退出流程。目标拒绝时保留原服务，启动失败时尝试恢复监听。「同时打开」只走普通启动和单实例唤醒。
 - MCP 和 GUI 共享同一个 `connections` Arc，这是"人和 agent 共用连接"的前提。
 - registry（`%APPDATA%\neoserial\mcp-registry.json`）：每个条目记录 `pid`、`port`、`connections[{com, baud}]`、`started_at`、`heartbeat_at`；每 5 秒心跳一次，写入时先写临时文件再改名；退出时注销。
 - 调用记录（`mcp/call_log.rs`）：进程内环形缓冲，最多 200 条，参数截断到 500 字符，只存内存，供 MCP 日志页签显示。

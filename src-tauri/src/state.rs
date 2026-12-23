@@ -7,7 +7,6 @@ use crate::config::settings::Settings;
 use crate::connection::ConnectionHandle;
 use crate::logging::port_log_manager::PortLogManager;
 use crate::mcp::call_log::McpCallLog;
-use crate::mcp::registry::RegistryHandle;
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct SettingsOpenRequest {
@@ -37,10 +36,8 @@ pub struct AppState {
     /// 输入框发送历史(最近在前,上限 500)。后端持有真相:push/clear 在这里改、落盘、广播,
     /// 前端只镜像事件推来的全量列表,多窗口同时发送不会互相覆盖。
     pub send_history: Mutex<crate::config::send_history::SendHistory>,
-    /// MCP server 当前监听端口(运行中 Some(port),未启动 None)。供前端显示实际连接指令。
-    pub mcp_port: Mutex<Option<u16>>,
-    /// MCP registry 句柄,进程退出时调 unregister 注销。
-    pub registry: Option<RegistryHandle>,
+    pub mcp: crate::mcp::service::Service,
+    pub incoming_switch: Mutex<Option<crate::shared::handoff::Request>>,
     /// MCP 工具调用记录(环形,上限 200)。与 McpShared.call_log 同一 Arc:
     /// call_tool 写,前端 get_mcp_call_log 读。
     pub call_log: Arc<Mutex<McpCallLog>>,
@@ -76,8 +73,8 @@ impl AppState {
             port_loggers: Arc::new(PortLogManager::new()),
             settings: Mutex::new(settings),
             send_history: Mutex::new(history),
-            mcp_port: Mutex::new(None),
-            registry: None,
+            mcp: Default::default(),
+            incoming_switch: Mutex::new(None),
             call_log: Arc::new(Mutex::new(McpCallLog::new())),
             pending_takeover: Mutex::new(std::collections::HashMap::new()),
             pending_settings: Mutex::new(None),
@@ -142,15 +139,20 @@ impl AppState {
             || ports
                 .iter()
                 .any(|p| crate::commands::sequence::sequence_get_state(p).0);
-        let mut bound=true;
+        ports.extend(self.port_loggers.active_ports());
+        let mut bound = true;
         if let Ok(bindings) = self.auto_connect_bindings.lock() {
-            bound=!bindings.is_empty();
+            bound = !bindings.is_empty();
             ports.extend(bindings.values().map(|b| b.params.port.clone()));
         }
-        let mut info=crate::shared::switch::info(true, self.shared.as_ref(), ports, busy);
-        if let [port]=info.ports.as_slice(){
+        let mut info = crate::shared::switch::info(true, self.shared.as_ref(), ports, busy);
+        if let [port] = info.ports.as_slice() {
             if !bound && !busy && !self.port_loggers.status_for_port(port).active {
-                info.release_id=self.connections.lock().ok().and_then(|map|map.get(port).and_then(crate::shared::switch::release_id));
+                info.release_id = self
+                    .connections
+                    .lock()
+                    .ok()
+                    .and_then(|map| map.get(port).and_then(crate::shared::switch::release_id));
             }
         }
         info

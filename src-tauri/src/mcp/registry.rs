@@ -76,6 +76,8 @@ fn write_all(path: &Path, entries: &[RegistryEntry]) -> Result<(), String> {
 /// 持有本实例 pid 与 registry 路径,封装登记/更新/心跳/注销。
 #[derive(Clone)]
 pub struct RegistryHandle {
+    // 热停止后，旧串口监控线程持有的句柄也不能补登记或覆盖新服务。
+    active: std::sync::Arc<std::sync::Mutex<bool>>,
     pid: u32,
     port: u16,
     path: PathBuf,
@@ -102,7 +104,7 @@ impl RegistryHandle {
         all.retain(|e| e.pid != pid);
         all.push(entry);
         write_all(&path, &all)?;
-        Ok(RegistryHandle { pid, port, path, started_at: now })
+        Ok(RegistryHandle { active: std::sync::Arc::new(std::sync::Mutex::new(true)), pid, port, path, started_at: now })
     }
 
     /// 读-改-写本实例条目;条目不存在时**补登记**再改(自愈)。
@@ -112,6 +114,8 @@ impl RegistryHandle {
     /// 这些情况都会让本实例条目凭空消失——若只更新"已存在的",丢了就丢到重启,
     /// agent 从此发现不了本实例。补登记让 5s 心跳兜底:最坏丢 5s 可见性。
     fn upsert(&self, apply: impl FnOnce(&mut RegistryEntry)) -> Result<(), String> {
+        let active = self.active.lock().map_err(|e| e.to_string())?;
+        if !*active { return Ok(()); }
         let mut all = read_all(&self.path);
         let entry = match all.iter_mut().position(|e| e.pid == self.pid) {
             Some(i) => &mut all[i],
@@ -145,6 +149,9 @@ impl RegistryHandle {
 
     /// 注销本实例。
     pub fn unregister(&self) -> Result<(), String> {
+        let mut active=self.active.lock().map_err(|e|e.to_string())?;
+        if !*active {return Ok(());}
+        *active=false;
         let mut all = read_all(&self.path);
         all.retain(|e| e.pid != self.pid);
         write_all(&self.path, &all)
@@ -337,7 +344,7 @@ mod tests {
         };
         write_all(&path, &[entry]).unwrap();
         // 构造 handle 指向同一临时文件(测试模块可访问私有字段)
-        let handle = RegistryHandle { pid: 200, port: 30000, path: path.clone(), started_at: 1 };
+        let handle = RegistryHandle { active: std::sync::Arc::new(std::sync::Mutex::new(true)), pid: 200, port: 30000, path: path.clone(), started_at: 1 };
         // 调 update_connections 写入两个连接快照
         handle.update_connections(vec![
             ConnInfo { com: "COM3".into(), baud: 115200 },
@@ -366,7 +373,7 @@ mod tests {
             started_at: 1, heartbeat_at: 1,
         };
         write_all(&path, &[entry]).unwrap();
-        let handle = RegistryHandle { pid: 300, port: 40000, path: path.clone(), started_at: 1 };
+        let handle = RegistryHandle { active: std::sync::Arc::new(std::sync::Mutex::new(true)), pid: 300, port: 40000, path: path.clone(), started_at: 1 };
         handle.update_connections(vec![]).unwrap();
         let all = read_all(&path);
         assert_eq!(all[0].connections.len(), 0);
@@ -388,7 +395,7 @@ mod tests {
             connections: vec![],
             started_at: 5, heartbeat_at: 5,
         }]).unwrap();
-        let handle = RegistryHandle { pid: 400, port: 50000, path: path.clone(), started_at: 42 };
+        let handle = RegistryHandle { active: std::sync::Arc::new(std::sync::Mutex::new(true)), pid: 400, port: 50000, path: path.clone(), started_at: 42 };
         handle.update_connections(vec![ConnInfo { com: "COM3".into(), baud: 115200 }]).unwrap();
         let all = read_all(&path);
         assert_eq!(all.len(), 2, "应补登记本实例且保留别的实例");
@@ -406,7 +413,7 @@ mod tests {
     fn test_heartbeat_reregisters_after_file_loss() {
         let path = tmp_path();
         let _ = fs::remove_file(&path); // 文件不存在:read_all 返回空
-        let handle = RegistryHandle { pid: 500, port: 60000, path: path.clone(), started_at: 7 };
+        let handle = RegistryHandle { active: std::sync::Arc::new(std::sync::Mutex::new(true)), pid: 500, port: 60000, path: path.clone(), started_at: 7 };
         handle.heartbeat().unwrap();
         let all = read_all(&path);
         assert_eq!(all.len(), 1);
