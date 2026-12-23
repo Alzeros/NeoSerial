@@ -145,8 +145,8 @@ fn m04_isolated_mcp_ai_log_ref_takeover_and_activity_end_to_end() {
         .port
         .expect("隔离 MCP 服务应启动");
     assert_ne!(port, 0);
-    assert_ne!(port, 34694);
-    assert_eq!(core.settings.lock().unwrap().mcp.port, 34694);
+    assert_ne!(port, 34594);
+    assert_eq!(core.settings.lock().unwrap().mcp.port, 34594);
     assert!(
         expected_reg.exists(),
         "隔离态 registry 文件应落在开发目录: {}",

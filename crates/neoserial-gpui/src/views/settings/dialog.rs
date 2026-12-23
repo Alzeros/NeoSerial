@@ -527,6 +527,12 @@ impl SettingsDialog {
                     s.sync_fields(w, cx);
                     s.preview(cx);
                 }
+                HubNotification::Global(GlobalEvent::McpActivity(state)) => {
+                    if state.running {
+                        s.mcp_status_err = None;
+                    }
+                    cx.notify();
+                }
                 HubNotification::ManualReady
                 | HubNotification::UpdaterChanged
                 | HubNotification::Global(GlobalEvent::SendHistoryChanged(_)) => cx.notify(),

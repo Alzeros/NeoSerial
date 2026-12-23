@@ -18,11 +18,7 @@ pub struct McpCheckResult {
 
 /// 只检测本进程实际绑定的 MCP 地址，不接收任意 URL，也不执行串口工具。
 pub async fn check_mcp_connection(core: &AppCore) -> Result<McpCheckResult, String> {
-    let port = core
-        .mcp_port
-        .lock()
-        .map_err(|e| e.to_string())?
-        .ok_or("MCP 服务未运行，请启用后重启应用")?;
+    let port = core.mcp.port().ok_or("MCP 服务未运行，请在设置中启动")?;
     check_endpoint(port).await
 }
 

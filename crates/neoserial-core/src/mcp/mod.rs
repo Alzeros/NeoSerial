@@ -11,6 +11,7 @@ mod protocol_tests;
 pub mod registry;
 mod search;
 pub mod server;
+pub mod service;
 pub mod state;
 pub mod tools;
 mod wait;

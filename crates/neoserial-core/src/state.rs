@@ -51,9 +51,7 @@ pub struct AppCore {
     /// 知识库索引刷新并发防重入标志（取代旧版全局 `REFRESHING`）。
     pub kb_refreshing: AtomicBool,
 
-    /// MCP 实际监听端口、注册表句柄、工具调用环形缓冲。
-    pub mcp_port: Mutex<Option<u16>>,
-    pub registry: Mutex<Option<RegistryHandle>>,
+    pub mcp: crate::mcp::service::Service,
     pub call_log: Arc<Mutex<McpCallLog>>,
 }
 
@@ -101,8 +99,7 @@ impl AppCore {
             settings: Mutex::new(settings),
             send_history: Mutex::new(send_history),
             kb_refreshing: AtomicBool::new(false),
-            mcp_port: Mutex::new(None),
-            registry: Mutex::new(None),
+            mcp: Default::default(),
             call_log: Arc::new(Mutex::new(McpCallLog::new())),
         })
     }
@@ -116,7 +113,7 @@ impl AppCore {
     }
 
     pub fn registry_clone(&self) -> Option<RegistryHandle> {
-        self.registry.lock().ok().and_then(|g| g.clone())
+        self.mcp.registry()
     }
 
     pub fn background_mode(&self) -> bool {
@@ -184,6 +181,7 @@ impl AppCore {
             || ports
                 .iter()
                 .any(|p| crate::services::sequence::sequence_get_state(&self.sequences, p).0);
+        ports.extend(self.port_loggers.active_ports());
         let mut bound = true;
         if let Ok(bindings) = self.auto_connect_bindings.lock() {
             bound = !bindings.is_empty();

@@ -339,9 +339,8 @@ impl Default for PresetSettings {
     }
 }
 
-/// GPUI 与 Tauri 独立监听，避免并行运行时固定地址随启动顺序切换版本。
-pub const DEFAULT_MCP_PORT: u16 = 34694;
-const LEGACY_GPUI_MCP_PORT: u16 = 34594;
+/// 两版共用 Agent 的固定地址。
+pub const DEFAULT_MCP_PORT: u16 = 34594;
 
 /// MCP 服务设置。
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -351,12 +350,12 @@ pub struct McpSettings {
     #[serde(default = "default_mcp_auto_start")]
     pub auto_start: bool,
     /// MCP server 首选监听端口。
-    /// 被占用时向上尝试，含首选端口共 20 个。
+    /// 端口被占用时只提示，不自动改用其他端口。
     /// 实际绑定端口见设置页(get_mcp_status)与 registry。
     /// 客户端的固定 URL 需与实际端口一致；端口变化后需更新客户端配置。
     #[serde(default = "default_mcp_port")]
     pub port: u16,
-    /// 旧 GPUI 没有此标志。迁移后允许用户再手动选择原来的端口。
+    /// 旧开发版曾把默认端口迁移到 34694，恢复后清除此标志。
     #[serde(default)]
     pub gpui_port_migrated: bool,
     /// 用户已在末窗提示中明确选择退出或托盘常驻。取消不算一次选择。
@@ -383,7 +382,7 @@ impl Default for McpSettings {
         McpSettings {
             auto_start: default_mcp_auto_start(),
             port: default_mcp_port(),
-            gpui_port_migrated: true,
+            gpui_port_migrated: false,
             background_prompt_answered: false,
             extra: Default::default(),
         }
@@ -686,13 +685,14 @@ impl Settings {
     /// 仅用于 GPUI 启动。在已确认的 GPUI 数据根内迁移，通用配置读取不改写端口。
     pub(crate) fn load_for_gpui(path: &Path) -> Self {
         let mut settings = Self::load_from(path);
-        if !settings.mcp.gpui_port_migrated {
-            settings.mcp.gpui_port_migrated = true;
-            if settings.mcp.port == LEGACY_GPUI_MCP_PORT {
+        // 仅撤销此前开发版标记过的迁移。未标记的显式 34694 仍视为自定义端口。
+        if settings.mcp.gpui_port_migrated {
+            settings.mcp.gpui_port_migrated = false;
+            if settings.mcp.port == 34694 {
                 settings.mcp.port = DEFAULT_MCP_PORT;
-                if let Err(error) = settings.save_to(path) {
-                    log::warn!("保存 GPUI MCP 端口迁移失败，下次启动会重试：{error}");
-                }
+            }
+            if let Err(error) = settings.save_to(path) {
+                log::warn!("恢复 MCP 默认地址失败，下次启动会重试：{error}");
             }
         }
         settings

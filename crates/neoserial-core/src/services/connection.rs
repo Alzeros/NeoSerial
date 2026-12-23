@@ -327,45 +327,11 @@ fn disconnect_owned_port(
     port: &str,
     expected_owner: Option<&str>,
 ) -> Result<(), String> {
-    disconnect_checked(core, port, expected_owner, None)
-}
-
-pub fn switch_to_classic(
-    core: &AppCore,
-    keep: bool,
-    release_id: Option<String>,
-) -> Result<(), String> {
-    use crate::shared::switch;
-    let info = core.switch_info();
-    if let Some(id) = release_id {
-        let port = switch::check_release(&info, &id)?;
-        switch::launch(false, &info, true)?;
-        disconnect_checked(core, &port, None, Some(&id))
-    } else {
-        switch::launch(false, &info, keep)
-    }
-}
-
-fn disconnect_checked(
-    core: &AppCore,
-    port: &str,
-    expected_owner: Option<&str>,
-    expected_id: Option<&str>,
-) -> Result<(), String> {
     let (handle, seq_stopped) = {
         let mut conns = core.connections.lock().map_err(|e| e.to_string())?;
         let Some(existing) = conns.get(port) else {
             return Ok(());
         };
-        if let Some(id) = expected_id {
-            if crate::shared::switch::release_id(existing).as_deref() != Some(id)
-                || crate::connection::file_send::transferring()
-                || crate::services::sequence::sequence_get_state(&core.sequences, port).0
-                || core.port_loggers.status_for_port(port).active
-            {
-                return Err("连接已变化或正在使用，已保留当前连接".into());
-            }
-        }
         if let Some(label) = expected_owner {
             if !existing
                 .window_label
@@ -607,7 +573,7 @@ pub fn validate_ai_log_ref(
     min_seq: u64,
     max_seq: u64,
 ) -> Result<AiLogRefValidation, String> {
-    let running = core.mcp_port.lock().map_err(|e| e.to_string())?.is_some();
+    let running = core.mcp.port().is_some();
     let conns = core.connections.lock().map_err(|e| e.to_string())?;
     Ok(validate_ref(
         running,

@@ -29,20 +29,10 @@ pub use host::{HostBridge, NoopHostBridge};
 pub use paths::{CorePolicy, DirMode, StoragePaths};
 pub use state::AppCore;
 
-/// MCP 运行状态查询结果。
-#[derive(Clone, Debug, serde::Serialize)]
-pub struct McpStatusResp {
-    pub running: bool,
-    pub port: Option<u16>,
-}
+pub use mcp::service::Status as McpStatusResp;
 
-/// 查询当前 MCP 服务状态。
 pub fn get_mcp_status(core: &AppCore) -> Result<McpStatusResp, String> {
-    let port = *core.mcp_port.lock().map_err(|e| e.to_string())?;
-    Ok(McpStatusResp {
-        running: port.is_some(),
-        port,
-    })
+    Ok(core.mcp.status())
 }
 
 /// 按策略与设置执行核心启动流程：
@@ -50,6 +40,10 @@ pub fn get_mcp_status(core: &AppCore) -> Result<McpStatusResp, String> {
 ///    若 `settings.mcp.auto_start` 为 true，绑定端口、登记 registry、拉起 MCP HTTP 服务与 5s 心跳。
 /// 2. 知识库配置了地址与 Key 且 `auto_refresh` 开启时，后台触发一次索引刷新。
 pub fn start_background_services(core: &Arc<AppCore>) {
+    start_services(core, false);
+}
+
+pub fn start_services(core: &Arc<AppCore>, await_switch: bool) {
     if core.policy.mcp_enabled {
         if let Some(reg_path) = core.paths.mcp_registry.as_deref() {
             mcp::registry::cleanup_dead_at(reg_path);
@@ -60,7 +54,7 @@ pub fn start_background_services(core: &Arc<AppCore>) {
             .ok()
             .map(|s| s.mcp.auto_start)
             .unwrap_or(true);
-        if auto_start {
+        if auto_start && !await_switch {
             let _ = start_mcp(core);
         }
     }
@@ -71,73 +65,98 @@ pub fn start_background_services(core: &Arc<AppCore>) {
     }
 }
 
-/// 绑定端口 + 登记 registry（若 `paths.mcp_registry` 启用）+ 启动 MCP HTTP 服务与心跳任务。
 pub fn start_mcp(core: &Arc<AppCore>) -> Option<u16> {
+    let port = core.settings.lock().ok()?.mcp.port;
+    // 初次启动由 AppHub 直接读取状态，不能插入早于串口连接事件的全局通知。
+    bind_service(core, port).ok()
+}
+
+fn notify_service(core: &AppCore) {
+    if let Ok(activity) = services::mcp_log::get_mcp_activity(core) {
+        core.emit_global(GlobalEvent::McpActivity(activity));
+    }
+}
+
+fn start_at(core: &Arc<AppCore>, port: u16) -> Result<u16, String> {
+    let result = bind_service(core, port);
+    notify_service(core);
+    result
+}
+
+fn bind_service(core: &Arc<AppCore>, port: u16) -> Result<u16, String> {
     if !core.policy.mcp_enabled {
-        return None;
+        return Err("当前运行策略已禁用 MCP".into());
     }
-    let preferred_port = if core.policy.mcp_ephemeral_port {
-        0
+    core.mcp
+        .start(true, port, core.policy.mcp_ephemeral_port, |bound| {
+            let registry = core
+                .paths
+                .mcp_registry
+                .as_deref()
+                .and_then(|path| mcp::registry::RegistryHandle::register_at(path, bound).ok());
+            Arc::new(mcp::state::McpShared::new(
+                core.clone(),
+                core.connections.clone(),
+                core.connecting.clone(),
+                core.sequences.clone(),
+                registry,
+                core.call_log.clone(),
+            ))
+        })
+}
+
+fn stop_checked(core: &AppCore) -> Result<(), String> {
+    if !services::mcp_log::get_mcp_activity(core)?
+        .activity
+        .active
+        .is_empty()
+    {
+        return Err("MCP 正在执行工具，请稍后重试".into());
+    }
+    core.mcp.stop_when_idle()?;
+    notify_service(core);
+    Ok(())
+}
+
+pub fn set_mcp_running(core: &Arc<AppCore>, running: bool) -> Result<McpStatusResp, String> {
+    if shared::handoff::switching() {
+        return Err("正在切换版本，请稍候".into());
+    }
+    if running {
+        let port = core.settings.lock().map_err(|e| e.to_string())?.mcp.port;
+        start_at(core, port)?;
     } else {
-        core.settings
-            .lock()
-            .map(|s| s.mcp.port)
-            .unwrap_or(config::settings::DEFAULT_MCP_PORT)
-    };
-    let (port, listener) = match mcp::server::bind_port(preferred_port) {
-        Ok(p) => p,
-        Err(e) => {
-            log::error!("MCP 端口 {} bind 失败: {}", preferred_port, e);
-            return None;
-        }
-    };
-    if let Ok(mut mp) = core.mcp_port.lock() {
-        *mp = Some(port);
+        stop_checked(core)?;
     }
-    let registry = core
-        .paths
-        .mcp_registry
-        .as_deref()
-        .and_then(|path| mcp::registry::RegistryHandle::register_at(path, port).ok());
-    if let Ok(mut reg_slot) = core.registry.lock() {
-        *reg_slot = registry.clone();
-    }
+    get_mcp_status(core)
+}
 
-    let mcp_shared = Arc::new(mcp::state::McpShared::new(
-        Arc::clone(core),
-        core.connections.clone(),
-        core.connecting.clone(),
-        core.sequences.clone(),
-        registry.clone(),
-        core.call_log.clone(),
-    ));
-
-    let shared_clone = Arc::clone(&mcp_shared);
-    core.runtime.spawn(async move {
-        if let Err(e) = mcp::server::run_server(shared_clone, listener).await {
-            log::error!("MCP server 退出: {}", e);
-        }
+pub fn accept_switch(core: &Arc<AppCore>, request: shared::handoff::Request) {
+    let Ok(config) = core.settings.lock().map(|s| s.mcp.clone()) else {
+        return;
+    };
+    let enabled = config.auto_start && core.policy.mcp_enabled && !core.policy.mcp_ephemeral_port;
+    let core = core.clone();
+    request.receive(enabled, config.port, core.mcp.port(), move || {
+        start_at(&core, config.port)
     });
+}
 
-    if registry.is_some() {
-        let weak = Arc::downgrade(core);
-        core.runtime.spawn(async move {
-            loop {
-                // 登记已写入首次心跳。与注销使用同一把锁，避免退出后被心跳补登记。
-                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-                let Some(core) = weak.upgrade() else { break };
-                let Ok(slot) = core.registry.lock() else {
-                    break;
-                };
-                let Some(reg) = slot.as_ref().filter(|r| r.port() == port) else {
-                    break;
-                };
-                let _ = reg.heartbeat();
-            }
-        });
-    }
-
-    Some(port)
+pub fn switch_to_classic(
+    core: &Arc<AppCore>,
+    keep: bool,
+    release_id: Option<String>,
+) -> Result<(), String> {
+    let port = core.mcp.port();
+    shared::switch::launch(
+        false,
+        keep,
+        release_id.as_deref(),
+        port,
+        || core.switch_info(),
+        || stop_checked(core),
+        || start_at(core, port.ok_or("原版本未启动 MCP")?),
+    )
 }
 
 /// 进程真正退出的唯一清理出口：断开全部连接 → 等待文件日志刷盘 → 注销 registry。
@@ -151,10 +170,5 @@ pub fn cleanup_and_shutdown(core: &Arc<AppCore>) {
         let _ = services::connection::disconnect_port(core, p);
     }
     core.port_loggers.stop_all();
-    if let Some(reg) = core.registry.lock().ok().and_then(|mut slot| slot.take()) {
-        let _ = reg.unregister();
-    }
-    if let Ok(mut port) = core.mcp_port.lock() {
-        *port = None;
-    }
+    core.mcp.stop();
 }

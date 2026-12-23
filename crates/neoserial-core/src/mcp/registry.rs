@@ -76,6 +76,8 @@ fn write_all(path: &Path, entries: &[RegistryEntry]) -> Result<(), String> {
 /// 持有本实例 pid 与 registry 路径,封装登记/更新/心跳/注销。
 #[derive(Clone)]
 pub struct RegistryHandle {
+    // 热停止后，旧串口监控线程持有的句柄也不能补登记或覆盖新服务。
+    active: std::sync::Arc<std::sync::Mutex<bool>>,
     pid: u32,
     port: u16,
     path: PathBuf,
@@ -102,6 +104,7 @@ impl RegistryHandle {
         all.push(entry);
         write_all(&path, &all)?;
         Ok(RegistryHandle {
+            active: std::sync::Arc::new(std::sync::Mutex::new(true)),
             pid,
             port,
             path,
@@ -116,6 +119,10 @@ impl RegistryHandle {
     /// 这些情况都会让本实例条目凭空消失——若只更新"已存在的",丢了就丢到重启,
     /// agent 从此发现不了本实例。补登记让 5s 心跳兜底:最坏丢 5s 可见性。
     fn upsert(&self, apply: impl FnOnce(&mut RegistryEntry)) -> Result<(), String> {
+        let active = self.active.lock().map_err(|e| e.to_string())?;
+        if !*active {
+            return Ok(());
+        }
         let mut all = read_all(&self.path);
         let entry = match all.iter_mut().position(|e| e.pid == self.pid) {
             Some(i) => &mut all[i],
@@ -149,6 +156,11 @@ impl RegistryHandle {
 
     /// 注销本实例。
     pub fn unregister(&self) -> Result<(), String> {
+        let mut active = self.active.lock().map_err(|e| e.to_string())?;
+        if !*active {
+            return Ok(());
+        }
+        *active = false;
         let mut all = read_all(&self.path);
         all.retain(|e| e.pid != self.pid);
         write_all(&self.path, &all)
@@ -371,6 +383,7 @@ mod tests {
         write_all(&path, &[entry]).unwrap();
         // 构造 handle 指向同一临时文件(测试模块可访问私有字段)
         let handle = RegistryHandle {
+            active: std::sync::Arc::new(std::sync::Mutex::new(true)),
             pid: 200,
             port: 30000,
             path: path.clone(),
@@ -418,6 +431,7 @@ mod tests {
         };
         write_all(&path, &[entry]).unwrap();
         let handle = RegistryHandle {
+            active: std::sync::Arc::new(std::sync::Mutex::new(true)),
             pid: 300,
             port: 40000,
             path: path.clone(),
@@ -451,6 +465,7 @@ mod tests {
         )
         .unwrap();
         let handle = RegistryHandle {
+            active: std::sync::Arc::new(std::sync::Mutex::new(true)),
             pid: 400,
             port: 50000,
             path: path.clone(),
@@ -482,6 +497,7 @@ mod tests {
         let path = tmp_path();
         let _ = fs::remove_file(&path); // 文件不存在:read_all 返回空
         let handle = RegistryHandle {
+            active: std::sync::Arc::new(std::sync::Mutex::new(true)),
             pid: 500,
             port: 60000,
             path: path.clone(),

@@ -262,15 +262,16 @@ impl Render for StatusBar {
             self.auto_target_port.as_deref(),
             &self.selected_port,
         );
-        let show_mcp_status = cx
-            .global::<GlobalAppHub>()
-            .0
-            .read(cx)
-            .settings
-            .mcp
-            .auto_start;
+        let show_mcp_status = self.mcp_running
+            || cx
+                .global::<GlobalAppHub>()
+                .0
+                .read(cx)
+                .settings
+                .mcp
+                .auto_start;
         let (mcp_text, mcp_color, mcp_detail) = if !self.mcp_running {
-            ("AI/MCP：未启用".to_string(), muted, String::new())
+            ("AI/MCP：未运行".to_string(), muted, String::new())
         } else if let Some(ref snap) = self.mcp_snapshot {
             let sum = activity_summary(snap, scope_port, now_epoch_ms());
             let col = match sum.tone {

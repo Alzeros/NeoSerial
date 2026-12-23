@@ -416,7 +416,16 @@ impl SerialWindow {
             cx.subscribe(&status_bar, |this, _, ev: &StatusBarEvent, cx| match ev {
                 StatusBarEvent::OpenMcpLog => {
                     let s = &cx.global::<GlobalAppHub>().0.read(cx).settings;
-                    if s.mcp.auto_start && s.ui.show_mcp_tab {
+                    if cx
+                        .global::<GlobalAppHub>()
+                        .0
+                        .read(cx)
+                        .core
+                        .mcp
+                        .port()
+                        .is_some()
+                        && s.ui.show_mcp_tab
+                    {
                         this.sidebar_open = true;
                         this.sidebar_tab = SidebarTab::Mcp;
                         cx.notify();
@@ -546,6 +555,20 @@ impl SerialWindow {
             _subs: subs,
         };
         serial.sync_appearance(cx);
+        if let Some(error) = core
+            .mcp
+            .status()
+            .error
+            .filter(|_| !hub_entity.read(cx).switch_pending())
+        {
+            serial
+                .notifications
+                .update(cx, |n, cx| n.notify_error("MCP 未启动", error, cx));
+        }
+        cx.defer(|cx| {
+            let hub = cx.global::<GlobalAppHub>().0.clone();
+            hub.update(cx, |h, _| h.interface_ready());
+        });
         serial
     }
 
@@ -891,7 +914,18 @@ impl SerialWindow {
 
                 self.connection_bar
                     .update(cx, |cb, cx| cb.sync_baud_presets(&s.presets.baud_rates, cx));
-                if self.sidebar_tab == SidebarTab::Mcp && !(s.mcp.auto_start && s.ui.show_mcp_tab) {
+                if self.sidebar_tab == SidebarTab::Mcp
+                    && !((s.mcp.auto_start
+                        || cx
+                            .global::<GlobalAppHub>()
+                            .0
+                            .read(cx)
+                            .core
+                            .mcp
+                            .port()
+                            .is_some())
+                        && s.ui.show_mcp_tab)
+                {
                     self.sidebar_tab = SidebarTab::Quick;
                 }
                 self.sync_appearance(cx);
@@ -1115,7 +1149,8 @@ impl Render for SerialWindow {
         };
         let show_manual = settings.ui.show_suggest_tab && settings.command_index.suggest_enabled;
         let show_data = settings.ui.show_data_tab;
-        let show_mcp = (settings.mcp.auto_start && settings.ui.show_mcp_tab)
+        let show_mcp = ((settings.mcp.auto_start || hub_ref.core.mcp.port().is_some())
+            && settings.ui.show_mcp_tab)
             || self.sidebar_tab == SidebarTab::Mcp;
         let updater_saving = hub_ref.updater_saving_pref;
         let updater_pref_err = hub_ref.updater_pref_error.clone();

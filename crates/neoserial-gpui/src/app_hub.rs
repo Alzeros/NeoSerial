@@ -31,8 +31,8 @@ use neoserial_core::ui_logic::updater::{
     self, DownloadProgress, ResolvedGpuiUpdate, UpdateAssetKind, UpdateChannelConfig,
 };
 use neoserial_core::{
-    cleanup_and_shutdown, start_background_services, AppCore, ChannelEventSink, CoreEvent,
-    CorePolicy, GlobalEvent, HostBridge, StoragePaths, WindowEvent,
+    cleanup_and_shutdown, start_services, AppCore, ChannelEventSink, CoreEvent, CorePolicy,
+    GlobalEvent, HostBridge, StoragePaths, WindowEvent,
 };
 
 use crate::host::dialog::{FileFilter, SaveFileRequest};
@@ -166,6 +166,7 @@ pub enum HubNotification {
 pub struct AppHub {
     runtime: Option<tokio::runtime::Runtime>,
     pub core: Arc<AppCore>,
+    incoming_switch: Option<neoserial_core::shared::handoff::Request>,
     pub host: Arc<GpuiHostBridge>,
     pub diagnostics: Arc<DiagnosticsHub>,
     pub settings: Settings,
@@ -233,7 +234,8 @@ impl AppHub {
         let core = AppCore::new(paths, policy, runtime.handle().clone(), sink, host.clone());
         let initial_bg = core.background_mode();
         host.sync_background_mode(initial_bg);
-        start_background_services(&core);
+        let incoming_switch = neoserial_core::shared::handoff::Request::from_args(std::env::args());
+        start_services(&core, incoming_switch.as_ref().is_some_and(|r| r.port != 0));
         core.watch_shared();
 
         let settings = neoserial_core::services::config::get_settings(&core)
@@ -315,6 +317,7 @@ impl AppHub {
                 host_attached: false,
                 quit_requested: false,
                 last_background_mode: initial_bg,
+                incoming_switch,
                 updater_config: UpdateChannelConfig::default_gpui(),
                 updater_state: initial_updater_state,
                 updater_release_notes: initial_release_notes,
@@ -442,9 +445,17 @@ impl AppHub {
 
     fn handle_host_event(&mut self, event: HostEvent, cx: &mut Context<Self>) {
         match event {
-            HostEvent::ActivateFromSecondaryLaunch { .. } | HostEvent::TrayFocusOrCreate => {
+            HostEvent::ActivateFromSecondaryLaunch { args } => {
+                if let Some(request) = neoserial_core::shared::handoff::Request::from_args(args) {
+                    if self.serial_windows.is_empty() {
+                        self.incoming_switch = Some(request);
+                    } else {
+                        neoserial_core::accept_switch(&self.core, request);
+                    }
+                }
                 cx.defer(focus_any_or_create_serial_window);
             }
+            HostEvent::TrayFocusOrCreate => cx.defer(focus_any_or_create_serial_window),
             HostEvent::TrayNewWindow => {
                 cx.defer(|cx| {
                     let label = cx.global::<GlobalAppHub>().0.read(cx).next_window_label();
@@ -1154,6 +1165,16 @@ impl AppHub {
 
     pub fn unregister_window(&self, label: &str) {
         self.host.unregister_window(label);
+    }
+
+    pub fn switch_pending(&self) -> bool {
+        self.incoming_switch.is_some()
+    }
+
+    pub fn interface_ready(&mut self) {
+        if let Some(request) = self.incoming_switch.take() {
+            neoserial_core::accept_switch(&self.core, request);
+        }
     }
 
     pub fn register_serial_window(&mut self, label: &str, handle: AnyWindowHandle) {

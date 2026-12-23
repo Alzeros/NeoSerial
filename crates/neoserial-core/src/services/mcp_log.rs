@@ -13,11 +13,7 @@ pub fn get_mcp_call_log(core: &AppCore) -> Vec<McpCallRecord> {
 }
 
 pub fn clear_mcp_call_log(core: &AppCore) -> Result<(), String> {
-    let running = core
-        .mcp_port
-        .lock()
-        .map_err(|error| error.to_string())?
-        .is_some();
+    let running = core.mcp.port().is_some();
     let activity = {
         let mut log = core.call_log.lock().map_err(|error| error.to_string())?;
         log.clear();
@@ -32,11 +28,7 @@ pub fn clear_mcp_call_log(core: &AppCore) -> Result<(), String> {
 }
 
 pub fn get_mcp_activity(core: &AppCore) -> Result<McpActivityState, String> {
-    let running = core
-        .mcp_port
-        .lock()
-        .map_err(|error| error.to_string())?
-        .is_some();
+    let running = core.mcp.port().is_some();
     let activity = core
         .call_log
         .lock()

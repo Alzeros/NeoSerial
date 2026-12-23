@@ -420,66 +420,74 @@ impl SettingsDialog {
         )
     }
 
-    fn switch_interface(&mut self, release: bool, cx: &mut Context<Self>) {
+    fn switch_interface(&mut self, keep: bool, cx: &mut Context<Self>) {
+        if self.busy || self.saving {
+            return;
+        }
         let core = self.hub.read(cx).core.clone();
-        let release_id = if release {
-            self.other_interface.release_id.clone()
-        } else {
-            None
-        };
+        let previous = self.other_interface.release_id.clone();
         self.other_interface = core.switch_info();
         let info = &self.other_interface;
         self.switch_message = if !info.compatible {
             cx.open_url("https://github.com/Alzeros/NeoSerial/releases");
             "请选择 NeoSerial 的 x64 安装包，安装后点击「重新检测」。".into()
-        } else if self.saving || self.dirty() {
+        } else if self.dirty() {
             "请先保存或取消设置修改。".into()
         } else if info.busy {
             "正在连接、发送文件或执行序列，请完成后再切换。".into()
-        } else if !info.ports.is_empty() && self.switch_ports != info.ports {
+        } else if !keep
+            && !info.ports.is_empty()
+            && (self.switch_ports != info.ports
+                || previous != info.release_id
+                || info.release_id.is_none())
+        {
             self.switch_ports = info.ports.clone();
             if info.release_id.is_some() {
                 format!(
-                    "{} 正在使用。断开后需要在经典版手动连接。",
+                    "切换将断开 {} 并退出原生版。需要保留连接时请选择「同时打开」。",
                     info.ports.join("、")
                 )
             } else {
                 format!(
-                    "如需在经典版使用 {}，请先在原生版断开。也可保留连接并打开经典版。",
+                    "{} 仍在使用。请先停止记录、重连或断开串口，也可以选择「同时打开」。",
                     info.ports.join("、")
                 )
             }
-        } else if let Err(e) = self.hub.update(cx, |hub, _| hub.scripts.flush(&core)) {
+        } else if let Err(e) = self.hub.update(cx, |h, _| h.scripts.flush(&core)) {
             e
         } else {
-            let keep = !release && !self.switch_ports.is_empty();
+            let release_id = if keep { None } else { info.release_id.clone() };
             self.switch_ports.clear();
             self.busy = true;
             let runtime = core.runtime.clone();
+            let hub = self.hub.clone();
             cx.spawn(async move |this, cx| {
                 let result = runtime
                     .spawn_blocking(move || {
-                        neoserial_core::services::connection::switch_to_classic(
-                            &core, keep, release_id,
-                        )
+                        neoserial_core::switch_to_classic(&core, keep, release_id)
                     })
                     .await
                     .map_err(|e| e.to_string())
                     .and_then(|r| r);
+                if result.is_ok() && !keep {
+                    // 设置窗口可能已经关闭。由进程级 AppHub 统一退出，包括后台托盘。
+                    cx.update(|cx| hub.update(cx, |h, cx| h.request_quit(cx)));
+                    return;
+                }
                 let _ = this.update(cx, |s, cx| {
                     s.busy = false;
-                    s.switch_message = match result {
-                        Ok(()) if release => {
-                            "已请求打开经典版并释放串口，请在经典版中连接。".into()
-                        }
-                        Ok(()) => "已请求打开经典版。当前连接和 MCP 服务保持不变。".into(),
-                        Err(e) => e,
-                    };
+                    s.switch_message = result.err().unwrap_or_else(|| {
+                        "已请求打开经典版，当前连接和 MCP 服务保持不变。".into()
+                    });
                     cx.notify();
                 });
             })
             .detach();
-            "正在切换…".into()
+            if keep {
+                "正在打开…".into()
+            } else {
+                "正在切换…".into()
+            }
         };
         cx.notify();
     }
@@ -498,7 +506,7 @@ impl SettingsDialog {
             Some(v) => format!("已检测到经典版 {v}，请升级到 0.4.0 或更高版本以共享数据。"),
             None => "未检测到经典版。安装后可随时切回原生版。".into(),
         };
-        let confirming = !self.switch_ports.is_empty();
+        let confirming = !self.switch_ports.is_empty() && info.release_id.is_some();
         div()
             .w_full()
             .max_w(px(360.))
@@ -547,6 +555,8 @@ impl SettingsDialog {
                     .text_color(p.muted_foreground)
                     .child(detail),
             )
+            .when(info.compatible, |el|el.child(div().text_size(px(12.)).line_height(px(18.)).text_color(p.muted_foreground)
+                .child("切换会退出原生版，由经典版接管 MCP。若同时打开，MCP 仍由先启动服务的版本提供。")))
             .when(!info.notice.is_empty(), |el| {
                 el.child(
                     div()
@@ -563,7 +573,7 @@ impl SettingsDialog {
                     .child(btn_secondary(
                         "switch-interface",
                         if confirming {
-                            "保留连接并打开"
+                            "断开并切换"
                         } else if info.compatible {
                             "切换至经典版"
                         } else {
@@ -579,10 +589,10 @@ impl SettingsDialog {
                         p,
                         cx.listener(|s, _, _, cx| s.switch_interface(false, cx)),
                     ))
-                    .when(confirming && info.release_id.is_some(), |el| {
+                    .when(info.compatible, |el| {
                         el.child(btn_secondary(
-                            "disconnect-switch",
-                            "断开并切换",
+                            "open-both",
+                            "同时打开",
                             None,
                             None,
                             self.busy,

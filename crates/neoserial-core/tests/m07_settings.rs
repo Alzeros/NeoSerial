@@ -35,7 +35,7 @@ fn core() -> Arc<AppCore> {
 }
 
 #[tokio::test]
-async fn gpui_mcp_default_port_is_separate_and_old_default_migrates_only_once() {
+async fn gpui_mcp_default_port_matches_classic_and_preserves_custom_ports() {
     let core = core();
     let paths = core.paths.clone();
     let path = paths.settings_file();
@@ -48,7 +48,7 @@ async fn gpui_mcp_default_port_is_separate_and_old_default_migrates_only_once() 
             Arc::new(NoopHostBridge),
         )
     };
-    for (old_port, expected) in [(34594, 34694), (35200, 35200)] {
+    for (old_port, expected) in [(34594, 34594), (34694, 34694), (35200, 35200)] {
         let mut doc = json!(Settings::default_settings());
         doc["mcp"] = json!({"port":old_port, "auto_start":false, "future":123});
         doc["ui"]["background_mode"] = json!(true);
@@ -63,11 +63,18 @@ async fn gpui_mcp_default_port_is_separate_and_old_default_migrates_only_once() 
         config::patch_settings_impl(&upgraded, &json!({"mcp":{"port":34594}})).unwrap();
         assert_eq!(config::get_settings(&open()).unwrap().mcp.port, 34594);
     }
-    assert_eq!(config::get_settings(&core).unwrap().mcp.port, 34694);
+    let mut migrated = json!(Settings::default_settings());
+    migrated["mcp"] = json!({"port":34694, "gpui_port_migrated":true});
+    fs::write(&path, migrated.to_string()).unwrap();
+    let restored = open();
+    assert_eq!(config::get_settings(&restored).unwrap().mcp.port, 34594);
+    config::patch_settings_impl(&restored, &json!({"mcp":{"port":34694}})).unwrap();
+    assert_eq!(config::get_settings(&open()).unwrap().mcp.port, 34694);
+    assert_eq!(config::get_settings(&core).unwrap().mcp.port, 34594);
     let mut doc = json!(Settings::default_settings());
     doc.as_object_mut().unwrap().remove("mcp");
     fs::write(&path, doc.to_string()).unwrap();
-    assert_eq!(config::get_settings(&open()).unwrap().mcp.port, 34694);
+    assert_eq!(config::get_settings(&open()).unwrap().mcp.port, 34594);
     fs::remove_dir_all(paths.config_dir).unwrap();
 }
 
@@ -79,7 +86,7 @@ async fn mcp_close_choice_survives_stale_settings_and_toggling_from_either_page(
     config::save_mcp_close_choice(&core, true).unwrap();
     assert!(core.background_mode());
     let mut stale = stale;
-    stale.mcp.gpui_port_migrated = false;
+    stale.mcp.gpui_port_migrated = true;
     config::save_settings(core.clone(), stale).await.unwrap();
     assert!(!core.background_mode());
     for enabled in [true, false] {
@@ -92,7 +99,7 @@ async fn mcp_close_choice_survives_stale_settings_and_toggling_from_either_page(
         .unwrap();
         let saved = Settings::load_from(&core.paths.settings_file());
         assert_eq!(saved.ui.background_mode, enabled);
-        assert!(saved.mcp.background_prompt_answered && saved.mcp.gpui_port_migrated);
+        assert!(saved.mcp.background_prompt_answered && !saved.mcp.gpui_port_migrated);
         assert!(saved.mcp.auto_start);
     }
     fs::remove_dir_all(&core.paths.config_dir).unwrap();
@@ -255,4 +262,60 @@ async fn failed_apply_rolls_back_credential_and_settings_without_leaking_key() {
         .unwrap();
     assert!(!path.exists());
     fs::remove_dir_all(&core.paths.config_dir).unwrap();
+}
+
+#[tokio::test]
+async fn mcp_hot_controls_respect_user_stop_and_remove_stale_registry() {
+    use neoserial_core::{get_mcp_status, set_mcp_running, start_background_services};
+    let dir = std::env::temp_dir().join(format!("neo-hot-{}", rand::random::<u64>()));
+    fs::create_dir(&dir).unwrap();
+    let reg = dir.join("test-registry.json");
+    let paths = StoragePaths::isolated(dir.clone()).with_mcp_registry(Some(reg.clone()));
+    let mut settings = Settings::default_settings();
+    settings.command_index.auto_refresh = false;
+    let hold = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = hold.local_addr().unwrap().port();
+    settings.mcp.port = port;
+    settings.save_to(&paths.settings_file()).unwrap();
+    let core = AppCore::new(
+        paths,
+        CorePolicy {
+            mcp_enabled: true,
+            mcp_ephemeral_port: false,
+            ..CorePolicy::dev_isolated()
+        },
+        tokio::runtime::Handle::current(),
+        Arc::new(NoopEventSink),
+        Arc::new(NoopHostBridge),
+    );
+    start_background_services(&core);
+    let failed = get_mcp_status(&core).unwrap();
+    assert!(!failed.running && failed.error.unwrap().contains(&port.to_string()));
+    assert!(!reg.exists());
+    drop(hold);
+    assert!(!get_mcp_status(&core).unwrap().running);
+    assert_eq!(set_mcp_running(&core, true).unwrap().port, Some(port));
+    let old = core.registry_clone().unwrap();
+    let checked = neoserial_core::mcp::diagnostics::check_mcp_connection(&core)
+        .await
+        .unwrap();
+    assert_eq!(checked.tool_count, 21);
+    assert!(!set_mcp_running(&core, false).unwrap().running);
+    old.heartbeat().unwrap();
+    assert_eq!(fs::read_to_string(&reg).unwrap().trim(), "[]");
+    assert!(
+        Settings::load_from(&core.paths.settings_file())
+            .mcp
+            .auto_start
+    );
+    assert_eq!(set_mcp_running(&core, true).unwrap().port, Some(port));
+    old.unregister().unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&fs::read_to_string(&reg).unwrap()).unwrap()[0]
+            ["port"],
+        port
+    );
+    neoserial_core::cleanup_and_shutdown(&core);
+    assert!(std::net::TcpListener::bind(("127.0.0.1", port)).is_ok());
+    fs::remove_dir_all(dir).unwrap();
 }

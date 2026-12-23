@@ -263,7 +263,7 @@ impl DevProfile {
     }
 
     /// 供宿主日常运行启用 MCP 服务：
-    /// 使用设置页配置的首选端口（默认 34694，被占用时自动递增），注册表仍隔离写入开发数据根内的 `mcp-registry.dev.json`。
+    /// 使用设置页配置的首选端口（默认 34594，被占用时停止监听），注册表仍隔离写入开发数据根内的 `mcp-registry.dev.json`。
     pub fn with_dev_mcp(mut self) -> Self {
         self.mcp_enabled = true;
         self.mcp_ephemeral_port = false;

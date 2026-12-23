@@ -1622,13 +1622,19 @@ impl SettingsDialog {
             .as_bool()
             .unwrap_or(false);
         let mcp_policy_enabled = hub.core.policy.mcp_enabled;
-        let mcp_auto_start = hub.settings.mcp.auto_start;
+        let mcp_auto_start = self.draft.current["mcp"]["auto_start"]
+            .as_bool()
+            .unwrap_or(true);
+        let port_edited =
+            self.draft.current["mcp"]["port"].as_u64() != Some(u64::from(hub.settings.mcp.port));
         let status_res = neoserial_core::get_mcp_status(&hub.core);
         let endpoint = status_res
             .as_ref()
             .ok()
             .and_then(|s| mcp_endpoint(s.running, s.port));
 
+        let failure = status_res.as_ref().ok().and_then(|s| s.error.clone());
+        let running = endpoint.is_some();
         let setup_top = div()
             .flex()
             .flex_row()
@@ -1640,7 +1646,7 @@ impl SettingsDialog {
                     .flex_1()
                     .min_w_0()
                     .text_size(px(12.))
-                    .text_color(if self.mcp_status_err.is_some() {
+                    .text_color(if self.mcp_status_err.is_some() || failure.is_some() {
                         p.error
                     } else {
                         p.muted_foreground
@@ -1651,11 +1657,10 @@ impl SettingsDialog {
                         "服务运行中 · Streamable HTTP · 仅本机".into()
                     } else if !mcp_policy_enabled {
                         "当前运行策略已禁用 MCP 服务。".into()
-                    } else if !mcp_auto_start {
-                        "服务未运行。回到扩展列表打开「MCP 服务」并保存后，重启应用，再刷新状态。"
-                            .into()
                     } else {
-                        "服务未启动，请检查端口配置是否被占用后重启应用，再刷新状态。".into()
+                        failure
+                            .clone()
+                            .unwrap_or_else(|| "服务未运行。可在此启动本次服务。".into())
                     }),
             )
             .child(btn_secondary(
@@ -1678,7 +1683,67 @@ impl SettingsDialog {
                 }),
             ));
 
-        let mut setup_children = vec![setup_top.into_any_element()];
+        let controls = div()
+            .mt(px(8.))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(12.))
+            .justify_between()
+            .child(
+                div()
+                    .flex_1()
+                    .text_size(px(12.))
+                    .line_height(px(18.))
+                    .text_color(p.muted_foreground)
+                    .child(if port_edited {
+                        "请先应用端口修改。"
+                    } else {
+                        "停止服务会断开 Agent 会话，串口连接和启动偏好保持不变。"
+                    }),
+            )
+            .child(btn_secondary(
+                "toggle-mcp-service",
+                if running {
+                    "停止服务"
+                } else if failure.is_some() {
+                    "重新尝试启动"
+                } else {
+                    "启动服务"
+                },
+                None,
+                None,
+                self.busy || !mcp_policy_enabled || (!running && port_edited),
+                32.,
+                12.,
+                12.,
+                false,
+                p,
+                cx.listener(move |s, _, _, cx| {
+                    let core = s.hub.read(cx).core.clone();
+                    let runtime = core.runtime.clone();
+                    s.busy = true;
+                    s.mcp_status_err = None;
+                    s.mcp_check_msg = None;
+                    cx.notify();
+                    cx.spawn(async move |this, cx| {
+                        let result = runtime
+                            .spawn_blocking(move || {
+                                neoserial_core::set_mcp_running(&core, !running)
+                            })
+                            .await
+                            .map_err(|e| e.to_string())
+                            .and_then(|v| v);
+                        let _ = this.update(cx, |s, cx| {
+                            s.busy = false;
+                            s.mcp_status_err = result.err();
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+                }),
+            ));
+        let mut setup_children = vec![setup_top.into_any_element(), controls.into_any_element()];
 
         if let Some(url) = endpoint {
             let guide = mcp_setup_guide(self.client, self.scope, &url);
@@ -2006,7 +2071,7 @@ impl SettingsDialog {
                 .child(step_heading("1", "添加到客户端"))
                 .child(
                     div().text_size(px(12.)).line_height(px(18.)).text_color(p.muted_foreground)
-                        .child("旧版 GPUI 用户请更新客户端地址。与 Tauri 同时使用时，请保留 neoserial，另加 neoserial-gpui。"),
+                        .child("两版默认共用 neoserial 和 34594 端口。已配置该地址的客户端无需重复添加。"),
                 )
                 .when(!first_is_merge, |el| {
                     el.child(
@@ -2206,6 +2271,20 @@ impl SettingsDialog {
                     .border_color(p.border)
                     .child(
                         div().px(px(12.)).py(px(8.)).child(switch_row(
+                            "sw-mcp-auto-start",
+                            "随应用启动 MCP 服务",
+                            mcp_auto_start,
+                            false,
+                            None,
+                            p,
+                            cx.listener(move |s, _, _, cx| {
+                                s.set("/mcp/auto_start",json!(!mcp_auto_start),cx)
+                            }),
+                        )),
+                    )
+                    .child(div().h(px(1.)).w_full().bg(p.border))
+                    .child(
+                        div().px(px(12.)).py(px(8.)).child(switch_row(
                             "sw-mcp-background",
                             "关闭窗口后保持 MCP 服务运行",
                             keep_running,
@@ -2261,7 +2340,7 @@ impl SettingsDialog {
                                         "mcp-port",
                                         false,
                                         "MCP 端口",
-                                        "GPUI 默认使用 34694，Tauri 默认使用 34594。端口被占用时会向上顺延。修改后请重启应用，并将下方的实际服务地址更新到客户端。",
+                                        "两版默认共用 34594。被占用时不会改用其他端口。改动后先应用，再停止并启动 MCP。",
                                         p,
                                         cx,
                                     )),
