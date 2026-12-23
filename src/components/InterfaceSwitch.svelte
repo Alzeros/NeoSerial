@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { ChevronDown, ChevronRight } from 'lucide-svelte';
   import { flushAllSequences } from '$lib/sequenceFlush';
   import { interfaceStatus, openNativeInterface, openUrl, type InterfaceStatus } from '$lib/tauri';
 
@@ -8,6 +9,7 @@
   let message = $state('');
   let pending = $state(false);
   let confirmed = $state('');
+  let detailsOpen = $state(false);
   const releases = 'https://github.com/Alzeros/NeoSerial/releases';
 
   async function refresh() {
@@ -56,34 +58,46 @@
   }
 </script>
 
-<section class="mt-4 w-full max-w-[360px] rounded-lg border border-[var(--border)] p-4 text-left" aria-label="界面版本">
-  <div class="flex items-center justify-between gap-2">
-    <strong class="text-[13px] font-semibold">界面版本 · 经典版 Tauri</strong>
-    <button class="text-xs text-[var(--primary)]" disabled={pending} onclick={refresh}>重新检测</button>
+<section class="w-full rounded-lg border border-[var(--border)] p-3 text-left" aria-label="界面版本">
+  <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+    <div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+      <h2 class="text-[13px] font-semibold">原生版 GPUI</h2>
+      <span class="text-[11px] text-[var(--muted-foreground)]">
+        {#if info?.compatible}已安装 v{info.version}
+        {:else if info?.version}v{info.version} 需升级
+        {:else if info}未安装
+        {:else}正在检测…{/if}
+      </span>
+    </div>
+    <button class="shrink-0 rounded px-1 py-0.5 text-xs text-[var(--primary)] hover:bg-[var(--overlay-hover)]" disabled={pending} onclick={refresh}>重新检测</button>
   </div>
-  <p class="my-2 text-xs leading-5 text-[var(--muted-foreground)]">
-    {#if info?.compatible}
-      原生版 GPUI {info.version} 已安装。{info.shared ? '两版共用快捷指令、模板、历史和串口偏好。' : ''}
-    {:else if info?.version}
-      已检测到原生版 {info.version}，请升级到 0.4.0 或更高版本以共享数据。
-    {:else if info}
-      未检测到原生版。安装后可随时切回经典版。
-    {:else}
-      正在检测原生版…
-    {/if}
-  </p>
-  {#if info?.compatible}
-    <p class="mb-2 text-xs leading-5 text-[var(--muted-foreground)]">切换会退出经典版，由原生版接管 MCP。若同时打开，MCP 仍由先启动服务的版本提供。</p>
-  {/if}
-  {#if info?.notice}<p class="mb-2 text-xs leading-5">{info.notice}</p>{/if}
-  <div class="flex items-center gap-3">
-    <button class="btn btn-secondary text-[13px]" disabled={pending || !info} onclick={() => launch(false, confirmed ? info?.release_id ?? undefined : undefined)}>
+  <p class="mt-1 text-xs leading-5 text-[var(--muted-foreground)]">Rust 原生界面，无需 WebView2。</p>
+  <div class="mt-2 flex flex-wrap items-center gap-2">
+    <button class="btn btn-primary text-xs" disabled={pending || !info} onclick={() => launch(false, confirmed ? info?.release_id ?? undefined : undefined)}>
       {confirmed ? '断开并切换' : info?.compatible ? '切换至原生版' : '获取原生版'}
     </button>
     {#if info?.compatible}
-      <button class="btn btn-secondary text-[13px]" disabled={pending} onclick={() => launch(true)}>同时打开</button>
+      <button class="btn btn-secondary text-xs" disabled={pending} onclick={() => launch(true)}>同时打开</button>
     {/if}
-    {#if confirmed}<button class="text-xs" onclick={() => { confirmed = ''; message = ''; }}>取消</button>{/if}
+    {#if confirmed}<button class="btn btn-secondary text-xs" onclick={() => { confirmed = ''; message = ''; }}>取消</button>{/if}
+    {#if info?.compatible || info?.notice}
+      <button type="button" class="ml-auto inline-flex shrink-0 items-center gap-1 rounded px-1 py-1 text-xs text-[var(--muted-foreground)] hover:bg-[var(--overlay-hover)] hover:text-[var(--foreground)]"
+        aria-expanded={detailsOpen} aria-controls="interface-switch-details" onclick={() => { detailsOpen = !detailsOpen; }}>
+        {#if detailsOpen}<ChevronDown size={12} />{:else}<ChevronRight size={12} />{/if}
+        {info?.notice ? (info.shared ? '切换说明与迁移记录' : '查看共享状态') : '切换说明'}
+      </button>
+    {/if}
   </div>
   {#if message}<div class="mt-2 text-xs leading-5" role="status">{message}</div>{/if}
+  <div id="interface-switch-details" hidden={!detailsOpen}>
+    {#if detailsOpen}
+      <div class="mt-2 space-y-1 border-t border-[var(--border)] pt-2 text-xs leading-5 text-[var(--muted-foreground)]">
+        {#if info?.compatible}
+          <p>切换会退出当前版，由目标版接管 MCP。同时打开时，MCP 仍由先启动服务的版本提供。</p>
+          {#if info.shared}<p>两版共用快捷指令、模板、发送历史和串口偏好。</p>{/if}
+        {/if}
+        {#if info?.notice}<p>{info.notice}</p>{/if}
+      </div>
+    {/if}
+  </div>
 </section>

@@ -1203,26 +1203,28 @@
         <!-- 右侧内容区（独立滚动） -->
         <div class="flex-1 overflow-y-auto px-6 py-5 [scrollbar-gutter:stable]">
           {#if activeSection === 'about'}
-            <!-- 关于：图标 + 应用名 + 版本 -->
-            <div class="flex flex-col items-center justify-center text-center" style="min-height: 280px;">
-              <img src={appIcon} alt="NeoSerial" class="w-16 h-16 mb-3 rounded-lg shadow-sm" />
-              <div class="text-[15px] font-semibold text-[var(--foreground)] mb-1">NeoSerial</div>
-              <div class="text-[13px] text-[var(--muted-foreground)] mb-4">串口通信调试工具</div>
-              <!-- GitHub 源码链接 -->
-              <button
-                class="mb-1 flex items-center gap-1.5 text-[12px] transition-opacity hover:opacity-70"
-                style="color: var(--muted-foreground);"
-                onclick={() => openUrl('https://github.com/Alzeros/NeoSerial')}
-                title="在浏览器打开 GitHub 源码"
-              >
-                <Github size={13} />
-                GitHub 源码
-              </button>
-              <!-- 更新检查卡片:版本号已懒加载,作 prop 传入(卡片内部展示) -->
+            <div class="mx-auto flex w-full max-w-[520px] flex-col gap-3" data-about-page>
+              <header class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-1 pb-1">
+                <div class="flex items-center gap-3">
+                  <img src={appIcon} alt="" class="h-10 w-10 shrink-0 rounded-lg" />
+                  <div>
+                    <h1 class="text-[16px] font-semibold leading-5">NeoSerial</h1>
+                    <p class="mt-0.5 text-xs text-[var(--muted-foreground)]">当前使用经典版 Tauri</p>
+                  </div>
+                </div>
+                <button
+                  class="flex items-center gap-1.5 rounded px-2 py-1.5 text-xs text-[var(--muted-foreground)] hover:bg-[var(--overlay-hover)] hover:text-[var(--foreground)]"
+                  onclick={() => openUrl('https://github.com/Alzeros/NeoSerial')}
+                  title="在浏览器打开 GitHub 源码"
+                >
+                  <Github size={13} />
+                  GitHub 源码
+                </button>
+              </header>
               <InterfaceSwitch dirty={saving || hasUnsavedChanges} />
               <UpdaterCard version={version.value} bind:sourceUrl={editUpdateSourceUrl} />
+              <FrontendDiagnostics />
             </div>
-            <FrontendDiagnostics />
           {:else if activeSection === 'general'}
             <!-- 两组:串口与发送 / 应用。日志相关的设置已独立成一级页。
                  组名在框外,框里一行一节,默认全收起,收起的行右侧显示当前值。

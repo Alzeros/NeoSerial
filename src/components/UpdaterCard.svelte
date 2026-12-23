@@ -148,11 +148,11 @@
      浅灰背景(非纯白卡片 + 边框);有更新时 2px accent 边框强调,更显眼。
      border 恒为 2px(available 时 accent 色,其余 transparent),避免状态切换时尺寸跳动。 -->
 <div
-  class="rounded-lg p-4 mt-4 w-full max-w-[360px] mx-auto transition-colors"
+  class="w-full rounded-lg p-3 transition-colors"
   style="background: var(--border-subtle); border: 2px solid {status.kind === 'available' ? 'var(--primary)' : 'transparent'};"
 >
   <!-- 顶行:左标题 + 右按钮(标题加粗 13px;available 时标题用 accent 色) -->
-  <div class="flex items-center justify-between gap-3">
+  <div class="flex flex-wrap items-center justify-between gap-2">
     {#if status.kind === 'available'}
       <span class="text-[13px] font-semibold" style="color: var(--primary);">发现新版本 v{status.version}</span>
     {:else}
@@ -262,7 +262,7 @@
       {updateView.settings.ignored_version === status.version ? '已忽略此版本的自动提醒' : '忽略此版本'}
     </button>
   {/if}
-  <div class="mt-3 pt-3 border-t text-left" style="border-color: var(--border);">
+  <div class="mt-2 border-t pt-2 text-left" style="border-color: var(--border);">
     <!-- 开关与设置页其余开关同形(标签左、轨道贴右);说明压进感叹号气泡,
          卡片上只留一行可操作项 -->
     <div class="flex items-center gap-1">

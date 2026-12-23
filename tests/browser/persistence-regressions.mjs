@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { withHeadlessBrowser } from './headless.mjs';
 
-await withHeadlessBrowser(async ({ evaluate, until, click, fresh, delay }) => {
+await withHeadlessBrowser(async ({ call, evaluate, until, click, fresh, delay }) => {
   await fresh('main');
   const quick = 'persistenceTest.stores.scriptModules[0].pages[0].commands[0]';
   await evaluate(`${quick}.command='EDITED';persistenceTest.tick()`);
@@ -78,10 +78,28 @@ await withHeadlessBrowser(async ({ evaluate, until, click, fresh, delay }) => {
   console.log('PASS: switching flushes pending edits with their original baseline');
 
   await fresh('settings');
-  await evaluate(`persistenceTest.reply('interface_status',{version:'0.4.0', compatible:true, shared:true, notice:'', ports:['COM7'],release_id:'serial-7',busy:false})`);
+  await evaluate(`persistenceTest.reply('interface_status',{version:'0.4.0', compatible:true, shared:true, notice:'已保留两版迁移备份。', ports:['COM7'],release_id:'serial-7',busy:false})`);
   await click('关于');
   await until(`!!persistenceTest.button('切换至原生版')`);
   assert.ok(await evaluate(`persistenceTest.button('同时打开') !== undefined`));
+  await call('Emulation.setDeviceMetricsOverride', { width: 680, height: 500, deviceScaleFactor: 1, mobile: false });
+  assert.ok(await evaluate(`(() => {
+    const page = document.querySelector('[data-about-page]');
+    const clip = page.parentElement.getBoundingClientRect();
+    return page.textContent.includes('当前使用经典版 Tauri')
+      && page.textContent.includes('Rust 原生界面，无需 WebView2')
+      && ['切换至原生版', '同时打开', '检查更新'].every(label => {
+        const button = persistenceTest.button(label);
+        const bounds = button?.getBoundingClientRect();
+        return bounds && bounds.top >= clip.top && bounds.bottom <= clip.bottom;
+      });
+  })()`), 'the main actions are visible at the default settings window size');
+  const details = `document.getElementById('interface-switch-details')`;
+  assert.ok(await evaluate(`${details}.hidden`));
+  await click('切换说明与迁移记录');
+  assert.ok(await evaluate(`!${details}.hidden && ${details}.textContent.includes('已保留两版迁移备份')`));
+  await click('切换说明与迁移记录');
+  await call('Emulation.clearDeviceMetricsOverride');
   await click('切换至原生版');
   await until(`!!persistenceTest.button('断开并切换')`);
   assert.equal(await evaluate(`persistenceTest.calls.some(c=>c.cmd==='open_native_interface')`), false);

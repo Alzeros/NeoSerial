@@ -26,8 +26,8 @@
 
 <!-- 与上面的更新卡片同宽同底色(都是 --border-subtle + 2px 透明边),
      内容边缘也跟着对齐;标题和导出按钮排一行,不再各占一行 -->
-<div class="mt-4 w-full max-w-[360px] mx-auto rounded-lg p-4 text-left" style="background: var(--border-subtle); border: 2px solid transparent;" data-frontend-diagnostics>
-  <div class="flex items-center justify-between gap-3">
+<div class="w-full border-t border-[var(--border)] px-1 pt-2 text-left" data-frontend-diagnostics>
+  <div class="flex flex-wrap items-center justify-between gap-2">
     <div class="flex items-center gap-1">
       <span class="text-[13px] font-semibold">应用诊断日志</span>
       <SettingsHelp icon="alert" label="应用诊断日志" text={'持续保留界面变化、操作、通信和 WebView 状态，重启后仍可导出用于排查，仅存本机。\n输入和动态文本做脱敏，但属性、地址、控制台或异常仍可能含业务信息，分享前请确认。'} />
