@@ -1,4 +1,4 @@
-//! GPUI 宿主。正式版只使用内置公钥和更新源，开发联调覆盖项仅在开发版编译。
+//! GPUI 宿主。正式版使用内置更新公钥，开发联调的环境变量覆盖项仅在开发版编译。
 #![cfg_attr(
     all(windows, any(feature = "gpui-release", not(debug_assertions))),
     windows_subsystem = "windows"

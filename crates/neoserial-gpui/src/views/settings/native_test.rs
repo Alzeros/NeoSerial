@@ -212,6 +212,23 @@ fn m07_native_windows() {
                     })
                     .unwrap();
                 }
+                let update_source = "https://updates.example/neoserial/latest-gpui.json";
+                cx.update(|cx| open(Target::About, cx));
+                ws.update(cx, |_, w, cx| {
+                    assert!(!s.read(cx).is_section_open("about-update-source"));
+                    s.update(cx, |d, cx| d.toggle_section("about-update-source", cx));
+                    let field = s.read(cx).fields["/updater/source_url"].clone();
+                    field.update(cx, |input, cx| {
+                        input.set_value(update_source, w, cx);
+                        cx.emit(InputEvent::Change);
+                    });
+                })
+                .unwrap();
+                wait(cx, |cx| {
+                    s.read(cx).draft.current["updater"]["source_url"] == update_source
+                })
+                .await;
+                assert!(core.settings.lock().unwrap().updater.source_url.is_empty());
                 // MCP 页与通用页共用一个草稿，切换页面和预览不能提前打开托盘。
                 for (target, enabled) in [(Target::Mcp, true), (Target::General, false)] {
                     cx.update(|cx| open(target, cx));
@@ -268,6 +285,7 @@ fn m07_native_windows() {
                     assert_eq!(saved.ui.log_font_size, 18);
                     assert_eq!(saved.last_port, "COM19");
                     assert!(!saved.ui.log_send);
+                    assert_eq!(saved.updater.source_url, update_source);
                     assert_eq!(saved.presets.theme, "preset-3");
                     assert_eq!(saved.presets.custom_theme["primary"], "#416AC7");
                     drop(saved);

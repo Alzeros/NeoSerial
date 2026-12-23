@@ -42,6 +42,43 @@ impl SettingsDialog {
         .detach();
     }
 
+    fn about_disclosure(
+        &self,
+        key: &'static str,
+        label: &'static str,
+        p: &crate::theme::NeoPalette,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let open = self.is_section_open(key);
+        let hover = p.overlay_hover;
+        div()
+            .id(key)
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .px(px(4.))
+            .py(px(4.))
+            .rounded(px(p.radius_sm))
+            .text_size(px(12.))
+            .text_color(p.muted_foreground)
+            .cursor(CursorStyle::PointingHand)
+            .hover(move |el| el.bg(hover))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |s, _, _, cx| s.toggle_section(key, cx)),
+            )
+            .child(neo_icon(
+                if open {
+                    "icons/chevron-down.svg"
+                } else {
+                    "icons/chevron-right.svg"
+                },
+                12.,
+                p.muted_foreground,
+            ))
+            .child(label)
+    }
+
     fn updater_card(&self, p: &crate::theme::NeoPalette, cx: &Context<Self>) -> Div {
         use crate::app_hub::UpdaterUiState;
 
@@ -54,6 +91,10 @@ impl SettingsDialog {
         let saving_pref = hub.updater_saving_pref;
         let pref_error = hub.updater_pref_error.clone();
         let current_ver = env!("CARGO_PKG_VERSION");
+        let source = &self.fields["/updater/source_url"];
+        let source_configured = self.draft.current["updater"]["source_url"]
+            .as_str()
+            .is_some_and(|url| !url.is_empty());
 
         let is_available = matches!(state, UpdaterUiState::Available { .. });
         let edition = if !cfg!(feature = "gpui-release") {
@@ -144,10 +185,7 @@ impl SettingsDialog {
             .flex()
             .flex_col()
             .w_full()
-            .max_w(px(360.))
-            .mx_auto()
-            .mt(px(16.))
-            .p(px(16.))
+            .p(px(12.))
             .rounded(px(8.))
             .bg(p.border_subtle)
             .border_2()
@@ -160,6 +198,7 @@ impl SettingsDialog {
                 div()
                     .flex()
                     .flex_row()
+                    .flex_wrap()
                     .items_center()
                     .justify_between()
                     .gap(px(12.))
@@ -392,8 +431,8 @@ impl SettingsDialog {
 
         card_box.child(
             div()
-                .mt(px(12.))
-                .pt(px(12.))
+                .mt(px(8.))
+                .pt(px(8.))
                 .border_t_1()
                 .border_color(p.border)
                 .child(switch_row(
@@ -408,6 +447,40 @@ impl SettingsDialog {
                             .update(cx, |h, cx| h.set_update_auto_check(!auto_check, cx));
                     }),
                 ))
+                .child(
+                    div()
+                        .mt(px(2.))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(6.))
+                        .child(self.about_disclosure(
+                            "about-update-source",
+                            "自定义更新地址",
+                            p,
+                            cx,
+                        ))
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(p.muted_foreground)
+                                .child(if source_configured {
+                                    "已配置"
+                                } else {
+                                    "默认源"
+                                }),
+                        ),
+                )
+                .when(self.is_section_open("about-update-source"), |el| {
+                    el.child(self.wrap_input_ctx(source, white_input(source, p).w_full(), cx))
+                        .child(
+                            div()
+                                .mt(px(4.))
+                                .text_size(px(11.))
+                                .text_color(p.muted_foreground)
+                                .child("留空使用默认源。保存后完全退出并重启生效。"),
+                        )
+                })
                 .when_some(pref_error, |el, err| {
                     el.child(
                         div()
@@ -495,24 +568,16 @@ impl SettingsDialog {
     fn interface_card(&self, p: &crate::theme::NeoPalette, cx: &Context<Self>) -> Div {
         let info = &self.other_interface;
         let detail = match &info.version {
-            Some(v) if info.compatible => format!(
-                "经典版 Tauri {v} 已安装。{}",
-                if info.shared {
-                    "两版共用快捷指令、模板、历史和串口偏好。"
-                } else {
-                    ""
-                }
-            ),
-            Some(v) => format!("已检测到经典版 {v}，请升级到 0.4.0 或更高版本以共享数据。"),
-            None => "未检测到经典版。安装后可随时切回原生版。".into(),
+            Some(v) if info.compatible => format!("已安装 v{v}"),
+            Some(v) => format!("v{v} 需升级"),
+            None => "未安装".into(),
         };
         let confirming = !self.switch_ports.is_empty() && info.release_id.is_some();
+        let has_details = info.compatible || !info.notice.is_empty();
+        let busy = self.busy || self.saving;
         div()
             .w_full()
-            .max_w(px(360.))
-            .mx_auto()
-            .mt(px(16.))
-            .p(px(16.))
+            .p(px(12.))
             .rounded(px(8.))
             .border_1()
             .border_color(p.border)
@@ -522,13 +587,18 @@ impl SettingsDialog {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .justify_between()
+                    .gap(px(6.))
                     .child(
                         div()
-                            .text_size(px(13.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("界面版本 · 原生版 GPUI"),
+                            .flex()
+                            .flex_wrap()
+                            .items_baseline()
+                            .gap(px(8.))
+                            .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child("经典版 Tauri"))
+                            .child(div().text_size(px(11.)).text_color(p.muted_foreground).child(detail)),
                     )
                     .child(
                         div()
@@ -550,27 +620,11 @@ impl SettingsDialog {
             )
             .child(
                 div()
-                    .text_size(px(12.))
-                    .line_height(px(18.))
-                    .text_color(p.muted_foreground)
-                    .child(detail),
-            )
-            .when(info.compatible, |el|el.child(div().text_size(px(12.)).line_height(px(18.)).text_color(p.muted_foreground)
-                .child("切换会退出原生版，由经典版接管 MCP。若同时打开，MCP 仍由先启动服务的版本提供。")))
-            .when(!info.notice.is_empty(), |el| {
-                el.child(
-                    div()
-                        .text_size(px(12.))
-                        .line_height(px(18.))
-                        .child(info.notice.clone()),
-                )
-            })
-            .child(
-                div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
-                    .gap(px(10.))
-                    .child(btn_secondary(
+                    .gap(px(8.))
+                    .child(btn_primary(
                         "switch-interface",
                         if confirming {
                             "断开并切换"
@@ -580,12 +634,10 @@ impl SettingsDialog {
                             "获取经典版"
                         },
                         None,
-                        None,
-                        self.busy,
-                        30.,
+                        busy,
+                        28.,
                         12.,
-                        13.,
-                        false,
+                        12.,
                         p,
                         cx.listener(|s, _, _, cx| s.switch_interface(false, cx)),
                     ))
@@ -595,26 +647,23 @@ impl SettingsDialog {
                             "同时打开",
                             None,
                             None,
-                            self.busy,
-                            30.,
+                            busy,
+                            28.,
                             10.,
-                            13.,
-                            true,
+                            12.,
+                            false,
                             p,
                             cx.listener(|s, _, _, cx| s.switch_interface(true, cx)),
                         ))
                     })
                     .when(confirming, |el| {
-                        el.child(btn_secondary(
+                        el.child(btn_ghost(
                             "cancel-switch",
                             "取消",
-                            None,
-                            None,
-                            false,
-                            30.,
+                            busy,
+                            28.,
+                            8.,
                             12.,
-                            13.,
-                            false,
                             p,
                             cx.listener(|s, _, _, cx| {
                                 s.switch_ports.clear();
@@ -622,6 +671,16 @@ impl SettingsDialog {
                                 cx.notify();
                             }),
                         ))
+                    })
+                    .when(has_details, |el| {
+                        let label = if info.notice.is_empty() {
+                            "切换说明"
+                        } else if info.shared {
+                            "切换说明与迁移记录"
+                        } else {
+                            "查看共享状态"
+                        };
+                        el.child(div().ml_auto().child(self.about_disclosure("about-switch-details", label, p, cx)))
                     }),
             )
             .when(!self.switch_message.is_empty(), |el| {
@@ -630,6 +689,23 @@ impl SettingsDialog {
                         .text_size(px(12.))
                         .line_height(px(18.))
                         .child(self.switch_message.clone()),
+                )
+            })
+            .when(has_details && self.is_section_open("about-switch-details"), |el| {
+                el.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .pt(px(8.))
+                        .border_t_1()
+                        .border_color(p.border)
+                        .text_size(px(12.))
+                        .line_height(px(18.))
+                        .text_color(p.muted_foreground)
+                        .when(info.compatible, |details| details.child("切换会退出当前版，由目标版接管 MCP。同时打开时，MCP 仍由先启动服务的版本提供。"))
+                        .when(info.compatible && info.shared, |details| details.child("两版共用快捷指令、模板、发送历史和串口偏好。"))
+                        .when(!info.notice.is_empty(), |details| details.child(info.notice.clone())),
                 )
             })
     }
@@ -644,18 +720,15 @@ impl SettingsDialog {
             .flex()
             .flex_col()
             .w_full()
-            .max_w(px(360.))
-            .mx_auto()
-            .mt(px(16.))
-            .p(px(16.))
-            .rounded(px(8.))
-            .bg(p.border_subtle)
-            .border_2()
-            .border_color(p.border.alpha(0.0))
+            .border_t_1()
+            .border_color(p.border)
+            .px(px(4.))
+            .pt(px(8.))
             .child(
                 div()
                     .flex()
                     .flex_row()
+                    .flex_wrap()
                     .items_center()
                     .justify_between()
                     .gap(px(12.))
@@ -746,33 +819,48 @@ impl SettingsDialog {
             .flex()
             .flex_col()
             .w_full()
+            .max_w(px(520.))
+            .mx_auto()
+            .gap(px(12.))
             .child(
                 div()
                     .flex()
-                    .flex_col()
+                    .flex_wrap()
                     .items_center()
-                    .justify_center()
-                    .min_h(px(280.))
-                    .child(div().mb(px(12.)).child(app_icon_element(64.)))
+                    .justify_between()
+                    .gap(px(8.))
+                    .px(px(4.))
+                    .pb(px(4.))
                     .child(
                         div()
-                            .mb(px(4.))
-                            .text_size(px(15.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.foreground)
-                            .child("NeoSerial"),
-                    )
-                    .child(
-                        div()
-                            .mb(px(16.))
-                            .text_size(px(13.))
-                            .text_color(muted)
-                            .child("串口通信调试工具"),
+                            .flex()
+                            .items_center()
+                            .gap(px(12.))
+                            .child(div().flex_shrink_0().child(app_icon_element(40.)))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.))
+                                    .child(
+                                        div()
+                                            .text_size(px(16.))
+                                            .line_height(px(20.))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(p.foreground)
+                                            .child("NeoSerial"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(12.))
+                                            .text_color(muted)
+                                            .child("当前使用原生版 GPUI，无需 WebView2"),
+                                    ),
+                            ),
                     )
                     .child(
                         div()
                             .id("open-github")
-                            .mb(px(4.))
                             .flex()
                             .flex_row()
                             .items_center()
@@ -786,10 +874,10 @@ impl SettingsDialog {
                             })
                             .child(neo_icon("icons/github.svg", 13.0, muted))
                             .child("GitHub 源码"),
-                    )
-                    .child(self.interface_card(&p, cx))
-                    .child(self.updater_card(&p, cx)),
+                    ),
             )
+            .child(self.interface_card(&p, cx))
+            .child(self.updater_card(&p, cx))
             .child(diag_card)
     }
 

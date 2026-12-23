@@ -31,10 +31,14 @@ pub const GPUI_CHANNEL: &str = "gpui";
 /// GPUI 独立产品标识。
 pub const GPUI_PRODUCT: &str = "neoserial-gpui";
 
+const UPDATE_MIRROR_BASE: &str = "https://dl.neo.loc.cc/";
+
 /// GPUI 独立默认更新清单地址（绝不复用 Tauri 的 `latest.json`）。
 pub const DEFAULT_GPUI_ENDPOINTS: &[&str] = &[
     "https://raw.githubusercontent.com/Alzeros/NeoSerial/gpui-updates/latest-gpui.json",
     "https://dl.neo.loc.cc/latest-gpui.json",
+    // GPUI 单独发布可能晚于仓库的 Latest Release，因此优先读取两个 GPUI 专用源。
+    "https://github.com/Alzeros/NeoSerial/releases/latest/download/latest-gpui.json",
 ];
 
 /// 预发布通道单独推进。转正时由发布流程同步写入稳定版清单。
@@ -263,6 +267,24 @@ impl UpdateChannelConfig {
         }
     }
 
+    /// 启动时应用已保存的自定义地址。开发联调仍使用显式指定的测试源。
+    pub fn use_saved_source(&mut self, settings: &UpdaterSettings) {
+        let source = &settings.applied_source_url;
+        if self.allow_loopback_http || source.is_empty() {
+            return;
+        }
+        self.endpoints.retain(|endpoint| endpoint != source);
+        if let Some(index) = self
+            .endpoints
+            .iter()
+            .position(|endpoint| endpoint.starts_with(UPDATE_MIRROR_BASE))
+        {
+            let mirror = self.endpoints.remove(index);
+            self.endpoints.insert(0, mirror);
+        }
+        self.endpoints.insert(0, source.clone());
+    }
+
     /// 供本地回环集成测试或显式隔离联调构造配置。
     pub fn for_local_test(endpoint: impl Into<String>, pubkey: impl Into<String>) -> Self {
         Self {
@@ -273,6 +295,14 @@ impl UpdateChannelConfig {
             timeout: Duration::from_secs(10),
         }
     }
+}
+
+/// 自定义源可留空。非空地址与正式通道使用同一套 HTTPS 和产品隔离要求。
+pub fn normalize_custom_source(value: &str) -> Result<String, String> {
+    if value.trim().is_empty() {
+        return Ok(String::new());
+    }
+    validate_endpoint_url(value, false).map(|url| url.to_string())
 }
 
 /// 校验更新清单端点 URL，强制隔离 Tauri 的 `/latest.json`。
@@ -781,6 +811,7 @@ fn build_http_client(timeout: Duration, allow_loopback: bool) -> Result<reqwest:
     let _ = rustls::crypto::ring::default_provider().install_default();
     let mut builder = reqwest::Client::builder()
         .timeout(timeout)
+        .https_only(!allow_loopback)
         .user_agent(format!("NeoSerial-GPUI/{}", env!("CARGO_PKG_VERSION")));
     if allow_loopback {
         builder = builder.no_proxy();
@@ -800,6 +831,7 @@ pub async fn check_gpui_update(
     }
     let client = build_http_client(config.timeout, config.allow_loopback_http)?;
     let mut last_error = String::new();
+    let mut manifest_not_found = false;
     for endpoint in &config.endpoints {
         let url = match validate_endpoint_url(endpoint, config.allow_loopback_http) {
             Ok(u) => u,
@@ -808,13 +840,18 @@ pub async fn check_gpui_update(
                 continue;
             }
         };
+        let origin = url.origin().ascii_serialization();
         let response = match client.get(url).send().await {
             Ok(resp) => resp,
             Err(err) => {
-                last_error = format!("请求更新清单失败: {err}");
+                last_error = format!("请求更新清单失败（{origin}）：{}", err.without_url());
                 continue;
             }
         };
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            manifest_not_found = true;
+            continue;
+        }
         if !response.status().is_success() {
             last_error = format!("更新服务返回异常状态码: {}", response.status());
             continue;
@@ -826,7 +863,7 @@ pub async fn check_gpui_update(
                 continue;
             }
             Err(err) => {
-                last_error = format!("读取更新清单失败: {err}");
+                last_error = format!("读取更新清单失败（{origin}）：{}", err.without_url());
                 continue;
             }
         };
@@ -837,15 +874,20 @@ pub async fn check_gpui_update(
                 continue;
             }
         };
-        return validate_manifest_and_select_asset(
+        match validate_manifest_and_select_asset(
             &manifest,
             current_version,
             &config.target_key,
             config.allow_loopback_http,
-        );
+        ) {
+            Ok(update) => return Ok(update),
+            Err(err) => last_error = err,
+        }
     }
     Err(if last_error.is_empty() {
-        "检查更新失败".into()
+        "各更新源均未找到 GPUI 更新清单（HTTP 404）。请确认清单已发布。".into()
+    } else if manifest_not_found {
+        format!("部分更新源未找到 GPUI 更新清单（HTTP 404）。{last_error}")
     } else {
         last_error
     })
@@ -1175,7 +1217,7 @@ mod tests {
             ignored_version: String::new(),
             snoozed_version: String::new(),
             snooze_until: 0,
-            extra: Default::default(),
+            ..UpdaterSettings::default()
         };
 
         assert!(UpdaterSettings::default().auto_check);
@@ -1384,6 +1426,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn reports_missing_update_manifests_and_preserves_other_source_errors() {
+        use axum::http::StatusCode;
+        use axum::routing::get;
+        use axum::Router;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let app = Router::new().route(
+            "/unavailable.json",
+            get(|| async { StatusCode::SERVICE_UNAVAILABLE }),
+        );
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let mut config = UpdateChannelConfig::for_local_test(format!("{base}/missing.json"), "");
+        config.endpoints.push(format!("{base}/other-missing.json"));
+        let error = check_gpui_update(&config, "0.4.0").await.unwrap_err();
+        assert!(error.contains("各更新源均未找到 GPUI 更新清单"), "{error}");
+
+        let missing = format!("{base}/missing.json");
+        let unavailable = format!("{base}/unavailable.json");
+        for endpoints in [
+            vec![missing.clone(), unavailable.clone()],
+            vec![unavailable, missing],
+        ] {
+            config.endpoints = endpoints;
+            let error = check_gpui_update(&config, "0.4.0").await.unwrap_err();
+            assert!(error.contains("404"), "{error}");
+            assert!(error.contains("503"), "{error}");
+        }
+        server.abort();
+    }
+
+    #[tokio::test]
     async fn installed_client_accepts_only_a_signed_setup_with_matching_filename() {
         use axum::routing::get;
         use axum::Router;
@@ -1410,6 +1484,18 @@ mod tests {
         });
         let app = Router::new()
             .route(
+                "/other-product.json",
+                get(|| async {
+                    json!({
+                        "channel": "classic",
+                        "product": "neoserial",
+                        "version": "0.4.1",
+                        "platforms": {},
+                    })
+                    .to_string()
+                }),
+            )
+            .route(
                 "/latest-gpui.json",
                 get(move || async move { manifest.to_string() }),
             )
@@ -1420,6 +1506,10 @@ mod tests {
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let mut config =
             UpdateChannelConfig::for_local_test(format!("{base}/latest-gpui.json"), key);
+        config
+            .endpoints
+            .insert(0, format!("{base}/other-product.json"));
+        config.endpoints.insert(0, format!("{base}/missing.json"));
         config.target_key = "windows-x86_64-nsis".into();
         let mut setup = check_gpui_update(&config, "0.4.0-rc.1")
             .await

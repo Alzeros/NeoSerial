@@ -367,6 +367,7 @@ impl AppHub {
         if let Some(cfg) = updater_override {
             self.updater_config = cfg;
         }
+        self.updater_config.use_saved_source(&self.settings.updater);
 
         if let Some(rx) = wake_rx {
             self._single_inst_task = Some(cx.spawn(async move |this, cx| {

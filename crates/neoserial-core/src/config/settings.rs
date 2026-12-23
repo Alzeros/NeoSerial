@@ -529,6 +529,8 @@ impl Default for CommandIndexSettings {
 #[serde(default)]
 pub struct UpdaterSettings {
     pub auto_check: bool,
+    pub source_url: String,
+    pub(crate) applied_source_url: String,
     pub last_check_at: u64,
     pub checked_version: String,
     pub available_version: String,
@@ -548,6 +550,8 @@ impl Default for UpdaterSettings {
     fn default() -> Self {
         Self {
             auto_check: true,
+            source_url: String::new(),
+            applied_source_url: String::new(),
             last_check_at: 0,
             checked_version: String::new(),
             available_version: String::new(),
@@ -557,6 +561,26 @@ impl Default for UpdaterSettings {
             snooze_until: 0,
             extra: Default::default(),
         }
+    }
+}
+
+impl UpdaterSettings {
+    fn activate_saved_source(&mut self) -> bool {
+        let source = crate::ui_logic::updater::normalize_custom_source(&self.source_url)
+            .unwrap_or_else(|error| {
+                log::warn!("自定义更新地址无效，使用默认更新源。{error}");
+                String::new()
+            });
+        if self.applied_source_url == source {
+            return false;
+        }
+        // 当前进程可以使用旧源直到退出，因此只在新进程启动时清除它的检查结果。
+        self.applied_source_url = source;
+        self.last_check_at = 0;
+        self.checked_version.clear();
+        self.available_version.clear();
+        self.release_notes.clear();
+        true
     }
 }
 
@@ -685,14 +709,18 @@ impl Settings {
     /// 仅用于 GPUI 启动。在已确认的 GPUI 数据根内迁移，通用配置读取不改写端口。
     pub(crate) fn load_for_gpui(path: &Path) -> Self {
         let mut settings = Self::load_from(path);
+        let mut changed = settings.updater.activate_saved_source();
         // 仅撤销此前开发版标记过的迁移。未标记的显式 34694 仍视为自定义端口。
         if settings.mcp.gpui_port_migrated {
+            changed = true;
             settings.mcp.gpui_port_migrated = false;
             if settings.mcp.port == 34694 {
                 settings.mcp.port = DEFAULT_MCP_PORT;
             }
+        }
+        if changed {
             if let Err(error) = settings.save_to(path) {
-                log::warn!("恢复 MCP 默认地址失败，下次启动会重试：{error}");
+                log::warn!("保存启动设置失败，下次启动会重试。{error}");
             }
         }
         settings
@@ -703,6 +731,12 @@ impl Settings {
         self.ui.tray_hint_shown = current.ui.tray_hint_shown;
         self.mcp.gpui_port_migrated = current.mcp.gpui_port_migrated;
         self.mcp.background_prompt_answered = current.mcp.background_prompt_answered;
+        self.updater
+            .source_url
+            .clone_from(&current.updater.source_url);
+        self.updater
+            .applied_source_url
+            .clone_from(&current.updater.applied_source_url);
         for (k, v) in &current.extra {
             self.extra.entry(k.clone()).or_insert_with(|| v.clone());
         }
@@ -794,6 +828,12 @@ impl Settings {
         }
         // 后端持有字段与版本号不由补丁改，并剥离任何明文 api_key
         next.merge_backend_owned(self);
+        if let Some(source) = patch
+            .pointer("/updater/source_url")
+            .and_then(|url| url.as_str())
+        {
+            next.updater.source_url = crate::ui_logic::updater::normalize_custom_source(source)?;
+        }
         next.version = self.version;
         Ok(next)
     }
@@ -954,6 +994,85 @@ mod tests {
             partial.ui.ring_buffer_capacity,
             restored.ui.ring_buffer_capacity
         );
+    }
+
+    #[test]
+    fn custom_update_source_takes_effect_on_startup_and_invalidates_the_old_check() {
+        use crate::ui_logic::updater::UpdateChannelConfig;
+
+        let dir = std::env::temp_dir().join(format!("neo-update-source-{}", std::process::id()));
+        let path = dir.join("settings.json");
+        let base = Settings::default_settings();
+        let source = "https://updates.example/neoserial/latest-gpui.json";
+        let saved = base
+            .apply_patch(&serde_json::json!({ "updater": {
+                "source_url": format!(" {source} "),
+                "last_check_at": 123,
+                "checked_version": "0.4.0",
+                "available_version": "0.4.1",
+                "release_notes": "Old source",
+                "auto_check": false,
+            }}))
+            .unwrap();
+        assert_eq!(saved.updater.last_check_at, 123);
+        let defaults = UpdateChannelConfig::default_gpui();
+        let mut running = defaults.clone();
+        running.use_saved_source(&saved.updater);
+        assert_eq!(running.endpoints, defaults.endpoints);
+        saved.save_to(&path).unwrap();
+
+        let active = Settings::load_for_gpui(&path);
+        assert_eq!(active.updater.last_check_at, 0);
+        assert!(active.updater.checked_version.is_empty());
+        assert!(active.updater.available_version.is_empty());
+        assert!(active.updater.release_notes.is_empty());
+        assert!(!active.updater.auto_check);
+        assert_eq!(serde_json::json!(&active.updater)["source_url"], source);
+        running.use_saved_source(&active.updater);
+        assert_eq!(running.endpoints[0], source);
+        assert_eq!(running.endpoints[1], defaults.endpoints[1]);
+        assert_eq!(running.endpoints[2], defaults.endpoints[0]);
+        assert_eq!(running.pubkey, defaults.pubkey);
+        let mut isolated = UpdateChannelConfig::for_local_test("http://127.0.0.1/feed", "test");
+        isolated.use_saved_source(&active.updater);
+        assert_eq!(isolated.endpoints, ["http://127.0.0.1/feed"]);
+
+        let mut stale = base;
+        stale.merge_backend_owned(&active);
+        assert_eq!(stale.updater.source_url, source);
+        assert_eq!(stale.updater.applied_source_url, source);
+
+        let mut cached = active;
+        cached.updater.last_check_at = 456;
+        cached.save_to(&path).unwrap();
+        assert_eq!(Settings::load_for_gpui(&path).updater.last_check_at, 456);
+
+        let cleared = cached
+            .apply_patch(&serde_json::json!({"updater":{"source_url":"  "}}))
+            .unwrap();
+        cleared.save_to(&path).unwrap();
+        let restored = Settings::load_for_gpui(&path);
+        assert_eq!(restored.updater.last_check_at, 0);
+        assert_eq!(serde_json::json!(&restored.updater)["source_url"], "");
+        let mut running = defaults.clone();
+        running.use_saved_source(&restored.updater);
+        assert_eq!(running.endpoints, defaults.endpoints);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn custom_update_source_rejects_invalid_and_classic_addresses() {
+        let base = Settings::default_settings();
+        for source in [
+            "latest-gpui.json",
+            "http://updates.example/latest-gpui.json",
+            "https://user:password@updates.example/latest-gpui.json",
+            "https://updates.example/latest.json",
+        ] {
+            assert!(base
+                .apply_patch(&serde_json::json!({ "updater": { "source_url": source } }))
+                .is_err());
+        }
     }
 
     #[test]

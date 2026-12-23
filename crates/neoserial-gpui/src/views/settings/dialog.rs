@@ -46,6 +46,7 @@ const TEXTS: &[(&str, &str)] = &[
     ("/ui/log_font_cjk", "default 或字体名称"),
     ("/ui/qc_font_family", "default 或字体名称"),
     ("/command_index/base_url", "例 http://127.0.0.1:8200"),
+    ("/updater/source_url", "https://…/latest-gpui.json"),
     (
         "/ui/sms_default_smsc",
         "留空使用模组设置，例如 +8613800210500",
@@ -77,6 +78,9 @@ fn slider_value_from_doc(doc: &Value, path: &str) -> f32 {
 
 fn parse(path: &str, raw: &str) -> Result<Value, String> {
     let raw = raw.trim();
+    if path == "/updater/source_url" {
+        return neoserial_core::ui_logic::updater::normalize_custom_source(raw).map(Value::String);
+    }
     if path == "/ui/log_line_height" {
         return raw
             .parse::<f64>()
