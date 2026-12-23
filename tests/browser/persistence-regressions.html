@@ -6,7 +6,7 @@
 <script type="module">
 import '/src/app.css';
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
-import { emit } from '@tauri-apps/api/event';
+import { emit, listen } from '@tauri-apps/api/event';
 import { mount, tick } from 'svelte';
 import * as stores from '/src/lib/stores.svelte.ts';
 import { presetScriptModules } from '/src/lib/types.ts';
@@ -53,6 +53,7 @@ mockIPC(async (cmd, args) => {
   if (failures.delete(cmd)) throw new Error('isolated save failure');
   if (responses.has(cmd)) return clone(responses.get(cmd));
   switch (cmd) {
+    case 'plugin:window|get_all_windows': return [];
     case 'get_settings': return clone(saved);
     case 'patch_settings':
       merge(saved, payload.patch);
@@ -99,7 +100,7 @@ if (new URL(location.href).searchParams.has('entry')) {
 }
 await tick();
 window.persistenceTest = {
-  stores, calls, tick, emit, run: new URL(location.href).searchParams.get('run'),
+  stores, calls, tick, emit, listen, run: new URL(location.href).searchParams.get('run'),
   saved: () => clone(saved), sequence: () => clone(sequence),
   button: text => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === text)
     ?? [...document.querySelectorAll('button')].find(b => b.textContent.trim().startsWith(text)),

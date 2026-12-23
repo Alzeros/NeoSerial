@@ -1,5 +1,6 @@
 <script lang="ts">
   import { getCurrentWindow } from '@tauri-apps/api/window';
+  import { flushSequence } from '$lib/sequenceFlush';
   import { getVersion } from '@tauri-apps/api/app';
   import { onMount } from 'svelte';
   import UpdateNotice from './UpdateNotice.svelte';
@@ -25,6 +26,8 @@
   // 后台模式连接留在后台、应用常驻;轻量模式断开本窗口自己连的、关最后一个窗口退出。
   // 关非最后一个窗口不会伤到别的窗口或 agent,所以不需要前端二次确认。
   async function handleClose() {
+    try { await flushSequence(); }
+    catch { return; }
     await appWindow.close();
   }
   const closeTitle = $derived(

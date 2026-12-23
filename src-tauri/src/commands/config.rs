@@ -11,6 +11,7 @@ pub fn get_settings(state: State<'_, AppState>) -> Result<crate::config::setting
 /// 当前用的数据目录,给设置页显示"我的数据在哪"。
 #[derive(serde::Serialize)]
 pub struct DataDirs {
+    pub shared: Option<String>,
     /// 配置与用户数据:settings.json / sequence.json / send-history.json / 凭据
     pub config: String,
     /// 缓存与日志:command-index.json / 默认日志目录
@@ -20,8 +21,12 @@ pub struct DataDirs {
 }
 
 #[tauri::command]
-pub fn data_dirs() -> DataDirs {
+pub fn data_dirs(state: State<'_, AppState>) -> DataDirs {
     DataDirs {
+        shared: state
+            .shared
+            .as_ref()
+            .map(|s| s.root.to_string_lossy().into_owned()),
         config: crate::config::config_dir().to_string_lossy().to_string(),
         local: crate::config::local_dir().to_string_lossy().to_string(),
         mode: crate::config::dir_mode(),
@@ -31,8 +36,14 @@ pub fn data_dirs() -> DataDirs {
 /// 在资源管理器里打开数据目录。路径由后端自己解析——不接受前端传路径,
 /// 免得这条命令变成"任意路径打开器"。
 #[tauri::command]
-pub fn open_data_dir(cache: bool) -> Result<(), String> {
-    let dir = if cache {
+pub fn open_data_dir(
+    state: State<'_, AppState>,
+    cache: bool,
+    shared: Option<bool>,
+) -> Result<(), String> {
+    let dir = if shared == Some(true) {
+        state.shared.as_ref().ok_or("当前为独立配置")?.root.clone()
+    } else if cache {
         crate::config::local_dir()
     } else {
         crate::config::config_dir()
@@ -88,13 +99,13 @@ pub async fn save_settings(
 /// [`Settings::merge_backend_owned`]。锁内落盘与 save_commands_impl 一致:先改内存再写盘
 /// 会在写失败时内存/磁盘不一致,先写盘再改内存又要两次取锁给后端写入留竞态窗口。
 /// GUI 窗口不再走这条整份覆盖的路,改用 patch_settings 只写自己改的字段。
-fn save_settings_impl(
+pub(crate) fn save_settings_impl(
     state: &AppState,
     mut settings: crate::config::settings::Settings,
 ) -> Result<(), String> {
     let mut s = state.settings.lock().map_err(|e| e.to_string())?;
     settings.merge_backend_owned(&s);
-    settings.save().map_err(|e| e.to_string())?;
+    save_preferences(state, &s, &mut settings, None)?;
     *s = settings;
     Ok(())
 }
@@ -129,8 +140,8 @@ fn patch_settings_impl(
     patch: &serde_json::Value,
 ) -> Result<crate::config::settings::Settings, String> {
     let mut s = state.settings.lock().map_err(|e| e.to_string())?;
-    let next = s.apply_patch(patch)?;
-    next.save().map_err(|e| e.to_string())?;
+    let mut next = s.apply_patch(patch)?;
+    save_preferences(state, &s, &mut next, None)?;
     *s = next.clone();
     Ok(next)
 }
@@ -156,8 +167,10 @@ fn save_commands_impl(
     groups: Vec<crate::config::command_group::CommandGroup>,
 ) -> Result<(), String> {
     let mut settings = state.settings.lock().map_err(|e| e.to_string())?;
-    settings.command_groups = groups;
-    settings.save().map_err(|e| e.to_string())?;
+    let mut next = settings.clone();
+    next.command_groups = groups;
+    save_preferences(state, &settings, &mut next, None)?;
+    *settings = next;
     Ok(())
 }
 
@@ -182,4 +195,16 @@ pub async fn import_theme_file(path: String) -> Result<serde_json::Value, String
     .await
     .map_err(|e| format!("导入主题任务执行异常: {}", e))??;
     serde_json::from_str(&text).map_err(|e| format!("主题文件不是有效 JSON: {}", e))
+}
+
+pub(crate) fn save_preferences(
+    state: &AppState,
+    current: &crate::config::settings::Settings,
+    next: &mut crate::config::settings::Settings,
+    key: Option<&str>,
+) -> Result<(), String> {
+    if let Some(db) = &state.shared {
+        return db.commit(current, next, key, |settings| settings.save());
+    }
+    next.save().map_err(|e| e.to_string())
 }

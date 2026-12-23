@@ -17,19 +17,23 @@ export function loadSettingsOnce(): Promise<void> {
 }
 
 let sequenceLoad: Promise<string | null> | null = null;
+export let initialSequenceBase = '[]';
+export let sequenceLoadError: string | null = null;
 
 /** 从 sequence.json 加载快捷指令灌进 scriptModules(单飞)。
  *  resolve 为灌入后的 JSON 快照,SequencePersistence 拿它当"与磁盘一致"的基准判断要不要自动保存;
- *  文件不存在/加载失败为 null——预置内容留在 store 里,随后被自动保存写盘。 */
+ *  文件为空时写入预置，加载失败时暂停自动保存，避免覆盖损坏文件。 */
 export function loadSequenceOnce(): Promise<string | null> {
   sequenceLoad ??= loadSequenceAuto()
-    .then((modules) => {
+    .then(({ modules, base }) => {
+      initialSequenceBase = base;
       if (modules.length === 0) return null;
       scriptModules.length = 0;
       scriptModules.push(...modules);
       return JSON.stringify(scriptModules);
     })
     .catch((e) => {
+      sequenceLoadError = String(e);
       console.error('自动加载序列配置失败:', e);
       return null;
     });

@@ -70,6 +70,41 @@ await withHeadlessBrowser(async ({ evaluate, until, click, fresh, delay }) => {
   assert.deepEqual(await evaluate('frameOwnershipWarnings'), [], 'real form edits, template loads and reloaded tools have no ownership warnings');
   console.log('PASS: frame form bindings preserve templates, autosave and edits after remount/reload without ownership warnings');
 
+  await fresh('main');
+  await evaluate(`${quick}.command='SWITCH NOW';persistenceTest.tick()`);
+  await evaluate(`persistenceTest.emit('flush-shared-drafts', { id: 'test' })`);
+  await until(`persistenceTest.sequence()[0].pages[0].commands[0].command==='SWITCH NOW'`, 600);
+  assert.ok(await evaluate(`persistenceTest.calls.filter(c=>c.cmd==='save_sequence_auto').at(-1).args.base.length > 0`));
+  console.log('PASS: switching flushes pending edits with their original baseline');
+
+  await fresh('settings');
+  await evaluate(`persistenceTest.reply('interface_status',{version:'0.4.0', compatible:true, shared:true, notice:'', ports:['COM7'],release_id:'serial-7',busy:false})`);
+  await click('关于');
+  await until(`!!persistenceTest.button('切换至原生版')`);
+  await click('切换至原生版');
+  await until(`!!persistenceTest.button('保留连接并打开')`);
+  assert.equal(await evaluate(`persistenceTest.calls.some(c=>c.cmd==='open_native_interface')`), false);
+  assert.equal(await evaluate(`!!persistenceTest.button('断开并切换')`), true);
+  await evaluate(`persistenceTest.reply('plugin:window|get_all_windows',['main','win-1','settings'])`);
+  await evaluate(`persistenceTest.listen('flush-shared-drafts',({payload})=>{window.flushId=payload.id}).then(()=>true)`);
+  await click('保留连接并打开');
+  await until(`!!window.flushId`);
+  await evaluate(`persistenceTest.emit('shared-draft-saved',{id:flushId,label:'main'})`);
+  assert.equal(await evaluate(`persistenceTest.calls.some(c=>c.cmd==='open_native_interface')`),false,'wait for other serial windows');
+  await evaluate(`persistenceTest.emit('shared-draft-saved',{id:flushId,label:'win-1'})`);
+  await until(`persistenceTest.calls.some(c=>c.cmd==='open_native_interface' && c.args.keep)`);
+  await evaluate(`persistenceTest.reply('interface_status',{version:null, compatible:false, shared:true, notice:'',ports:[], busy:false})`);
+  await click('重新检测');
+  await until(`!!persistenceTest.button('获取原生版')`);
+  await click('获取原生版');
+  await until(`persistenceTest.calls.some(c=>c.cmd==='open_url' && c.args.url==='https://github.com/Alzeros/NeoSerial/releases')`);
+  console.log('PASS: switch guards live ports and guides missing installations to Releases');
+  await click('通用');
+  await evaluate(`persistenceTest.remoteSettings({presets:{baud_rates:[9600,115200,921600,1843200]}})`);
+  await until(`document.body.textContent.includes('1843200')`, 2500);
+  assert.equal(await evaluate(`persistenceTest.button('应用').disabled`), true);
+  console.log('PASS: shared baud presets refresh an open preferences window without marking it dirty');
+
   await fresh('settings');
   await click('雾灰松');
   await evaluate(`persistenceTest.holdNext('patch_settings')`);

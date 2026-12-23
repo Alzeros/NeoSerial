@@ -59,6 +59,16 @@ NeoSerial is **single-instance**: launching it again just brings the existing wi
 
 ## Features in detail
 
+### Switching interfaces and sharing data in 0.4.0
+
+Open **Settings → About → Interface version** to launch or focus the other edition. If it is missing or older than 0.4.0, open Releases, run the matching x64 installer and check again. Standalone executables can be started directly. The original app stays open. Updates, MCP sessions and active serial tasks stay with their original process.
+
+- Wait until connection attempts, file transfers and sequences finish. A single foreground connection can be released explicitly when logging and automatic reconnection are off. Manage multiple ports, agent connections and background ports from the original app.
+- Close older versions before upgrading both editions. Older builds do not sync. With standard profiles, edits are saved after about 800 ms of inactivity. The other edition normally picks them up within another 250 ms. Serial defaults do not reconfigure active connections.
+- First launch backs up the two profiles under *backup/classic* and *backup/native*. Same-name command pages and templates with different content get distinct names. History is deduplicated up to the configured limit. Classic preferences take precedence. The knowledge base uses the address and readable credential from the same edition, preferring Classic when both have credentials. Windows DPAPI protects the key and binds it to its address. Re-enter it after changing servers.
+- Edits to different command rows merge automatically. Conflicting rows or structural edits leave the saved version intact and create a separate copy under *conflicts*. Open **Settings → General → Data directories → Shared** to inspect backups or re-import the copy.
+- Custom and marker-based portable profiles stay separate unless both editions specify the same absolute NEOSERIAL_SHARED_DIR outside their private directories. GPUI development profiles remain isolated.
+
 ### Connecting and sending
 
 - Parameters: port, baud rate (add custom presets via "Add… (添加…)" in the dropdown), data bits 5–8, parity None/Odd/Even, stop bits 1/2, flow control None/Software/Hardware.
@@ -260,21 +270,24 @@ Tool execution results return `{ ok: bool, ... }`: `ok=false` includes an `error
 
 ## Configuration and data
 
-Data lives in two places: the **config directory** (default `%APPDATA%\neoserial`) holds settings and your content, and the **cache directory** (default `%LOCALAPPDATA%\neoserial`) holds rebuildable or large files. The cache directory is not synced with roaming profiles. Both can be viewed and opened under Settings → General → Data directories.
+The shared directory defaults to `%APPDATA%\neoserial-shared`. GPUI uses `%LOCALAPPDATA%\neoserial-gpui` for private files and a cache subdirectory. `NEOSERIAL_GPUI_DATA` overrides the private directory. A `neoserial-gpui.portable` marker selects `data-gpui` next to the executable.
+
+For Tauri, the **config directory** (default `%APPDATA%\neoserial`) holds settings and your content, and the **cache directory** (default `%LOCALAPPDATA%\neoserial`) holds rebuildable or large files. The cache directory is not synced with roaming profiles. Both can be viewed and opened under Settings → General → Data directories.
 
 | File | Location | Contents |
 |------|----------|----------|
 | `settings.json` | config | Serial defaults, UI preferences, theme, error keywords, baud presets, MCP, command suggestions, update checks, etc. |
-| `sequence.json` | config | Quick command modules, data tool configs and templates |
-| `send-history.json` | config | Input box send history (200 entries by default, adjustable 50–1000) |
-| `kb-credential.dat` | config | Knowledge base API key, encrypted with the current Windows user's DPAPI |
+| `sequence.json` | shared | Quick command modules, data tool configs and templates |
+| `send-history.json` | shared | Input box send history (200 entries by default, adjustable 50–1000) |
+| `preferences.json` | shared | Serial defaults, baud presets, keywords, suggestions, knowledge base address and DPAPI ciphertext |
+| `kb-credential.dat` | isolated profile or backup | Legacy encrypted credential |
 | `command-index.json` | cache | Manual command cache, rebuildable by refreshing |
 | `logs\` | cache | Default log file location |
 | `diagnostics\` | cache | Automatically retained frontend diagnostic logs, independent of serial log files |
 | `mcp-registry.json` | **fixed** `%APPDATA%\neoserial` | MCP port and open ports, for agents to discover the instance |
 
 - **Portable mode**: put an empty file `neoserial.portable` next to the exe and config, cache and WebView2 data all go to `<exe folder>\data`. The `NEOSERIAL_DATA_DIR` environment variable does the same with higher priority. Both are read at startup only; existing data is not moved automatically.
-- **The registry does not move with portable mode**: it is the agreed location for agents to find the instance. Entries carry a heartbeat and readers check freshness, so a copy roamed to another machine cannot mislead an agent.
+- **The Tauri registry does not move with portable mode**: it is the agreed location for agents to find the instance. Entries carry a heartbeat and readers check freshness, so a copy roamed to another machine cannot mislead an agent.
 - A corrupted config file is renamed to `.bad` as a backup and defaults are used. Files are written to a temp file first and then renamed, so a power loss never leaves half a JSON file.
 - When several windows, an agent and the theme editor change settings at once, each submits only the fields it changed, so they don't overwrite each other.
 

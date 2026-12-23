@@ -14,6 +14,10 @@ pub struct SendHistory {
 }
 
 impl SendHistory {
+    pub(crate) fn from_items(items: Vec<String>) -> Self {
+        Self { items }
+    }
+
     fn history_path() -> PathBuf {
         crate::config::config_dir().join("send-history.json")
     }

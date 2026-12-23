@@ -1021,7 +1021,9 @@ pub struct KbManualsResp {
 }
 
 /// 载入缓存;缓存里没有可查的指令时返回带处置办法的错误(区分未配置/未刷新)。
-fn load_kb_cache(shared: &McpShared) -> Result<crate::config::command_index::CommandIndexCache, ErrorResp> {
+fn load_kb_cache(
+    shared: &McpShared,
+) -> Result<crate::config::command_index::CommandIndexCache, ErrorResp> {
     let cache = crate::config::command_index::CommandIndexCache::load();
     if !cache.commands.is_empty() {
         return Ok(cache);
@@ -1030,11 +1032,21 @@ fn load_kb_cache(shared: &McpShared) -> Result<crate::config::command_index::Com
     // 地址取生效值(用户配的或编译期内置的),Key 走 secret(不在 Settings 里)。
     let configured = shared
         .app()
-        .and_then(|a| a.try_state::<crate::state::AppState>())
-        .and_then(|st| st.settings.lock().ok().map(|s| s.command_index.clone()))
-        .map(|ci| !ci.effective_base_url().is_empty())
-        .unwrap_or(false)
-        && !crate::config::secret::effective_api_key().is_empty();
+        .and_then(|app| app.try_state::<crate::state::AppState>())
+        .is_some_and(|state| {
+            let base = state
+                .settings
+                .lock()
+                .map(|s| s.command_index.effective_base_url())
+                .unwrap_or_default();
+            !base.is_empty()
+                && !state
+                    .shared
+                    .as_ref()
+                    .map(|db| db.key_for(&base))
+                    .unwrap_or_else(crate::config::secret::effective_api_key)
+                    .is_empty()
+        });
     Err(ErrorResp::new(if configured {
         "本地指令索引为空:请在 NeoSerial 设置 → 扩展 → 指令联想 点『刷新指令库』后重试"
     } else {
@@ -1159,19 +1171,17 @@ pub struct SaveSettingsResp {
 /// 保存配置(持久化到 settings.json)。改后部分项(如 MCP 端口)需重启生效。
 /// 知识库 API Key 不在 Settings 里(见 config/secret.rs),因此既读不到也无法经此设置;
 /// 老客户端若还在 command_index 里带 api_key,会被 serde 静默忽略。
-pub fn save_settings(shared: &McpShared, req: SaveSettingsReq) -> Result<SaveSettingsResp, ErrorResp> {
-    let app = shared.app().ok_or_else(|| ErrorResp::new("无应用上下文,无法保存配置"))?;
-    let state = app.try_state::<crate::state::AppState>()
+pub fn save_settings(
+    shared: &McpShared,
+    req: SaveSettingsReq,
+) -> Result<SaveSettingsResp, ErrorResp> {
+    let app = shared
+        .app()
+        .ok_or_else(|| ErrorResp::new("无应用上下文,无法保存配置"))?;
+    let state = app
+        .try_state::<crate::state::AppState>()
         .ok_or_else(|| ErrorResp::new("无法访问应用状态"))?;
-    let mut settings = req.settings;
-    let mut s = state.settings.lock().map_err(|e| ErrorResp::new(e.to_string()))?;
-    // agent 回传的是它 get_settings 时的整份快照,后端自己写的字段(ui.tray_hint_shown)以内存态为准,
-    // 与 GUI 的 save_settings 同一规则
-    settings.merge_backend_owned(&s);
-    // 落盘(用默认路径 %APPDATA%/neoserial/settings.json)
-    settings.save().map_err(|e| ErrorResp::new(format!("保存失败: {}", e)))?;
-    *s = settings;
-    drop(s);
+    crate::commands::config::save_settings_impl(&state, req.settings).map_err(ErrorResp::new)?;
     // 后台运行开关即时生效(sync_visibility 自己会取 settings 锁,先放锁);
     // 并让所有窗口刷新 settings 快照,免得窗口下次整份回写时把 agent 改的字段冲掉
     crate::tray::sync_visibility(app);

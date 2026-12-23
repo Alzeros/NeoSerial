@@ -187,13 +187,20 @@ fn ensure_crypto_provider() {
 fn resolve_credentials(app: &tauri::AppHandle, base_url: &str, api_key: &str) -> (String, String) {
     let base = if base_url.trim().is_empty() {
         app.try_state::<AppState>()
-            .and_then(|s| s.settings.lock().ok().map(|g| g.command_index.effective_base_url()))
+            .and_then(|s| {
+                s.settings
+                    .lock()
+                    .ok()
+                    .map(|g| g.command_index.effective_base_url())
+            })
             .unwrap_or_default()
     } else {
         base_url.trim().to_string()
     };
     let key = if api_key.trim().is_empty() {
-        crate::config::secret::effective_api_key()
+        app.try_state::<AppState>()
+            .and_then(|s| s.shared.as_ref().map(|db| db.key_for(&base)))
+            .unwrap_or_else(crate::config::secret::effective_api_key)
     } else {
         api_key.trim().to_string()
     };
@@ -438,7 +445,10 @@ pub fn should_auto_refresh(cfg: &CommandIndexSettings, base_url: &str, api_key: 
 /// 生效值 = 用户配置 → 编译期内置,所以内网用户装完不填也会自动刷。
 pub fn spawn_auto_refresh(handle: &tauri::AppHandle, cfg: &CommandIndexSettings) {
     let base_url = cfg.effective_base_url();
-    let api_key = crate::config::secret::effective_api_key();
+    let api_key = handle
+        .try_state::<AppState>()
+        .and_then(|s| s.shared.as_ref().map(|db| db.key_for(&base_url)))
+        .unwrap_or_else(crate::config::secret::effective_api_key);
     if !should_auto_refresh(cfg, &base_url, &api_key) {
         return;
     }
@@ -472,11 +482,22 @@ pub struct KbCredentialStatus {
 
 /// 设置页据此决定:地址/Key 框的占位提示、"刷新指令库"能不能点、要不要提示重填凭据。
 #[tauri::command]
-pub fn kb_credential_status() -> KbCredentialStatus {
+pub fn kb_credential_status(state: tauri::State<'_, AppState>) -> KbCredentialStatus {
     KbCredentialStatus {
         builtin_base_url: !crate::config::settings::builtin_base_url().is_empty(),
         builtin_api_key: crate::config::secret::has_builtin(),
-        user_key: crate::config::secret::state(),
+        user_key: state
+            .shared
+            .as_ref()
+            .map(|db| {
+                let base = state
+                    .settings
+                    .lock()
+                    .map(|s| s.command_index.effective_base_url())
+                    .unwrap_or_default();
+                db.key_state(&base)
+            })
+            .unwrap_or_else(crate::config::secret::state),
     }
 }
 
@@ -484,16 +505,31 @@ pub fn kb_credential_status() -> KbCredentialStatus {
 /// 单独一条命令是因为 Key 不在 Settings 里:它不能走 save_settings / patch_settings
 /// (那两条路会把值发给前端、发给 agent、写进 settings.json)。见 config/secret.rs。
 #[tauri::command]
-pub async fn kb_set_api_key(key: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || crate::config::secret::set_user_key(&key))
-        .await
-        .map_err(|e| format!("写凭据任务执行异常: {}", e))?
+pub async fn kb_set_api_key(
+    app_handle: tauri::AppHandle,
+    key: String,
+    base_url: Option<String>,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app_handle.state::<AppState>();
+        if state.shared.is_none() {
+            return crate::config::secret::set_user_key(&key);
+        }
+        let mut current = state.settings.lock().map_err(|e| e.to_string())?;
+        let mut next = current.clone();
+        if let Some(url) = base_url {
+            next.command_index.base_url = url.trim().to_string();
+        }
+        super::config::save_preferences(&state, &current, &mut next, Some(&key))?;
+        *current = next;
+        drop(current);
+        let _ = app_handle.emit("settings-changed", ());
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
-// ============ 发送历史 ============
-
-/// 发送历史的条数上限(设置项)。先取完设置再去锁 history:两把锁不重叠,免得
-/// 与别处"持 history 锁再读设置"的写法凑成死锁。取不到设置时用默认值。
 fn history_limit(state: &AppState) -> usize {
     state
         .settings
@@ -504,103 +540,121 @@ fn history_limit(state: &AppState) -> usize {
 
 /// 上限被调小后裁掉多余的最旧记录:落盘并广播,不然设置里写着 100、列表还留着 400 条。
 /// 三条保存路径(GUI patch_settings / GUI save_settings / MCP save_settings)都会调它。
-pub fn enforce_history_limit(app_handle: &tauri::AppHandle, state: &AppState) {
-    let limit = history_limit(state);
-    let items = {
-        let Ok(mut h) = state.send_history.lock() else { return };
-        if !h.trim_to(limit) {
-            return;
+fn modify_history(
+    state: &AppState,
+    edit: impl FnOnce(&mut crate::config::send_history::SendHistory),
+) -> Result<(bool, Vec<String>), String> {
+    let mut h = state.send_history.lock().map_err(|e| e.to_string())?;
+    let changed = if let Some(db) = &state.shared {
+        db.update_history(&mut h, edit)?
+    } else {
+        let before = h.items().to_vec();
+        edit(&mut h);
+        let changed = h.items() != before;
+        if changed {
+            h.save().map_err(|e| format!("写入发送历史失败：{e}"))?;
         }
-        if let Err(e) = h.save() {
-            log::warn!("裁剪发送历史后写盘失败: {}", e);
-        }
-        h.items().to_vec()
+        changed
     };
-    let _ = app_handle.emit("send-history-changed", SendHistoryChanged { items });
+    Ok((changed, h.items().to_vec()))
 }
 
-/// 输入框手动发送成功后调:记一条(去重挪前、按设置的上限截尾)、落盘、广播给所有窗口。
-/// 返回最新全量列表。已在最前的重复发送不落盘不广播。
-/// 落盘失败只返错,内存里已记下的那条保留(历史以内存为准)。
+pub fn enforce_history_limit(app_handle: &tauri::AppHandle, state: &AppState) {
+    let limit = history_limit(state);
+    match modify_history(state, |h| {
+        h.trim_to(limit);
+    }) {
+        Ok((true, items)) => {
+            let _ = app_handle.emit("send-history-changed", SendHistoryChanged { items });
+        }
+        Err(e) => log::warn!("裁剪发送历史失败：{e}"),
+        _ => {}
+    }
+}
+
 #[tauri::command]
 pub async fn send_history_push(
     app_handle: tauri::AppHandle,
     text: String,
 ) -> Result<Vec<String>, String> {
     let handle = app_handle.clone();
-    let (changed, items) = tauri::async_runtime::spawn_blocking(
-        move || -> Result<(bool, Vec<String>), String> {
-            let state = handle.try_state::<AppState>().ok_or("无法访问应用状态")?;
-            let limit = history_limit(&state);
-            let mut h = state.send_history.lock().map_err(|e| e.to_string())?;
-            let changed = h.push(&text, limit);
-            if changed {
-                h.save().map_err(|e| format!("写入发送历史失败: {}", e))?;
-            }
-            Ok((changed, h.items().to_vec()))
-        },
-    )
+    let (changed, items) = tauri::async_runtime::spawn_blocking(move || {
+        let state = handle.try_state::<AppState>().ok_or("无法访问应用状态")?;
+        let limit = history_limit(&state);
+        modify_history(&state, |h| {
+            h.push(&text, limit);
+        })
+    })
     .await
-    .map_err(|e| format!("记录发送历史任务执行异常: {}", e))??;
+    .map_err(|e| e.to_string())??;
     if changed {
         let _ = app_handle.emit(
             "send-history-changed",
-            SendHistoryChanged { items: items.clone() },
+            SendHistoryChanged {
+                items: items.clone(),
+            },
         );
     }
     Ok(items)
 }
 
-/// 弹层历史行的 ×:按文本精确删除一条、落盘、广播给所有窗口。返回最新全量列表。
-/// 没这项 = 无变化,不落盘不广播。落盘失败只返错,内存里已删掉的保持删除(历史以内存为准)。
 #[tauri::command]
 pub async fn send_history_remove(
     app_handle: tauri::AppHandle,
     text: String,
 ) -> Result<Vec<String>, String> {
     let handle = app_handle.clone();
-    let (changed, items) = tauri::async_runtime::spawn_blocking(
-        move || -> Result<(bool, Vec<String>), String> {
-            let state = handle.try_state::<AppState>().ok_or("无法访问应用状态")?;
-            let mut h = state.send_history.lock().map_err(|e| e.to_string())?;
-            let changed = h.remove(&text);
-            if changed {
-                h.save().map_err(|e| format!("写入发送历史失败: {}", e))?;
-            }
-            Ok((changed, h.items().to_vec()))
-        },
-    )
+    let (changed, items) = tauri::async_runtime::spawn_blocking(move || {
+        let state = handle.try_state::<AppState>().ok_or("无法访问应用状态")?;
+
+        modify_history(&state, |h| {
+            h.remove(&text);
+        })
+    })
     .await
-    .map_err(|e| format!("删除发送历史任务执行异常: {}", e))??;
+    .map_err(|e| e.to_string())??;
     if changed {
         let _ = app_handle.emit(
             "send-history-changed",
-            SendHistoryChanged { items: items.clone() },
+            SendHistoryChanged {
+                items: items.clone(),
+            },
         );
     }
     Ok(items)
 }
 
 #[tauri::command]
-pub fn send_history_load(state: tauri::State<'_, AppState>) -> Result<Vec<String>, String> {
-    let h = state.send_history.lock().map_err(|e| e.to_string())?;
-    Ok(h.items().to_vec())
-}
-
-/// 设置页"清空":清空、落盘、广播空列表。
-#[tauri::command]
 pub async fn send_history_clear(app_handle: tauri::AppHandle) -> Result<(), String> {
     let handle = app_handle.clone();
-    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+    let (changed, items) = tauri::async_runtime::spawn_blocking(move || {
         let state = handle.try_state::<AppState>().ok_or("无法访问应用状态")?;
-        let mut h = state.send_history.lock().map_err(|e| e.to_string())?;
-        h.clear();
-        h.save().map_err(|e| format!("写入发送历史失败: {}", e))
+
+        modify_history(&state, |h| {
+            h.clear();
+        })
     })
     .await
-    .map_err(|e| format!("清空发送历史任务执行异常: {}", e))??;
-    let _ = app_handle.emit("send-history-changed", SendHistoryChanged { items: Vec::new() });
+    .map_err(|e| e.to_string())??;
+    if changed {
+        let _ = app_handle.emit(
+            "send-history-changed",
+            SendHistoryChanged {
+                items: items.clone(),
+            },
+        );
+    }
     Ok(())
+}
+
+#[tauri::command]
+pub fn send_history_load(state: tauri::State<'_, AppState>) -> Result<Vec<String>, String> {
+    Ok(state
+        .send_history
+        .lock()
+        .map_err(|e| e.to_string())?
+        .items()
+        .to_vec())
 }
 
 #[cfg(test)]

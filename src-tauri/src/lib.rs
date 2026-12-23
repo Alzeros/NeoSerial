@@ -11,6 +11,7 @@ mod util;
 mod window_sizing;
 mod settings_open;
 mod settings_diagnostics;
+mod shared;
 
 use tauri::{Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
 use commands::connection::{connect, disconnect, list_ports, reset_stats, open_port_window, get_window_conn_state, get_window_history, get_mcp_only_connections, take_pending_takeover, open_theme_editor, get_modem_status};
@@ -247,6 +248,32 @@ fn open_url(url: String) -> std::result::Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
+fn interface_status(state: tauri::State<'_, AppState>) -> shared::switch::SwitchInfo {
+    state.switch_info()
+}
+
+#[tauri::command]
+async fn open_native_interface(
+    app_handle: tauri::AppHandle,
+    keep: bool,
+    release_id: Option<String>,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app_handle.state::<AppState>();
+        let info = state.switch_info();
+        if let Some(id) = release_id {
+            let port = shared::switch::check_release(&info, &id)?;
+            shared::switch::launch(true, &info, true)?;
+            commands::connection::disconnect_checked(&state, &app_handle, &port, Some(&id))
+        } else {
+            shared::switch::launch(true, &info, keep)
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// 查询 MCP server 运行状态:是否在跑 + 实际监听端口。
 /// 供前端设置页显示实际连接指令。
 #[tauri::command]
@@ -434,6 +461,7 @@ pub fn run() {
             // 指令联想:配了知识库地址和 Key 且开了自动刷新 → 后台刷新一次缓存(进程级一次,不按窗口)
             let cidx_cfg = state.settings.lock().ok().map(|s| s.command_index.clone());
             app.manage(state);
+            state::watch_shared(&handle);
             if let Some(cfg) = cidx_cfg {
                 commands::command_index::spawn_auto_refresh(&handle, &cfg);
             }
@@ -505,6 +533,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             greet,
             open_url,
+            interface_status,
+            open_native_interface,
             get_mcp_status,
             mcp::diagnostics::check_mcp_connection,
             connect,

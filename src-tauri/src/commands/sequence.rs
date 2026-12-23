@@ -5,7 +5,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use tauri::{State, Emitter};
+use tauri::{State, Emitter, Manager};
 
 use crate::state::AppState;
 use crate::commands::connection::resolve_port;
@@ -362,11 +362,17 @@ pub fn sequence_abort(port: &str) -> bool {
 /// 用 serde_json::Value 透传，不锁定具体结构，便于后续扩展模块类型。
 #[tauri::command]
 pub async fn save_sequence_config(
+    app_handle: tauri::AppHandle,
     path: String,
     data: Vec<serde_json::Value>,
 ) -> Result<(), String> {
     // 序列化 + 磁盘写入是阻塞操作,不放主线程。
     tauri::async_runtime::spawn_blocking(move || {
+        if let Some(db) = &app_handle.state::<AppState>().shared {
+            if db.protected_path(std::path::Path::new(&path)) {
+                return Err("请选择其他导出位置，避免覆盖共享数据文件".into());
+            }
+        }
         let text = serde_json::to_string_pretty(&data).map_err(|e| e.to_string())?;
         std::fs::write(&path, text).map_err(|e| e.to_string())
     })
@@ -597,11 +603,21 @@ pub async fn save_sequence_auto(
     app_handle: tauri::AppHandle,
     webview_window: tauri::WebviewWindow,
     data: Vec<serde_json::Value>,
-) -> Result<(), String> {
+    base: Option<Vec<serde_json::Value>>,
+) -> Result<Vec<serde_json::Value>, String> {
     // 序列化 + 磁盘写入是阻塞操作,不放主线程。
     let source = webview_window.label().to_string();
     let handle = app_handle.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let state = handle.state::<crate::state::AppState>();
+        if let Some(store) = &state.shared {
+            let merged = store.save_sequence(
+                &serde_json::Value::Array(base.unwrap_or_default()),
+                &serde_json::Value::Array(data),
+            )?;
+            let _ = handle.emit("sequence-changed", serde_json::json!({"source":source}));
+            return serde_json::from_value(merged).map_err(|e| e.to_string());
+        }
         let dir = crate::config::config_dir();
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let path = dir.join("sequence.json");
@@ -619,10 +635,13 @@ pub async fn save_sequence_auto(
         std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
         std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
         // 广播给所有窗口(含自己,前端按 source label 跳过自己)
-        let _ = handle.emit("sequence-changed", serde_json::json!({
-            "source": source
-        }));
-        Ok(())
+        let _ = handle.emit(
+            "sequence-changed",
+            serde_json::json!({
+                "source": source
+            }),
+        );
+        Ok(data)
     })
     .await
     .map_err(|e| format!("自动保存序列任务执行异常: {}", e))?
@@ -631,15 +650,22 @@ pub async fn save_sequence_auto(
 /// 自动加载序列配置（从配置目录的 sequence.json）。
 /// 文件不存在时返回空数组，前端用默认模块。
 #[tauri::command]
-pub async fn load_sequence_auto() -> Result<Vec<serde_json::Value>, String> {
+pub async fn load_sequence_auto(
+    app_handle: tauri::AppHandle,
+) -> Result<Vec<serde_json::Value>, String> {
     // 磁盘读取是阻塞操作,不放主线程。文件不存在时返回空数组(前端用默认模块)。
     // spawn_blocking 返回双层 Result(JoinHandle 错误 + 内层 IO 错误),双 `?` 展开。
-    let text = tauri::async_runtime::spawn_blocking(|| {
+    let text = tauri::async_runtime::spawn_blocking(move || {
+        if let Some(db) = &app_handle.state::<crate::state::AppState>().shared {
+            return db.read_sequence().map(|v| Some(v.to_string()));
+        }
         let path = crate::config::config_dir().join("sequence.json");
         if !path.exists() {
             return Ok(None);
         }
-        std::fs::read_to_string(&path).map(Some).map_err(|e| e.to_string())
+        std::fs::read_to_string(&path)
+            .map(Some)
+            .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| format!("加载序列任务执行异常: {}", e))??;

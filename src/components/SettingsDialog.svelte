@@ -7,6 +7,7 @@
   import { presetBaudRates, cachedSettings, theme, themeMeta, customTheme, applyTheme, applySharedSettings, logFontSize, logLineHeight, applyLogFont, logDirLabelStyle, textEncoding, logFontLatin, logFontLatinPresets, logFontCJK, logFontCJKPresets, DEFAULT_MAX_LOG_LINES, MIN_LOG_LINES, MAX_LOG_LINES_LIMIT } from '$lib/stores';
   import { defaultCustomTheme } from '$lib/customTheme';
   import { LOG_MIB, DEFAULT_MAX_LOG_BYTES, MIN_LOG_BYTES, MAX_LOG_BYTES_LIMIT, resolveLogLimits } from '$lib/logRetention';
+  import InterfaceSwitch from './InterfaceSwitch.svelte';
   import { getSettings, showSettingsWindow, onSettingsChanged, patchSettings, openUrl, openThemeEditor, exitApp, commandIndexRefresh, commandIndexRefreshDoc, commandIndexTestConnection, sendHistoryClear, kbCredentialStatus, kbSetApiKey, dataDirs, openDataDir, takePendingSettings, onSettingsOpenRequest, type SettingsOpenRequest, type KbCredentialStatus, type DataDirs } from '$lib/tauri';
   import { commandIndex, ensureCommandIndexLoaded, initCommandIndex } from '$lib/commandIndex';
   import { defaultSuggestLimits } from '$lib/suggest';
@@ -292,6 +293,34 @@
       historyLimit: editHistoryLimit,
     };
   }
+  // 与另一版同步时只刷新尚未编辑的字段。已输入的地址和凭据始终留给用户确认。
+  function refreshSharedDraft(settings: Settings) {
+    const base = lastAppliedEdits;
+    if (!base || saving) return;
+    const local = currentEdits();
+    const ci = settings.command_index;
+    const untouched = (key: keyof EditValues) => JSON.stringify(local[key]) === JSON.stringify(base[key]);
+    const updated: (keyof EditValues)[] = [];
+    function sync(key: keyof EditValues, apply: () => void) {
+      if (!untouched(key)) return;
+      apply();
+      updated.push(key);
+    }
+    sync('baudRates', () => { editBaudRates = [...settings.presets.baud_rates]; });
+    sync('errorKeywords', () => { editErrorKeywords = [...new Set(settings.error_keywords.map(k => k.trim()).filter(Boolean))]; });
+    sync('kbAutoRefresh', () => { editKbAutoRefresh = ci.auto_refresh ?? true; });
+    sync('disabledDocIds', () => { editDisabledDocIds = [...(ci.disabled_doc_ids ?? [])]; });
+    sync('suggestEnabled', () => { editSuggestEnabled = ci.suggest_enabled ?? true; });
+    sync('suggestMinChars', () => { editSuggestMinChars = ci.suggest_min_chars ?? defaultSuggestLimits.minChars; });
+    sync('suggestIgnoreAtPrefix', () => { editSuggestIgnoreAtPrefix = ci.suggest_ignore_at_prefix ?? defaultSuggestLimits.ignoreAtPrefix; });
+    sync('suggestMaxManual', () => { editSuggestMaxManual = ci.suggest_max_manual ?? defaultSuggestLimits.maxManual; });
+    sync('suggestMaxHistory', () => { editSuggestMaxHistory = ci.suggest_max_history ?? defaultSuggestLimits.maxHistory; });
+    sync('historyLimit', () => { editHistoryLimit = ci.history_limit ?? DEFAULT_HISTORY_LIMIT; });
+    const refreshed = currentEdits();
+    for (const key of updated) Object.assign(base, { [key]: refreshed[key] });
+    if (!editKbBaseUrl.trim()) base.kbBaseUrl = (ci.base_url ?? '').trim();
+  }
+
   function editsSnapshot(): string {
     return JSON.stringify(currentEdits());
   }
@@ -524,9 +553,13 @@
     unlistenRequest.then(() => { traceSettings('listener_ready'); return openPendingRequest(true); }).catch((error) => console.error('初始化设置窗口失败:', error));
     const unlistenSettings = onSettingsChanged(() => {
       if (!open) return;
+      void kbCredentialStatus().then(status => { kbCred = status; }).catch(() => {});
       const epoch = requestEpoch;
       getSettings().then((settings) => {
-        if (mounted && open && epoch === requestEpoch) applySharedSettings(settings);
+        if (mounted && open && epoch === requestEpoch) {
+          refreshSharedDraft(settings);
+          applySharedSettings(settings);
+        }
       }).catch((error) => console.error('刷新设置失败:', error));
     });
     return () => {
@@ -743,7 +776,7 @@
       const newKey = submittedKeyInput.trim();
       if (newKey) {
         try {
-          await kbSetApiKey(newKey);
+          await kbSetApiKey(newKey, submitted.kbBaseUrl);
         } catch (e) {
           console.error('保存知识库 Key 失败:', e);
           saveError = `保存 API Key 失败:${e}`;
@@ -1186,6 +1219,7 @@
                 GitHub 源码
               </button>
               <!-- 更新检查卡片:版本号已懒加载,作 prop 传入(卡片内部展示) -->
+              <InterfaceSwitch dirty={saving || hasUnsavedChanges} />
               <UpdaterCard version={version.value} bind:sourceUrl={editUpdateSourceUrl} />
             </div>
             <FrontendDiagnostics />
@@ -1294,17 +1328,13 @@
                 {/if}
               </Collapsible>
 
-              <!-- 数据目录:整个应用的东西都在这两个目录下(设置、脚本序列、发送历史、凭据、
-                   日志、指令库缓存),与知识库没有特别关系——原先挂在扩展页的「知识库服务器」
-                   节里,位置不对,挪到通用页。只能看与打开:换位置得在启动前指定,见感叹号。 -->
+              <!-- 独立目录及跨版本共享目录都由后端解析。 -->
               <Collapsible title="数据目录" summary={dirsSummary} bind:open={openDirs}
                 helpIcon="alert"
-                help={'位置在启动前定,应用内改不了。\n要换位置:设环境变量 NEOSERIAL_DATA_DIR 指到目标目录,或在 exe 同目录放一个空文件 neoserial.portable(数据落到 exe 旁的 data 里)。\n两者都只在启动时生效,已有数据不会自动搬。'}>
+                help={'共享目录中的 backup 保存迁移备份，conflicts 保存冲突副本。\n经典版可通过 NEOSERIAL_DATA_DIR 或程序旁的 neoserial.portable 更改私有目录。自定义目录需另设 NEOSERIAL_SHARED_DIR 才启用共享。'}>
                 {#if dirs}
-                  <!-- 两个目录各一个"打开"(后端 open_data_dir 本来就分 config/cache 两个)。
-                       目录里装什么挂标题的 title:问一次就够的说明,常摆在页面上只是噪声。
-                       路径本身要往别处粘,开 select-text。 -->
-                  {#snippet dirRow(label: string, what: string, path: string, cache: boolean)}
+                  <!-- 路径可复制，打开时只传目录类型。 -->
+                  {#snippet dirRow(label: string, what: string, path: string, cache: boolean | 'shared')}
                     <div class="flex items-center gap-3 text-[12px]">
                       <span class="w-8 shrink-0 cursor-help" style="color: var(--muted-foreground);" title={what}>{label}</span>
                       <span class="flex-1 min-w-0 select-text break-all" style="font-family: var(--font-mono);">{path}</span>
@@ -1317,7 +1347,12 @@
                       >打开</button>
                     </div>
                   {/snippet}
-                  {@render dirRow('配置', '设置、脚本序列、发送历史、知识库凭据', dirs.config, false)}
+                  {@render dirRow('配置', '当前版本的设置和旧数据', dirs.config, false)}
+                  {#if dirs.shared}
+                    <div class="mt-1.5">
+                      {@render dirRow('共享', '指令、模板、历史、通用偏好和加密凭据。backup 保存迁移备份，conflicts 保存冲突副本。', dirs.shared, 'shared')}
+                    </div>
+                  {/if}
                   <div class="mt-1.5">
                     {@render dirRow('缓存', '指令库缓存、默认日志目录', dirs.local, true)}
                   </div>

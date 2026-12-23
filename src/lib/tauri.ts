@@ -302,25 +302,26 @@ export async function loadSequenceConfig(path: string, fallback: ScriptModule[] 
   return mergePresetModules(modules, fallback, presetScriptModules());
 }
 
-/** 自动保存序列配置到默认路径（%APPDATA%/neoserial/sequence.json）。 */
-export async function saveSequenceAuto(data: ScriptModule[]): Promise<void> {
-  await invoke('save_sequence_auto', { data });
+/** 按原始基线合并后保存，返回磁盘最终快照。 */
+export async function saveSequenceAuto(data: ScriptModule[], base: ScriptModule[] = []): Promise<ScriptModule[]> {
+  return (await invoke<ScriptModule[]>('save_sequence_auto', { data, base })) ?? data;
 }
 
-/** 自动加载序列配置（从 %APPDATA%/neoserial/sequence.json）。文件不存在返回空数组。 */
-export async function loadSequenceAuto(): Promise<ScriptModule[]> {
+/** 自动加载共享或独立序列，保留规范化之前的快照。 */
+export async function loadSequenceAuto(): Promise<{ modules: ScriptModule[]; base: string }> {
   const raw = await invoke<unknown[]>('load_sequence_auto');
+  const base = JSON.stringify(raw);
   // 空数组早返回必须在合并之前:startup.ts 的 loadSequenceOnce 靠它判"文件不存在",
   // 空 → 返回 null → lastPersistedJson = null → 自动保存 effect 判定不等 → 首次启动把预置写盘。
   // 若合并提前,空文件也会返回 2 个预置,sequence.json 永远不会被创建。
-  if (raw.length === 0) return [];
+  if (raw.length === 0) return { modules: [], base };
   const isModule = (r: unknown): r is ScriptModule =>
     typeof r === 'object' && r !== null && 'type' in r && 'id' in r;
   const modules = isModule(raw[0])
     ? (raw as ScriptModule[])
     : ([defaultScriptModule('快捷指令')].map((m) => ({ ...m, pages: raw as unknown as ScriptPage[] })) as ScriptModule[]);
   // 非空路径才合并:以磁盘为准,缺的预置(如老用户没有 data_processing)从代码补。
-  return mergePresetModules(modules, [], presetScriptModules());
+  return { modules: mergePresetModules(modules, [], presetScriptModules()), base };
 }
 
 // ============ 指令联想(知识库手册索引 + 发送历史) ============
@@ -364,14 +365,15 @@ export async function kbCredentialStatus(): Promise<KbCredentialStatus> {
 
 /** 写入/清除用户填的知识库 API Key(空串 = 清除,回到内置值)。
  *  Key 不走 patchSettings:它不在 Settings 结构里,见 config/secret.rs。 */
-export async function kbSetApiKey(key: string): Promise<void> {
-  await invoke('kb_set_api_key', { key });
+export async function kbSetApiKey(key: string, baseUrl?: string): Promise<void> {
+  await invoke('kb_set_api_key', { key, baseUrl });
 }
 
 // ============ 数据目录 ============
 
 /** 当前使用的数据目录。standard = 系统标准位置;portable = exe 旁的便携目录;custom = NEOSERIAL_DATA_DIR */
 export interface DataDirs {
+  shared?: string | null;
   config: string;
   local: string;
   mode: 'standard' | 'portable' | 'custom';
@@ -382,8 +384,8 @@ export async function dataDirs(): Promise<DataDirs> {
 }
 
 /** 在资源管理器里打开数据目录(cache=true 打开缓存目录)。路径由后端解析,不传路径。 */
-export async function openDataDir(cache: boolean): Promise<void> {
-  await invoke('open_data_dir', { cache });
+export async function openDataDir(cache: boolean | 'shared'): Promise<void> {
+  await invoke('open_data_dir', { cache: cache === true, shared: cache === 'shared' });
 }
 
 /** 输入框手动发送成功后记一条历史;后端去重挪前、按设置的留存上限截尾,变化时广播 send-history-changed。返回最新全量列表。 */
@@ -637,4 +639,22 @@ export async function clearMcpCallLog(): Promise<void> {
 /** 任一窗口清空了调用记录:各窗口的面板据此同步清掉。 */
 export function onMcpCallLogCleared(cb: () => void) {
   return getCurrentWebview().listen('mcp-call-log-cleared', () => cb());
+}
+
+export interface InterfaceStatus {
+  version: string | null;
+  compatible: boolean;
+  release_id: string | null;
+  shared: boolean;
+  notice: string;
+  ports: string[];
+  busy: boolean;
+}
+
+export function interfaceStatus() {
+  return invoke<InterfaceStatus>('interface_status');
+}
+
+export function openNativeInterface(keep: boolean, releaseId?: string) {
+  return invoke<void>('open_native_interface', { keep, releaseId });
 }

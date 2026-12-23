@@ -321,15 +321,37 @@ pub fn release_window_connections(
 /// 内部:断开指定 port 的连接(已解析 port)。供 disconnect command 与窗口关闭
 /// (CloseRequested)复用。取 handle 放锁后再等线程退出(持 connections 锁等 1s
 /// 会阻塞所有其他操作,死锁风险——exit 用 handle.exit 内部锁,与 connections 锁无关)。
-pub fn disconnect_port(state: &AppState, app_handle: &tauri::AppHandle, port: &str) -> Result<(), String> {
-    // 先停该 port 的运行序列,避免 disconnect 后序列线程空转(写 dead channel)
-    // 且 SEQUENCE_RUNNING 残留导致 reconnect 后新序列被拒"已在运行"。
-    let seq_stopped = crate::commands::sequence::sequence_stop_inner(&state.connections, port)
-        .unwrap_or(false);
+pub fn disconnect_port(
+    state: &AppState,
+    app_handle: &tauri::AppHandle,
+    port: &str,
+) -> Result<(), String> {
+    disconnect_checked(state, app_handle, port, None)
+}
 
-    let handle = {
+pub(crate) fn disconnect_checked(
+    state: &AppState,
+    app_handle: &tauri::AppHandle,
+    port: &str,
+    expected: Option<&str>,
+) -> Result<(), String> {
+    let (handle, seq_stopped) = {
         let mut conns = state.connections.lock().map_err(|e| e.to_string())?;
-        conns.remove(port)
+        if let Some(id) = expected {
+            if conns
+                .get(port)
+                .and_then(crate::shared::switch::release_id)
+                .as_deref()
+                != Some(id)
+                || crate::connection::file_send::transferring()
+                || crate::commands::sequence::sequence_get_state(port).0
+                || state.port_loggers.status_for_port(port).active
+            {
+                return Err("连接已变化或正在使用，已保留当前连接".into());
+            }
+        }
+        let stopped = conns.contains_key(port) && crate::commands::sequence::sequence_abort(port);
+        (conns.remove(port), stopped)
     };
     let Some(handle) = handle else {
         // 连接已不在(并发已断/重复 disconnect):无需清理,也无窗口可通知。
@@ -337,11 +359,16 @@ pub fn disconnect_port(state: &AppState, app_handle: &tauri::AppHandle, port: &s
     };
     let window_label = handle.window_label.clone();
     let _ = handle.write_tx.send(WriteCommand::Close);
-    handle.running.store(false, std::sync::atomic::Ordering::SeqCst);
+    handle
+        .running
+        .store(false, std::sync::atomic::Ordering::SeqCst);
     // 持锁(此处已释放 conns,用 handle.exit 的内部锁)等线程退出。
     if let Ok(mut e) = handle.exit.0.lock() {
         if !*e {
-            let _ = handle.exit.1.wait_timeout(e, std::time::Duration::from_secs(1));
+            let _ = handle
+                .exit
+                .1
+                .wait_timeout(e, std::time::Duration::from_secs(1));
         }
     }
     let wl = window_label.read().map(|s| s.clone()).unwrap_or_default();
@@ -349,8 +376,11 @@ pub fn disconnect_port(state: &AppState, app_handle: &tauri::AppHandle, port: &s
     // 序列线程退出时也会 emit sequence-done,但可能延迟(delay sleep)且
     // MCP 起的序列 window_label=mcp-{port},GUI 窗口收不到。
     if seq_stopped {
-        let _ = app_handle.emit_to(&wl, "sequence-done",
-            crate::commands::sequence::SequenceDone { aborted: true });
+        let _ = app_handle.emit_to(
+            &wl,
+            "sequence-done",
+            crate::commands::sequence::SequenceDone { aborted: true },
+        );
     }
     // 定向通知该连接归属的窗口:主动断开完成。spawn_connection 的监控线程也会发一条
     // connected:false,但那是线程退净后发的;这里已同步等过线程退出,
