@@ -212,7 +212,7 @@ fn m07_native_windows() {
                     })
                     .unwrap();
                 }
-                let update_source = "https://updates.example/neoserial/latest-gpui.json";
+                let update_source = "http://updates.example/neoserial/latest-gpui.json";
                 cx.update(|cx| open(Target::About, cx));
                 ws.update(cx, |_, w, cx| {
                     assert!(!s.read(cx).is_section_open("about-update-source"));

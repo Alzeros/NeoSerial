@@ -224,6 +224,8 @@ pub struct ResolvedGpuiUpdate {
     pub signature: String,
     pub sha256: Option<String>,
     pub kind: UpdateAssetKind,
+    /// 该更新是否来自用户显式配置的自定义 `http://` 更新源。
+    pub from_custom_http: bool,
 }
 
 impl ResolvedGpuiUpdate {
@@ -243,6 +245,8 @@ pub struct UpdateChannelConfig {
     pub target_key: String,
     /// 仅在显式隔离联调或本地测试时允许 `http://127.0.0.1` / `http://[::1]`。
     pub allow_loopback_http: bool,
+    /// 用户显式配置的自定义 `http://` 更新清单地址（仅对该地址及其返回的更新包生效）。
+    pub custom_http_source: Option<String>,
     pub timeout: Duration,
 }
 
@@ -263,17 +267,29 @@ impl UpdateChannelConfig {
             pubkey,
             target_key: current_target_key(),
             allow_loopback_http: false,
+            custom_http_source: None,
             timeout: Duration::from_secs(15),
         }
     }
 
     /// 启动时应用已保存的自定义地址。开发联调仍使用显式指定的测试源。
     pub fn use_saved_source(&mut self, settings: &UpdaterSettings) {
-        let source = &settings.applied_source_url;
-        if self.allow_loopback_http || source.is_empty() {
+        if self.allow_loopback_http {
             return;
         }
-        self.endpoints.retain(|endpoint| endpoint != source);
+        self.custom_http_source = None;
+        let source = settings.applied_source_url.trim();
+        if source.is_empty() {
+            return;
+        }
+        let Ok(url) = validate_custom_endpoint_url(source) else {
+            return;
+        };
+        let normalized = url.to_string();
+        if url.scheme() == "http" {
+            self.custom_http_source = Some(normalized.clone());
+        }
+        self.endpoints.retain(|endpoint| endpoint != &normalized);
         if let Some(index) = self
             .endpoints
             .iter()
@@ -282,7 +298,7 @@ impl UpdateChannelConfig {
             let mirror = self.endpoints.remove(index);
             self.endpoints.insert(0, mirror);
         }
-        self.endpoints.insert(0, source.clone());
+        self.endpoints.insert(0, normalized);
     }
 
     /// 供本地回环集成测试或显式隔离联调构造配置。
@@ -292,23 +308,21 @@ impl UpdateChannelConfig {
             pubkey: pubkey.into(),
             target_key: current_target_key(),
             allow_loopback_http: true,
+            custom_http_source: None,
             timeout: Duration::from_secs(10),
         }
     }
 }
 
-/// 自定义源可留空。非空地址与正式通道使用同一套 HTTPS 和产品隔离要求。
+/// 自定义源可留空。非空地址支持 HTTP 或 HTTPS（供内网镜像使用），仍保持产品隔离与验签要求。
 pub fn normalize_custom_source(value: &str) -> Result<String, String> {
     if value.trim().is_empty() {
         return Ok(String::new());
     }
-    validate_endpoint_url(value, false).map(|url| url.to_string())
+    validate_custom_endpoint_url(value).map(|url| url.to_string())
 }
 
-/// 校验更新清单端点 URL，强制隔离 Tauri 的 `/latest.json`。
-pub fn validate_endpoint_url(raw: &str, allow_loopback_http: bool) -> Result<reqwest::Url, String> {
-    let url = reqwest::Url::parse(raw.trim()).map_err(|e| format!("更新地址无效: {e}"))?;
-    validate_transport_url(&url, allow_loopback_http, "更新地址")?;
+fn reject_tauri_manifest(url: &reqwest::Url) -> Result<(), String> {
     let lower_path = url.path().to_ascii_lowercase();
     if lower_path.ends_with("/latest.json") || lower_path == "latest.json" {
         return Err(
@@ -316,12 +330,29 @@ pub fn validate_endpoint_url(raw: &str, allow_loopback_http: bool) -> Result<req
                 .into(),
         );
     }
+    Ok(())
+}
+
+/// 校验用户自定义的更新清单地址（允许 HTTP 或 HTTPS，仍禁止内嵌凭据并隔离 Tauri 的 `/latest.json`）。
+fn validate_custom_endpoint_url(raw: &str) -> Result<reqwest::Url, String> {
+    let url = reqwest::Url::parse(raw.trim()).map_err(|e| format!("更新地址无效: {e}"))?;
+    validate_transport_url(&url, false, true, "更新地址")?;
+    reject_tauri_manifest(&url)?;
+    Ok(url)
+}
+
+/// 校验更新清单端点 URL，强制隔离 Tauri 的 `/latest.json`。
+pub fn validate_endpoint_url(raw: &str, allow_loopback_http: bool) -> Result<reqwest::Url, String> {
+    let url = reqwest::Url::parse(raw.trim()).map_err(|e| format!("更新地址无效: {e}"))?;
+    validate_transport_url(&url, allow_loopback_http, false, "更新地址")?;
+    reject_tauri_manifest(&url)?;
     Ok(url)
 }
 
 fn validate_transport_url(
     url: &reqwest::Url,
     allow_loopback_http: bool,
+    allow_custom_http: bool,
     label: &str,
 ) -> Result<(), String> {
     if !url.username().is_empty() || url.password().is_some() {
@@ -334,7 +365,16 @@ fn validate_transport_url(
             }
             Ok(())
         }
+        "http" if allow_custom_http => {
+            if !url.has_host() {
+                return Err(format!("{label}缺少主机名"));
+            }
+            Ok(())
+        }
         "http" if allow_loopback_http && is_loopback_host(url.host_str()) => Ok(()),
+        other if allow_custom_http => Err(format!(
+            "{label}仅允许 HTTP 或 HTTPS 协议（当前为 {other}）"
+        )),
         other => Err(format!("{label}仅允许 HTTPS 协议（当前为 {other}）")),
     }
 }
@@ -381,6 +421,22 @@ pub fn validate_manifest_and_select_asset(
     target_key: &str,
     allow_loopback_http: bool,
 ) -> Result<Option<ResolvedGpuiUpdate>, String> {
+    validate_manifest_and_select_asset_with_http(
+        manifest,
+        current_version,
+        target_key,
+        allow_loopback_http,
+        false,
+    )
+}
+
+fn validate_manifest_and_select_asset_with_http(
+    manifest: &GpuiUpdateManifest,
+    current_version: &str,
+    target_key: &str,
+    allow_loopback_http: bool,
+    allow_custom_http: bool,
+) -> Result<Option<ResolvedGpuiUpdate>, String> {
     if !manifest.channel.eq_ignore_ascii_case(GPUI_CHANNEL) {
         return Err(format!(
             "更新清单通道不匹配：期望 \"{GPUI_CHANNEL}\"，实际 \"{}\"",
@@ -410,7 +466,12 @@ pub fn validate_manifest_and_select_asset(
 
     let download_url =
         reqwest::Url::parse(asset.url.trim()).map_err(|e| format!("更新包下载地址无效: {e}"))?;
-    validate_transport_url(&download_url, allow_loopback_http, "更新包下载地址")?;
+    validate_transport_url(
+        &download_url,
+        allow_loopback_http,
+        allow_custom_http,
+        "更新包下载地址",
+    )?;
 
     let derived_name = asset
         .filename
@@ -457,6 +518,7 @@ pub fn validate_manifest_and_select_asset(
             .as_deref()
             .map(|s| s.trim().to_ascii_lowercase()),
         kind: asset.kind,
+        from_custom_http: allow_custom_http,
     }))
 }
 
@@ -806,12 +868,16 @@ pub struct AppliedPortableUpdate {
     pub backup_exe: PathBuf,
 }
 
-fn build_http_client(timeout: Duration, allow_loopback: bool) -> Result<reqwest::Client, String> {
+fn build_http_client(
+    timeout: Duration,
+    allow_loopback: bool,
+    allow_custom_http: bool,
+) -> Result<reqwest::Client, String> {
     #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let mut builder = reqwest::Client::builder()
         .timeout(timeout)
-        .https_only(!allow_loopback)
+        .https_only(!allow_loopback && !allow_custom_http)
         .user_agent(format!("NeoSerial-GPUI/{}", env!("CARGO_PKG_VERSION")));
     if allow_loopback {
         builder = builder.no_proxy();
@@ -829,16 +895,39 @@ pub async fn check_gpui_update(
     if config.endpoints.is_empty() {
         return Err("未配置 GPUI 更新检查地址".into());
     }
-    let client = build_http_client(config.timeout, config.allow_loopback_http)?;
+    let mut https_client: Option<reqwest::Client> = None;
+    let mut http_client: Option<reqwest::Client> = None;
     let mut last_error = String::new();
     let mut manifest_not_found = false;
     for endpoint in &config.endpoints {
-        let url = match validate_endpoint_url(endpoint, config.allow_loopback_http) {
+        let is_custom_http = !config.allow_loopback_http
+            && config.custom_http_source.as_deref() == Some(endpoint.as_str());
+        let url = match if is_custom_http {
+            validate_custom_endpoint_url(endpoint)
+        } else {
+            validate_endpoint_url(endpoint, config.allow_loopback_http)
+        } {
             Ok(u) => u,
             Err(err) => {
                 last_error = err;
                 continue;
             }
+        };
+        let use_custom_http = is_custom_http && url.scheme() == "http";
+        let client = if config.allow_loopback_http || use_custom_http {
+            if http_client.is_none() {
+                http_client = Some(build_http_client(
+                    config.timeout,
+                    config.allow_loopback_http,
+                    use_custom_http,
+                )?);
+            }
+            http_client.as_ref().unwrap()
+        } else {
+            if https_client.is_none() {
+                https_client = Some(build_http_client(config.timeout, false, false)?);
+            }
+            https_client.as_ref().unwrap()
         };
         let origin = url.origin().ascii_serialization();
         let response = match client.get(url).send().await {
@@ -874,11 +963,12 @@ pub async fn check_gpui_update(
                 continue;
             }
         };
-        match validate_manifest_and_select_asset(
+        match validate_manifest_and_select_asset_with_http(
             &manifest,
             current_version,
             &config.target_key,
             config.allow_loopback_http,
+            use_custom_http,
         ) {
             Ok(update) => return Ok(update),
             Err(err) => last_error = err,
@@ -913,8 +1003,16 @@ where
     }
     // 下载前先验证公钥格式，避免白下载大文件。
     MinisignPublicKey::parse(&config.pubkey)?;
+    let allow_custom_http = !config.allow_loopback_http
+        && update.from_custom_http
+        && config.custom_http_source.is_some();
     let url = reqwest::Url::parse(&update.url).map_err(|e| format!("更新下载地址无效: {e}"))?;
-    validate_transport_url(&url, config.allow_loopback_http, "更新包下载地址")?;
+    validate_transport_url(
+        &url,
+        config.allow_loopback_http,
+        allow_custom_http,
+        "更新包下载地址",
+    )?;
     let safe_name = validate_asset_filename(&update.filename)?;
 
     fs::create_dir_all(staging_dir).map_err(|e| format!("创建更新暂存目录失败: {e}"))?;
@@ -925,6 +1023,7 @@ where
     let client = build_http_client(
         config.timeout.max(Duration::from_secs(60)),
         config.allow_loopback_http,
+        allow_custom_http && url.scheme() == "http",
     )?;
     let mut response = client
         .get(url)
@@ -1309,6 +1408,25 @@ mod tests {
         .is_ok());
         assert!(validate_endpoint_url("http://example.com/latest-gpui.json", false).is_err());
         assert!(validate_endpoint_url("http://127.0.0.1:8080/latest-gpui.json", true).is_ok());
+        assert_eq!(normalize_custom_source("  ").unwrap(), "");
+        assert_eq!(
+            normalize_custom_source(" http://192.168.1.10:8080/neoserial/latest-gpui.json ")
+                .unwrap(),
+            "http://192.168.1.10:8080/neoserial/latest-gpui.json"
+        );
+        assert_eq!(
+            normalize_custom_source("https://updates.example/latest-gpui.json").unwrap(),
+            "https://updates.example/latest-gpui.json"
+        );
+        for bad in [
+            "http://",
+            "ftp://updates.example/latest-gpui.json",
+            "http://user:password@updates.example/latest-gpui.json",
+            "http://updates.example/latest.json",
+            "https://updates.example/latest.json",
+        ] {
+            assert!(normalize_custom_source(bad).is_err(), "{bad}");
+        }
 
         let mut platforms = BTreeMap::new();
         platforms.insert(
@@ -1669,6 +1787,194 @@ mod tests {
             .exists());
 
         server.abort();
+        let _ = fs::remove_dir_all(&staging);
+    }
+
+    #[tokio::test]
+    async fn custom_http_source_verifies_signature_and_keeps_fallback_https_only() {
+        use axum::http::StatusCode;
+        use axum::routing::get;
+        use axum::Router;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let payload = b"MZ-GPUI-INTRANET-SETUP-0.4.1".to_vec();
+        let payload_sha = sha256_hex(&payload);
+        let (pubkey, signature) = make_test_keypair_and_minisign(
+            [0x21, 0x32, 0x43, 0x54, 0x65, 0x76, 0x87, 0x98],
+            &payload,
+            true,
+            "timestamp:1760000002\tfile:NeoSerial-GPUI_0.4.1_x64-setup.exe",
+        );
+
+        let manifest_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let manifest_port = manifest_listener.local_addr().unwrap().port();
+        // 单独起第二个端口模拟内网“清单与安装包分机托管”。
+        let asset_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let asset_port = asset_listener.local_addr().unwrap().port();
+
+        let good_manifest = json!({
+            "channel": "gpui",
+            "product": "neoserial-gpui",
+            "version": "0.4.1",
+            "notes": "intranet mirror",
+            "platforms": {
+                "windows-x86_64-nsis": {
+                    "url": format!("http://127.0.0.1:{asset_port}/files/NeoSerial-GPUI_0.4.1_x64-setup.exe"),
+                    "signature": signature,
+                    "sha256": payload_sha,
+                    "kind": "installer"
+                }
+            }
+        });
+        let tampered_manifest = json!({
+            "channel": "gpui",
+            "product": "neoserial-gpui",
+            "version": "0.4.2",
+            "platforms": {
+                "windows-x86_64-nsis": {
+                    "url": format!("http://127.0.0.1:{asset_port}/files/NeoSerial-GPUI_0.4.2_x64-setup.exe"),
+                    "signature": signature,
+                    "kind": "installer"
+                }
+            }
+        });
+        let fallback_hits = Arc::new(AtomicUsize::new(0));
+        let fallback_hits_srv = Arc::clone(&fallback_hits);
+        let manifest_app = Router::new()
+            .route(
+                "/latest-gpui.json",
+                get(move || {
+                    let body = good_manifest.to_string();
+                    async move { body }
+                }),
+            )
+            .route(
+                "/tampered-gpui.json",
+                get(move || {
+                    let body = tampered_manifest.to_string();
+                    async move { body }
+                }),
+            )
+            .route(
+                "/missing-gpui.json",
+                get(|| async { StatusCode::NOT_FOUND }),
+            )
+            .route(
+                "/untrusted-fallback-gpui.json",
+                get(move || {
+                    fallback_hits_srv.fetch_add(1, Ordering::SeqCst);
+                    async { StatusCode::OK }
+                }),
+            );
+        let payload_good = payload.clone();
+        let mut payload_bad = payload.clone();
+        payload_bad[0] ^= 0x55;
+        let asset_app = Router::new()
+            .route(
+                "/files/NeoSerial-GPUI_0.4.1_x64-setup.exe",
+                get(move || {
+                    let bytes = payload_good.clone();
+                    async move { bytes }
+                }),
+            )
+            .route(
+                "/files/NeoSerial-GPUI_0.4.2_x64-setup.exe",
+                get(move || {
+                    let bytes = payload_bad.clone();
+                    async move { bytes }
+                }),
+            );
+        let manifest_srv = tokio::spawn(async move {
+            let _ = axum::serve(manifest_listener, manifest_app).await;
+        });
+        let asset_srv = tokio::spawn(async move {
+            let _ = axum::serve(asset_listener, asset_app).await;
+        });
+
+        let staging = std::env::temp_dir().join(format!(
+            "neoserial-updater-custom-http-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+
+        // 1. 正式通道（allow_loopback_http=false）配置自定义 HTTP 源可拉取、下载并验签
+        let custom_url = format!("http://127.0.0.1:{manifest_port}/latest-gpui.json");
+        let mut cfg = UpdateChannelConfig::default_gpui();
+        assert!(!cfg.allow_loopback_http);
+        cfg.pubkey = pubkey.clone();
+        cfg.target_key = "windows-x86_64-nsis".into();
+        let settings = UpdaterSettings {
+            applied_source_url: custom_url.clone(),
+            ..Default::default()
+        };
+        cfg.use_saved_source(&settings);
+        assert_eq!(cfg.custom_http_source.as_deref(), Some(custom_url.as_str()));
+        assert_eq!(cfg.endpoints[0], custom_url);
+
+        let update = check_gpui_update(&cfg, "0.4.0")
+            .await
+            .unwrap()
+            .expect("自定义 HTTP 源应检测到 0.4.1");
+        assert!(update.from_custom_http);
+        let verified = download_and_verify_update(&cfg, &update, &staging, |_| {})
+            .await
+            .unwrap();
+        assert_eq!(fs::read(&verified.path).unwrap(), payload);
+
+        // 2. 非自定义源（例如手动传入或回退源）绝不允许使用 HTTP，也不会发起请求
+        let mut fallback_cfg = UpdateChannelConfig::default_gpui();
+        fallback_cfg.pubkey = pubkey.clone();
+        fallback_cfg.target_key = "windows-x86_64-nsis".into();
+        let missing_custom = format!("http://127.0.0.1:{manifest_port}/missing-gpui.json");
+        fallback_cfg.use_saved_source(&UpdaterSettings {
+            applied_source_url: missing_custom,
+            ..Default::default()
+        });
+        fallback_cfg.endpoints.truncate(1);
+        fallback_cfg.endpoints.push(format!(
+            "http://127.0.0.1:{manifest_port}/untrusted-fallback-gpui.json"
+        ));
+        let err = check_gpui_update(&fallback_cfg, "0.4.0").await.unwrap_err();
+        assert!(err.contains("仅允许 HTTPS"), "实际错误: {err}");
+        assert_eq!(fallback_hits.load(Ordering::SeqCst), 0);
+
+        // 3. 非自定义来源的更新对象即使指向 HTTP，也不能借用 custom_http_source 下载
+        let mut forged = update.clone();
+        forged.from_custom_http = false;
+        let err = download_and_verify_update(&cfg, &forged, &staging, |_| {})
+            .await
+            .unwrap_err();
+        assert!(err.contains("仅允许 HTTPS"), "实际错误: {err}");
+
+        // 4. 自定义 HTTP 源下篡改包体仍被 Minisign 签名校验拒绝
+        let tampered_url = format!("http://127.0.0.1:{manifest_port}/tampered-gpui.json");
+        let mut tampered_cfg = UpdateChannelConfig::default_gpui();
+        tampered_cfg.pubkey = pubkey;
+        tampered_cfg.target_key = "windows-x86_64-nsis".into();
+        tampered_cfg.use_saved_source(&UpdaterSettings {
+            applied_source_url: tampered_url,
+            ..Default::default()
+        });
+        let tampered_update = check_gpui_update(&tampered_cfg, "0.4.0")
+            .await
+            .unwrap()
+            .unwrap();
+        let err = download_and_verify_update(&tampered_cfg, &tampered_update, &staging, |_| {})
+            .await
+            .unwrap_err();
+        assert!(err.contains("签名校验失败"), "实际错误: {err}");
+        assert!(!staging.join("NeoSerial-GPUI_0.4.2_x64-setup.exe").exists());
+        assert!(!staging
+            .join("NeoSerial-GPUI_0.4.2_x64-setup.exe.part")
+            .exists());
+
+        // 5. 清空自定义源后恢复纯 HTTPS
+        cfg.use_saved_source(&UpdaterSettings::default());
+        assert!(cfg.custom_http_source.is_none());
+
+        manifest_srv.abort();
+        asset_srv.abort();
         let _ = fs::remove_dir_all(&staging);
     }
 }

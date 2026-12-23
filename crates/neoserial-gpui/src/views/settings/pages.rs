@@ -478,7 +478,7 @@ impl SettingsDialog {
                                 .mt(px(4.))
                                 .text_size(px(11.))
                                 .text_color(p.muted_foreground)
-                                .child("留空使用默认源。保存后完全退出并重启生效。"),
+                                .child("支持 HTTP/HTTPS（仍校验签名），留空使用默认源。保存后完全退出并重启生效。"),
                         )
                 })
                 .when_some(pref_error, |el, err| {

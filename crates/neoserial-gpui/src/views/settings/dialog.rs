@@ -46,7 +46,7 @@ const TEXTS: &[(&str, &str)] = &[
     ("/ui/log_font_cjk", "default 或字体名称"),
     ("/ui/qc_font_family", "default 或字体名称"),
     ("/command_index/base_url", "例 http://127.0.0.1:8200"),
-    ("/updater/source_url", "https://…/latest-gpui.json"),
+    ("/updater/source_url", "http(s)://…/latest-gpui.json"),
     (
         "/ui/sms_default_smsc",
         "留空使用模组设置，例如 +8613800210500",

@@ -1003,7 +1003,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("neo-update-source-{}", std::process::id()));
         let path = dir.join("settings.json");
         let base = Settings::default_settings();
-        let source = "https://updates.example/neoserial/latest-gpui.json";
+        let source = "http://updates.example/neoserial/latest-gpui.json";
         let saved = base
             .apply_patch(&serde_json::json!({ "updater": {
                 "source_url": format!(" {source} "),
@@ -1033,9 +1033,11 @@ mod tests {
         assert_eq!(running.endpoints[1], defaults.endpoints[1]);
         assert_eq!(running.endpoints[2], defaults.endpoints[0]);
         assert_eq!(running.pubkey, defaults.pubkey);
+        assert_eq!(running.custom_http_source.as_deref(), Some(source));
         let mut isolated = UpdateChannelConfig::for_local_test("http://127.0.0.1/feed", "test");
         isolated.use_saved_source(&active.updater);
         assert_eq!(isolated.endpoints, ["http://127.0.0.1/feed"]);
+        assert!(isolated.custom_http_source.is_none());
 
         let mut stale = base;
         stale.merge_backend_owned(&active);
@@ -1057,6 +1059,7 @@ mod tests {
         let mut running = defaults.clone();
         running.use_saved_source(&restored.updater);
         assert_eq!(running.endpoints, defaults.endpoints);
+        assert!(running.custom_http_source.is_none());
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1064,9 +1067,20 @@ mod tests {
     fn custom_update_source_rejects_invalid_and_classic_addresses() {
         let base = Settings::default_settings();
         for source in [
-            "latest-gpui.json",
             "http://updates.example/latest-gpui.json",
+            "https://updates.example/latest-gpui.json",
+        ] {
+            let next = base
+                .apply_patch(&serde_json::json!({ "updater": { "source_url": source } }))
+                .unwrap();
+            assert_eq!(next.updater.source_url, source);
+        }
+        for source in [
+            "latest-gpui.json",
+            "ftp://updates.example/latest-gpui.json",
+            "http://user:password@updates.example/latest-gpui.json",
             "https://user:password@updates.example/latest-gpui.json",
+            "http://updates.example/latest.json",
             "https://updates.example/latest.json",
         ] {
             assert!(base
