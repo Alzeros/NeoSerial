@@ -1,0 +1,23 @@
+{
+  "channel": "gpui",
+  "product": "neoserial-gpui",
+  "version": "0.4.0",
+  "notes": "NeoSerial 0.4.0 同时推出 Tauri 经典版与 GPUI 原生版。两版可并存安装、共享常用数据，并在切换时自动交接 MCP。GPUI 无需 WebView2，支持自定义更新地址。",
+  "pub_date": "2026-12-23T09:15:40.851961200+00:00",
+  "platforms": {
+    "windows-x86_64": {
+      "url": "https://github.com/Alzeros/NeoSerial/releases/download/v0.4.0/NeoSerial-GPUI_0.4.0_x64-portable.exe",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSZlAvTFVodEp3Q0ZuWlhTSWhhTmx5V21ScGw1ZVZhdzE5MStSWVBrcDd2M2lwWXBadm1vMGhoaEZ6VTYydHdvbUl2cG15cXB3VEhyb0pFN0ZGSHczeVVuck5kU2ZvL0FvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MDE3MzIwCWZpbGU6TmVvU2VyaWFsLUdQVUlfMC40LjBfeDY0LXBvcnRhYmxlLmV4ZQppZ2pLUFJSRDNBa1FPRmkxN2w5MjNCOXEzRmZXMkVOR2plWHdnaXZhV1pOZXVOMEZxK1Y0M2FDakFwemdZczY0QmlQbmdxcHQ0WkhuTi83N2lQcWNEZz09Cg==",
+      "sha256": "7442c2a543379adc48d89475419e889c7da1eaf2e73ba2631a0328e5121cf28e",
+      "filename": "NeoSerial-GPUI_0.4.0_x64-portable.exe",
+      "kind": "portable_exe"
+    },
+    "windows-x86_64-nsis": {
+      "url": "https://github.com/Alzeros/NeoSerial/releases/download/v0.4.0/NeoSerial-GPUI_0.4.0_x64-setup.exe",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSZlAvTFVodEp3Q0FDRU1PR3AwM0VaNllqc3hyUGlCZnpZTzJSSzlkTS9UeVRZd2NHejdkUG5kQnpvZ0QxckRwSXpOYlRXVHhTRkJ1Y2c1bDRkUjBhcUxYVVJ6MERwcVFvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MDE3MzIwCWZpbGU6TmVvU2VyaWFsLUdQVUlfMC40LjBfeDY0LXNldHVwLmV4ZQpOa2c4d0R2c3VLRHIvTnMvaDdtWCt2cW90emRJM2lvSjl5cVRrUEhmR0I0TGtvazhIL0MrZ2R4YjhtbTM0T0Mybkg0bFhmZHJiVlFERHE1OHd4U3BDdz09Cg==",
+      "sha256": "963f74f00ddf856896f1afa241b67faffb1c9db8bedbea8efaf12e1b1bf691d7",
+      "filename": "NeoSerial-GPUI_0.4.0_x64-setup.exe",
+      "kind": "installer"
+    }
+  }
+}
