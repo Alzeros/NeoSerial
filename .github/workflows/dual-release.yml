@@ -14,7 +14,7 @@ on:
         type: string
         required: true
       notes:
-        description: "本次更新说明"
+        description: "应用内更新说明（未提供版本正文时也用于 GitHub Release）"
         required: true
         type: string
       publish:
@@ -202,9 +202,17 @@ jobs:
           fi
           python -B scripts/release/assets.py stage
           python -B scripts/release/versions.py check-tags
-          printf '%s\n\nGPUI %s\n' "$RELEASE_NOTES" "$GPUI_SHA" > notes.md
+          release_body="scripts/release/notes/$RELEASE_TAG.md"
+          if [[ -f "$release_body" ]]; then
+            cp -- "$release_body" notes.md
+          else
+            printf '%s\n' "$RELEASE_NOTES" > notes.md
+          fi
+          printf '\nGPUI %s\n' "$GPUI_SHA" >> notes.md
           if [[ "$MODE" == both ]]; then printf 'Tauri %s\n' "$GITHUB_SHA" >> notes.md; fi
-          printf '\n## GPUI 下载\n\n- 安装版 `NeoSerial-GPUI_%s_x64-setup.exe`\n- 免安装版 `NeoSerial-GPUI_%s_x64-portable.exe`\n' "$VERSION" "$VERSION" >> notes.md
+          if [[ ! -f "$release_body" ]]; then
+            printf '\n## GPUI 下载\n\n- 安装版 `NeoSerial-GPUI_%s_x64-setup.exe`\n- 免安装版 `NeoSerial-GPUI_%s_x64-portable.exe`\n' "$VERSION" "$VERSION" >> notes.md
+          fi
           printf 'Tag `%s`\n\n' "$RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
           (cd dist-release && sha256sum *) >> "$GITHUB_STEP_SUMMARY"
       - name: Publish one complete release
