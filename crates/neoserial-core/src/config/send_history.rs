@@ -14,6 +14,10 @@ pub struct SendHistory {
 }
 
 impl SendHistory {
+    pub(crate) fn from_items(items: Vec<String>) -> Self {
+        Self { items }
+    }
+
     /// 文件不存在 → 空;损坏 → 改名 .bad + 空。
     pub fn load_from(path: &Path) -> Self {
         let text = match fs::read_to_string(path) {

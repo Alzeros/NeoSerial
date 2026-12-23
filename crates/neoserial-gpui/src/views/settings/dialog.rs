@@ -177,6 +177,9 @@ pub(super) struct SettingsDialog {
     pub(super) scope: McpScope,
     pub(super) status: Option<Result<String, String>>,
     pub(super) confirm: Option<&'static str>,
+    pub(super) other_interface: neoserial_core::shared::switch::SwitchInfo,
+    pub(super) switch_message: String,
+    pub(super) switch_ports: Vec<String>,
     pub(super) exit_armed: bool,
     pub(super) history_cleared: bool,
     pub(super) copied_key: Option<&'static str>,
@@ -520,6 +523,7 @@ impl SettingsDialog {
             |s, hub, event: &HubNotification, w, cx| match event {
                 HubNotification::Global(GlobalEvent::SettingsChanged) if !s.saving => {
                     s.draft.rebase(&hub.read(cx).settings, None);
+                    s.credentials = command_index::kb_credential_status(&hub.read(cx).core);
                     s.sync_fields(w, cx);
                     s.preview(cx);
                 }
@@ -534,6 +538,9 @@ impl SettingsDialog {
             weak.upgrade().is_none_or(|s| !s.read(cx).saving)
         });
         let mut result = Self {
+            other_interface: hub.read(cx).core.switch_info(),
+            switch_message: String::new(),
+            switch_ports: Vec::new(),
             hub,
             target,
             ext_list: false,
@@ -790,6 +797,11 @@ impl SettingsDialog {
     }
 
     pub(super) fn navigate(&mut self, target: Target, w: &mut Window, cx: &mut Context<Self>) {
+        if target == Target::About {
+            self.other_interface = self.hub.read(cx).core.switch_info();
+            self.switch_ports.clear();
+            self.switch_message.clear();
+        }
         let prev_group = self.target.group();
         let prev_ext_list = self.ext_list;
         let prev_target = self.target;

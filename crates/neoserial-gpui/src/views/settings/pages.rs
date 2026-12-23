@@ -420,6 +420,210 @@ impl SettingsDialog {
         )
     }
 
+    fn switch_interface(&mut self, release: bool, cx: &mut Context<Self>) {
+        let core = self.hub.read(cx).core.clone();
+        let release_id = if release {
+            self.other_interface.release_id.clone()
+        } else {
+            None
+        };
+        self.other_interface = core.switch_info();
+        let info = &self.other_interface;
+        self.switch_message = if !info.compatible {
+            cx.open_url("https://github.com/Alzeros/NeoSerial/releases");
+            "请选择 NeoSerial 的 x64 安装包，安装后点击「重新检测」。".into()
+        } else if self.saving || self.dirty() {
+            "请先保存或取消设置修改。".into()
+        } else if info.busy {
+            "正在连接、发送文件或执行序列，请完成后再切换。".into()
+        } else if !info.ports.is_empty() && self.switch_ports != info.ports {
+            self.switch_ports = info.ports.clone();
+            if info.release_id.is_some() {
+                format!(
+                    "{} 正在使用。断开后需要在经典版手动连接。",
+                    info.ports.join("、")
+                )
+            } else {
+                format!(
+                    "如需在经典版使用 {}，请先在原生版断开。也可保留连接并打开经典版。",
+                    info.ports.join("、")
+                )
+            }
+        } else if let Err(e) = self.hub.update(cx, |hub, _| hub.scripts.flush(&core)) {
+            e
+        } else {
+            let keep = !release && !self.switch_ports.is_empty();
+            self.switch_ports.clear();
+            self.busy = true;
+            let runtime = core.runtime.clone();
+            cx.spawn(async move |this, cx| {
+                let result = runtime
+                    .spawn_blocking(move || {
+                        neoserial_core::services::connection::switch_to_classic(
+                            &core, keep, release_id,
+                        )
+                    })
+                    .await
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| r);
+                let _ = this.update(cx, |s, cx| {
+                    s.busy = false;
+                    s.switch_message = match result {
+                        Ok(()) if release => {
+                            "已请求打开经典版并释放串口，请在经典版中连接。".into()
+                        }
+                        Ok(()) => "已请求打开经典版。当前连接和 MCP 服务保持不变。".into(),
+                        Err(e) => e,
+                    };
+                    cx.notify();
+                });
+            })
+            .detach();
+            "正在切换…".into()
+        };
+        cx.notify();
+    }
+
+    fn interface_card(&self, p: &crate::theme::NeoPalette, cx: &Context<Self>) -> Div {
+        let info = &self.other_interface;
+        let detail = match &info.version {
+            Some(v) if info.compatible => format!(
+                "经典版 Tauri {v} 已安装。{}",
+                if info.shared {
+                    "两版共用快捷指令、模板、历史和串口偏好。"
+                } else {
+                    ""
+                }
+            ),
+            Some(v) => format!("已检测到经典版 {v}，请升级到 0.4.0 或更高版本以共享数据。"),
+            None => "未检测到经典版。安装后可随时切回原生版。".into(),
+        };
+        let confirming = !self.switch_ports.is_empty();
+        div()
+            .w_full()
+            .max_w(px(360.))
+            .mx_auto()
+            .mt(px(16.))
+            .p(px(16.))
+            .rounded(px(8.))
+            .border_1()
+            .border_color(p.border)
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("界面版本 · 原生版 GPUI"),
+                    )
+                    .child(
+                        div()
+                            .id("refresh-interface")
+                            .text_size(px(12.))
+                            .text_color(p.primary)
+                            .cursor(CursorStyle::PointingHand)
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|s, _, _, cx| {
+                                    s.other_interface = s.hub.read(cx).core.switch_info();
+                                    s.switch_ports.clear();
+                                    s.switch_message.clear();
+                                    cx.notify();
+                                }),
+                            )
+                            .child("重新检测"),
+                    ),
+            )
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .line_height(px(18.))
+                    .text_color(p.muted_foreground)
+                    .child(detail),
+            )
+            .when(!info.notice.is_empty(), |el| {
+                el.child(
+                    div()
+                        .text_size(px(12.))
+                        .line_height(px(18.))
+                        .child(info.notice.clone()),
+                )
+            })
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(btn_secondary(
+                        "switch-interface",
+                        if confirming {
+                            "保留连接并打开"
+                        } else if info.compatible {
+                            "切换至经典版"
+                        } else {
+                            "获取经典版"
+                        },
+                        None,
+                        None,
+                        self.busy,
+                        30.,
+                        12.,
+                        13.,
+                        false,
+                        p,
+                        cx.listener(|s, _, _, cx| s.switch_interface(false, cx)),
+                    ))
+                    .when(confirming && info.release_id.is_some(), |el| {
+                        el.child(btn_secondary(
+                            "disconnect-switch",
+                            "断开并切换",
+                            None,
+                            None,
+                            self.busy,
+                            30.,
+                            10.,
+                            13.,
+                            true,
+                            p,
+                            cx.listener(|s, _, _, cx| s.switch_interface(true, cx)),
+                        ))
+                    })
+                    .when(confirming, |el| {
+                        el.child(btn_secondary(
+                            "cancel-switch",
+                            "取消",
+                            None,
+                            None,
+                            false,
+                            30.,
+                            12.,
+                            13.,
+                            false,
+                            p,
+                            cx.listener(|s, _, _, cx| {
+                                s.switch_ports.clear();
+                                s.switch_message.clear();
+                                cx.notify();
+                            }),
+                        ))
+                    }),
+            )
+            .when(!self.switch_message.is_empty(), |el| {
+                el.child(
+                    div()
+                        .text_size(px(12.))
+                        .line_height(px(18.))
+                        .child(self.switch_message.clone()),
+                )
+            })
+    }
+
     pub(super) fn about(&self, cx: &Context<Self>) -> Div {
         let p = NeoThemeState::global(cx).palette.clone();
         let diag_dir = self.hub.read(cx).diagnostics.panics_dir().to_path_buf();
@@ -573,6 +777,7 @@ impl SettingsDialog {
                             .child(neo_icon("icons/github.svg", 13.0, muted))
                             .child("GitHub 源码"),
                     )
+                    .child(self.interface_card(&p, cx))
                     .child(self.updater_card(&p, cx)),
             )
             .child(diag_card)
@@ -876,9 +1081,13 @@ impl SettingsDialog {
                     false,
                     &p,
                     cx.listener(move |s, _, _, cx| {
-                        s.status = config::open_data_dir(&s.hub.read(cx).core, cache)
-                            .err()
-                            .map(Err);
+                        s.status = config::open_data_dir(
+                            &s.hub.read(cx).core,
+                            cache,
+                            id == "open-shared-dir",
+                        )
+                        .err()
+                        .map(Err);
                         cx.notify();
                     }),
                 ))
@@ -889,6 +1098,9 @@ impl SettingsDialog {
             .flex_col()
             .gap(px(6.))
             .child(dir_row("open-cfg-dir", "配置", dirs.config, false))
+            .when_some(dirs.shared, |el, root| {
+                el.child(dir_row("open-shared-dir", "共享", root, false))
+            })
             .child(dir_row("open-cache-dir", "缓存", dirs.local, true))
             .into_any_element();
 
@@ -979,7 +1191,7 @@ impl SettingsDialog {
                             "dirs",
                             true,
                             "数据目录",
-                            "位置在启动前定,应用内改不了。\n要换位置:设环境变量 NEOSERIAL_DATA_DIR 指到目标目录,或在 exe 同目录放一个空文件 neoserial.portable(数据落到 exe 旁的 data 里)。\n两者都只在启动时生效,已有数据不会自动搬。",
+                            "共享目录中的 backup 保存首次迁移备份，conflicts 保存冲突副本。\nGPUI 正式版用 NEOSERIAL_GPUI_DATA 指定私有目录，或在程序旁创建 neoserial-gpui.portable。自定义目录需另设 NEOSERIAL_SHARED_DIR 才启用共享。",
                             &p,
                             cx,
                         )),

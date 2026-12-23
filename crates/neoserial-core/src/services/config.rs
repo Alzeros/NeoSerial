@@ -16,6 +16,7 @@ pub fn get_settings(core: &AppCore) -> Result<Settings, String> {
 /// 当前使用的数据目录快照（供设置页展示）。
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct DataDirs {
+    pub shared: Option<String>,
     pub config: String,
     pub local: String,
     pub mode: DirMode,
@@ -23,6 +24,10 @@ pub struct DataDirs {
 
 pub fn data_dirs(core: &AppCore) -> DataDirs {
     DataDirs {
+        shared: core
+            .shared
+            .as_ref()
+            .map(|s| s.root.to_string_lossy().into_owned()),
         config: core.paths.config_dir.to_string_lossy().to_string(),
         local: core.paths.local_dir.to_string_lossy().to_string(),
         mode: core.paths.mode,
@@ -30,8 +35,10 @@ pub fn data_dirs(core: &AppCore) -> DataDirs {
 }
 
 /// 在系统资源管理器中打开配置或缓存目录。
-pub fn open_data_dir(core: &AppCore, cache: bool) -> Result<(), String> {
-    let dir = if cache {
+pub fn open_data_dir(core: &AppCore, cache: bool, shared: bool) -> Result<(), String> {
+    let dir = if shared {
+        &core.shared.as_ref().ok_or("当前为独立配置")?.root
+    } else if cache {
         &core.paths.local_dir
     } else {
         &core.paths.config_dir
@@ -72,9 +79,7 @@ pub async fn save_settings(core: Arc<AppCore>, settings: Settings) -> Result<(),
 pub(crate) fn save_settings_impl(core: &AppCore, mut settings: Settings) -> Result<bool, String> {
     let mut s = core.settings.lock().map_err(|e| e.to_string())?;
     settings.merge_backend_owned(&s);
-    settings
-        .save_to(&core.paths.settings_file())
-        .map_err(|e| e.to_string())?;
+    save_preferences(core, &s, &mut settings)?;
     let bg = settings.ui.background_mode;
     *s = settings;
     Ok(bg)
@@ -100,9 +105,8 @@ pub async fn patch_settings(
 
 pub fn patch_settings_impl(core: &AppCore, patch: &serde_json::Value) -> Result<Settings, String> {
     let mut s = core.settings.lock().map_err(|e| e.to_string())?;
-    let next = s.apply_patch(patch)?;
-    next.save_to(&core.paths.settings_file())
-        .map_err(|e| e.to_string())?;
+    let mut next = s.apply_patch(patch)?;
+    save_preferences(core, &s, &mut next)?;
     *s = next.clone();
     Ok(next)
 }
@@ -132,7 +136,7 @@ pub async fn commit_dialog(
     let worker = core.clone();
     tokio::task::spawn_blocking(move || -> Result<(), String> {
         let mut current = worker.settings.lock().map_err(|e| e.to_string())?;
-        let next = current.apply_patch(&patch)?;
+        let mut next = current.apply_patch(&patch)?;
         if next.mcp.port < 1024 && patch["mcp"].get("port").is_some() {
             return Err("MCP 端口须为 1024–65535 的整数".into());
         }
@@ -151,6 +155,15 @@ pub async fn commit_dialog(
             if !valid {
                 return Err("请填写不含凭据或查询参数的 HTTP/HTTPS 知识库地址".into());
             }
+        }
+        if let Some(db) = &worker.shared {
+            db.commit(&current, &mut next, key.as_deref(), |s| {
+                s.save_to(&worker.paths.settings_file())
+            })?;
+            *current = next;
+            drop(current);
+            super::command_index::enforce_history_limit(&worker);
+            return Ok(());
         }
         let path = worker.paths.credential_file();
         let mut original = None;
@@ -195,9 +208,17 @@ pub async fn save_commands(core: Arc<AppCore>, groups: Vec<CommandGroup>) -> Res
 
 fn save_commands_impl(core: &AppCore, groups: Vec<CommandGroup>) -> Result<(), String> {
     let mut settings = core.settings.lock().map_err(|e| e.to_string())?;
-    settings.command_groups = groups;
-    settings
-        .save_to(&core.paths.settings_file())
-        .map_err(|e| e.to_string())?;
+    let mut next = settings.clone();
+    next.command_groups = groups;
+    save_preferences(core, &settings, &mut next)?;
+    *settings = next;
     Ok(())
+}
+
+fn save_preferences(core: &AppCore, current: &Settings, next: &mut Settings) -> Result<(), String> {
+    let save = |s: &Settings| s.save_to(&core.paths.settings_file());
+    if let Some(db) = &core.shared {
+        return db.commit(current, next, None, save);
+    }
+    save(next).map_err(|e| e.to_string())
 }

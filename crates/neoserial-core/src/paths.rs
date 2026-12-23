@@ -36,6 +36,8 @@ pub struct StoragePaths {
     /// - GPUI 发布版位于自己的数据根，Tauri 兼容路径固定在 `%APPDATA%\neoserial`。
     /// - 开发隔离态或测试态设为 `None`（彻底禁止触碰正式注册表）或显式临时路径
     pub mcp_registry: Option<PathBuf>,
+    /// 仅由正式 GPUI 宿主启用，共享数据与私有目录分别解析。
+    pub share_user_data: bool,
 }
 
 impl StoragePaths {
@@ -75,6 +77,7 @@ impl StoragePaths {
                 local_dir: root.join("cache"),
                 mode: DirMode::Custom,
                 mcp_registry,
+                share_user_data: false,
             };
         }
         if let Some(dir) = exe_dir {
@@ -85,6 +88,7 @@ impl StoragePaths {
                     local_dir: root.join("cache"),
                     mode: DirMode::Portable,
                     mcp_registry,
+                    share_user_data: false,
                 };
             }
         }
@@ -98,6 +102,7 @@ impl StoragePaths {
             local_dir,
             mode: DirMode::Standard,
             mcp_registry,
+            share_user_data: false,
         }
     }
 
@@ -110,6 +115,7 @@ impl StoragePaths {
             config_dir: root,
             mode: DirMode::Custom,
             mcp_registry: None,
+            share_user_data: false,
         }
     }
 

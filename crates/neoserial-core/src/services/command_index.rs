@@ -199,7 +199,12 @@ fn resolve_credentials(core: &AppCore, base_url: &str, api_key: &str) -> (String
         base_url.trim().to_string()
     };
     let key = if api_key.trim().is_empty() {
-        crate::config::secret::effective_api_key_at(&core.paths.credential_file())
+        core.shared
+            .as_ref()
+            .map(|db| db.key_for(&base))
+            .unwrap_or_else(|| {
+                crate::config::secret::effective_api_key_at(&core.paths.credential_file())
+            })
     } else {
         api_key.trim().to_string()
     };
@@ -452,7 +457,13 @@ pub fn should_auto_refresh(cfg: &CommandIndexSettings, base_url: &str, api_key: 
 
 pub fn spawn_auto_refresh(core: Arc<AppCore>, cfg: &CommandIndexSettings) {
     let base_url = cfg.effective_base_url();
-    let api_key = crate::config::secret::effective_api_key_at(&core.paths.credential_file());
+    let api_key = core
+        .shared
+        .as_ref()
+        .map(|db| db.key_for(&base_url))
+        .unwrap_or_else(|| {
+            crate::config::secret::effective_api_key_at(&core.paths.credential_file())
+        });
     if !should_auto_refresh(cfg, &base_url, &api_key) {
         return;
     }
@@ -483,11 +494,25 @@ pub fn kb_credential_status(core: &AppCore) -> KbCredentialStatus {
     KbCredentialStatus {
         builtin_base_url: !crate::config::settings::builtin_base_url().is_empty(),
         builtin_api_key: crate::config::secret::has_builtin(),
-        user_key: crate::config::secret::state_at(&core.paths.credential_file()),
+        user_key: core
+            .shared
+            .as_ref()
+            .map(|db| {
+                let base = core
+                    .settings
+                    .lock()
+                    .map(|s| s.command_index.effective_base_url())
+                    .unwrap_or_default();
+                db.key_state(&base)
+            })
+            .unwrap_or_else(|| crate::config::secret::state_at(&core.paths.credential_file())),
     }
 }
 
 pub async fn kb_set_api_key(core: Arc<AppCore>, key: String) -> Result<(), String> {
+    if core.shared.is_some() {
+        return super::config::commit_dialog(core, serde_json::json!({}), Some(key)).await;
+    }
     let cred_path = core.paths.credential_file();
     tokio::task::spawn_blocking(move || crate::config::secret::set_user_key_at(&cred_path, &key))
         .await
@@ -501,38 +526,47 @@ fn history_limit(core: &AppCore) -> usize {
         .unwrap_or(crate::config::send_history::SEND_HISTORY_DEFAULT_MAX)
 }
 
+fn modify_history(
+    state: &AppCore,
+    edit: impl FnOnce(&mut crate::config::send_history::SendHistory),
+) -> Result<(bool, Vec<String>), String> {
+    let mut h = state.send_history.lock().map_err(|e| e.to_string())?;
+    let changed = if let Some(db) = &state.shared {
+        db.update_history(&mut h, edit)?
+    } else {
+        let before = h.items().to_vec();
+        edit(&mut h);
+        let changed = h.items() != before;
+        if changed {
+            h.save_to(&state.paths.send_history_file())
+                .map_err(|e| format!("写入发送历史失败：{e}"))?;
+        }
+        changed
+    };
+    Ok((changed, h.items().to_vec()))
+}
+
 pub fn enforce_history_limit(core: &AppCore) {
     let limit = history_limit(core);
-    let items = {
-        let Ok(mut h) = core.send_history.lock() else {
-            return;
-        };
-        if !h.trim_to(limit) {
-            return;
-        }
-        if let Err(e) = h.save_to(&core.paths.send_history_file()) {
-            log::warn!("裁剪发送历史后写盘失败: {}", e);
-        }
-        h.items().to_vec()
-    };
-    core.emit_global(GlobalEvent::SendHistoryChanged(items));
+    match modify_history(core, |h| {
+        h.trim_to(limit);
+    }) {
+        Ok((true, items)) => core.emit_global(GlobalEvent::SendHistoryChanged(items)),
+        Err(e) => log::warn!("裁剪发送历史失败：{e}"),
+        _ => {}
+    }
 }
 
 pub async fn send_history_push(core: Arc<AppCore>, text: String) -> Result<Vec<String>, String> {
-    let core_bg = Arc::clone(&core);
-    let (changed, items) =
-        tokio::task::spawn_blocking(move || -> Result<(bool, Vec<String>), String> {
-            let limit = history_limit(&core_bg);
-            let mut h = core_bg.send_history.lock().map_err(|e| e.to_string())?;
-            let changed = h.push(&text, limit);
-            if changed {
-                h.save_to(&core_bg.paths.send_history_file())
-                    .map_err(|e| format!("写入发送历史失败: {}", e))?;
-            }
-            Ok((changed, h.items().to_vec()))
+    let state = core.clone();
+    let (changed, items) = tokio::task::spawn_blocking(move || {
+        let limit = history_limit(&state);
+        modify_history(&state, |h| {
+            h.push(&text, limit);
         })
-        .await
-        .map_err(|e| format!("记录发送历史任务执行异常: {}", e))??;
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     if changed {
         core.emit_global(GlobalEvent::SendHistoryChanged(items.clone()));
     }
@@ -540,42 +574,42 @@ pub async fn send_history_push(core: Arc<AppCore>, text: String) -> Result<Vec<S
 }
 
 pub async fn send_history_remove(core: Arc<AppCore>, text: String) -> Result<Vec<String>, String> {
-    let core_bg = Arc::clone(&core);
-    let (changed, items) =
-        tokio::task::spawn_blocking(move || -> Result<(bool, Vec<String>), String> {
-            let mut h = core_bg.send_history.lock().map_err(|e| e.to_string())?;
-            let changed = h.remove(&text);
-            if changed {
-                h.save_to(&core_bg.paths.send_history_file())
-                    .map_err(|e| format!("写入发送历史失败: {}", e))?;
-            }
-            Ok((changed, h.items().to_vec()))
+    let state = core.clone();
+    let (changed, items) = tokio::task::spawn_blocking(move || {
+        modify_history(&state, |h| {
+            h.remove(&text);
         })
-        .await
-        .map_err(|e| format!("删除发送历史任务执行异常: {}", e))??;
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     if changed {
         core.emit_global(GlobalEvent::SendHistoryChanged(items.clone()));
     }
     Ok(items)
 }
 
-pub fn send_history_load(core: &AppCore) -> Result<Vec<String>, String> {
-    let h = core.send_history.lock().map_err(|e| e.to_string())?;
-    Ok(h.items().to_vec())
-}
-
 pub async fn send_history_clear(core: Arc<AppCore>) -> Result<(), String> {
-    let core_bg = Arc::clone(&core);
-    tokio::task::spawn_blocking(move || -> Result<(), String> {
-        let mut h = core_bg.send_history.lock().map_err(|e| e.to_string())?;
-        h.clear();
-        h.save_to(&core_bg.paths.send_history_file())
-            .map_err(|e| format!("写入发送历史失败: {}", e))
+    let state = core.clone();
+    let (changed, items) = tokio::task::spawn_blocking(move || {
+        modify_history(&state, |h| {
+            h.clear();
+        })
     })
     .await
-    .map_err(|e| format!("清空发送历史任务执行异常: {}", e))??;
-    core.emit_global(GlobalEvent::SendHistoryChanged(Vec::new()));
+    .map_err(|e| e.to_string())??;
+    if changed {
+        core.emit_global(GlobalEvent::SendHistoryChanged(items.clone()));
+    }
     Ok(())
+}
+
+pub fn send_history_load(state: &AppCore) -> Result<Vec<String>, String> {
+    Ok(state
+        .send_history
+        .lock()
+        .map_err(|e| e.to_string())?
+        .items()
+        .to_vec())
 }
 
 #[cfg(test)]

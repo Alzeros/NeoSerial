@@ -229,7 +229,8 @@ impl DevProfile {
     /// - 配置与缓存全部落在已校验的 `self.data_dir` 内；
     /// - MCP 注册表只写入当前配置根。
     pub fn storage_paths(&self) -> neoserial_core::StoragePaths {
-        let base = neoserial_core::StoragePaths::isolated(self.data_dir.clone());
+        let mut base = neoserial_core::StoragePaths::isolated(self.data_dir.clone());
+        base.share_user_data = self.is_release;
         if self.registry_custom_path {
             let filename = if self.is_release {
                 "mcp-registry.json"

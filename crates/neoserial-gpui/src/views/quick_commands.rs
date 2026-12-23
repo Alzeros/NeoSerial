@@ -167,8 +167,8 @@ impl QuickCommands {
         });
         let mut panel = Self {
             label,
-            hub,
-            legacy_file: cfg!(feature = "gpui-release")
+            hub: hub.clone(),
+            legacy_file: (cfg!(feature = "gpui-release") && hub.read(cx).core.shared.is_none())
                 .then(|| {
                     neoserial_core::StoragePaths::resolve_formal_from_env().sequence_auto_file()
                 })
@@ -613,7 +613,13 @@ impl QuickCommands {
             let result = match selected {
                 Ok(None) => return,
                 Err(e) => Err(e),
-                Ok(Some(path)) if path == core.paths.sequence_auto_file() => {
+                Ok(Some(path))
+                    if path == core.paths.sequence_auto_file()
+                        || core
+                            .shared
+                            .as_ref()
+                            .is_some_and(|db| db.protected_path(&path)) =>
+                {
                     Err("选中的是当前 GPUI 的自动保存文件，请选择其他文件或从旧版导入".into())
                 }
                 Ok(Some(path)) => core
@@ -711,7 +717,12 @@ impl QuickCommands {
                 .is_some_and(|s| s.eq_ignore_ascii_case(ext))
             {
                 Err(format!("文件扩展名应为 .{ext}"))
-            } else if path == core.paths.sequence_auto_file() {
+            } else if path == core.paths.sequence_auto_file()
+                || core
+                    .shared
+                    .as_ref()
+                    .is_some_and(|db| db.protected_path(&path))
+            {
                 Err("请选择其他文件名，避免覆盖自动保存文件".into())
             } else {
                 core.runtime

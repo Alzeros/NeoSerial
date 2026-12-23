@@ -1170,13 +1170,19 @@ fn load_kb_cache(
         if !cache.commands.is_empty() {
             return Ok(cache);
         }
-        let configured = core
+        let base = core
             .settings
             .lock()
-            .ok()
-            .map(|s| !s.command_index.effective_base_url().is_empty())
-            .unwrap_or(false)
-            && !crate::config::secret::effective_api_key_at(&core.paths.credential_file())
+            .map(|s| s.command_index.effective_base_url())
+            .unwrap_or_default();
+        let configured = !base.is_empty()
+            && !core
+                .shared
+                .as_ref()
+                .map(|db| db.key_for(&base))
+                .unwrap_or_else(|| {
+                    crate::config::secret::effective_api_key_at(&core.paths.credential_file())
+                })
                 .is_empty();
         return Err(ErrorResp::new(if configured {
             "本地指令索引为空:请在 NeoSerial 设置 → 扩展 → 指令联想 点『刷新指令库』后重试"

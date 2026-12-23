@@ -171,6 +171,8 @@ impl SidebarTab {
 mod m05_test;
 #[cfg(all(test, windows))]
 mod mcp_close_test;
+#[cfg(all(test, windows))]
+mod shared_test;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ExitPrompt {
@@ -601,6 +603,13 @@ impl SerialWindow {
                     cx.notify();
                     return false;
                 }
+            }
+        }
+        if last && hub.read(cx).scripts.dirty() {
+            if let Err(error) = hub.update(cx, |h, _| h.scripts.flush(&core)) {
+                self.notifications
+                    .update(cx, |n, cx| n.notify_error("快捷指令尚未同步", error, cx));
+                return false;
             }
         }
         self._flush_toggles_task = None;

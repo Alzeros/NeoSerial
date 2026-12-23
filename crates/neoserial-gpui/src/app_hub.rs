@@ -234,6 +234,7 @@ impl AppHub {
         let initial_bg = core.background_mode();
         host.sync_background_mode(initial_bg);
         start_background_services(&core);
+        core.watch_shared();
 
         let settings = neoserial_core::services::config::get_settings(&core)
             .unwrap_or_else(|_| Settings::default_settings());
@@ -1267,12 +1268,8 @@ impl AppHub {
                     }
                     GlobalEvent::CommandIndexChanged => self.load_manuals(cx),
                     GlobalEvent::SequenceChanged { source } => {
-                        if source != "gpui" && !self.scripts.dirty() {
-                            self.scripts = ScriptDraft::load(&self.core);
-                            cx.emit(HubNotification::ScriptsChanged {
-                                source: source.clone(),
-                                structure: true,
-                            });
+                        if source != "gpui" {
+                            self.reload_shared_scripts(cx);
                         }
                     }
                 }

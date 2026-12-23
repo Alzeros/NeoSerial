@@ -20,6 +20,7 @@ use crate::services::sequence::SequenceState;
 ///
 /// 消除所有全局静态（`DIRS`、`SEQUENCE_STATE`、`REFRESHING`），全部依赖显式注入。
 pub struct AppCore {
+    pub shared: Option<crate::shared::Store>,
     pub paths: StoragePaths,
     pub policy: CorePolicy,
     pub runtime: tokio::runtime::Handle,
@@ -66,10 +67,25 @@ impl AppCore {
         host: Arc<dyn HostBridge>,
     ) -> Arc<Self> {
         crate::config::migrate::run_once(&paths);
-        let settings = Settings::load_for_gpui(&paths.settings_file());
-        let send_history = SendHistory::load_from(&paths.send_history_file());
+        let mut settings = Settings::load_for_gpui(&paths.settings_file());
+        let standard = std::env::var_os("LOCALAPPDATA").is_some_and(|base| {
+            std::path::PathBuf::from(base).join("neoserial-gpui") == paths.config_dir
+        });
+        let shared = paths
+            .share_user_data
+            .then(|| crate::shared::Store::discover(true, &paths.config_dir, standard))
+            .flatten();
+        let send_history = if let Some(db) = &shared {
+            if let Err(error) = db.refresh(&mut settings) {
+                log::warn!("共享偏好读取失败：{error}");
+            }
+            SendHistory::from_items(db.history().unwrap_or_default())
+        } else {
+            SendHistory::load_from(&paths.send_history_file())
+        };
 
         Arc::new(Self {
+            shared,
             paths,
             policy,
             runtime,
@@ -108,5 +124,81 @@ impl AppCore {
             .lock()
             .map(|s| s.ui.background_mode)
             .unwrap_or_else(|_| crate::config::settings::default_background_mode())
+    }
+}
+
+impl AppCore {
+    pub fn watch_shared(self: &Arc<Self>) {
+        if self.shared.is_none() {
+            return;
+        }
+        let weak = Arc::downgrade(self);
+        std::thread::spawn(move || {
+            let mut monitor = crate::shared::Monitor::default();
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                let Some(core) = weak.upgrade() else { break };
+                let Some(db) = &core.shared else { break };
+                let [sequence, history, prefs] = monitor.changes(db);
+                if prefs
+                    && core
+                        .settings
+                        .lock()
+                        .ok()
+                        .is_some_and(|mut s| db.refresh(&mut s).is_ok())
+                {
+                    core.emit_global(GlobalEvent::SettingsChanged);
+                }
+                if history {
+                    let items = core.send_history.lock().ok().and_then(|mut h| {
+                        let items = db.history().ok()?;
+                        if h.items() == items {
+                            return None;
+                        }
+                        *h = SendHistory::from_items(items.clone());
+                        Some(items)
+                    });
+                    if let Some(items) = items {
+                        core.emit_global(GlobalEvent::SendHistoryChanged(items));
+                    }
+                }
+                if sequence {
+                    core.emit_global(GlobalEvent::SequenceChanged {
+                        source: "shared".into(),
+                    });
+                }
+            }
+        });
+    }
+}
+
+impl AppCore {
+    pub fn switch_info(&self) -> crate::shared::switch::SwitchInfo {
+        let mut ports: Vec<String> = self
+            .connections
+            .lock()
+            .map(|g| g.keys().cloned().collect())
+            .unwrap_or_default();
+        let busy = crate::connection::file_send::transferring()
+            || self.connecting.lock().map_or(true, |g| !g.is_empty())
+            || ports
+                .iter()
+                .any(|p| crate::services::sequence::sequence_get_state(&self.sequences, p).0);
+        let mut bound = true;
+        if let Ok(bindings) = self.auto_connect_bindings.lock() {
+            bound = !bindings.is_empty();
+            ports.extend(bindings.values().map(|b| b.params.port.clone()));
+        }
+        let mut info = crate::shared::switch::info(false, self.shared.as_ref(), ports, busy);
+        if let [port] = info.ports.as_slice() {
+            if !bound && !busy && !self.port_loggers.status_for_port(port).active {
+                info.release_id = self
+                    .connections
+                    .lock()
+                    .ok()
+                    .and_then(|map| map.get(port).and_then(crate::shared::switch::release_id));
+            }
+        }
+        info
     }
 }

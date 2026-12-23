@@ -662,6 +662,12 @@ pub fn save_sequence_snapshot(
     source: String,
     data: Vec<serde_json::Value>,
 ) -> Result<(), String> {
+    if let Some(db) = &core.shared {
+        let base = db.read_sequence()?;
+        db.save_sequence(&base, &serde_json::Value::Array(data))?;
+        core.emit_global(GlobalEvent::SequenceChanged { source });
+        return Ok(());
+    }
     let path = core.paths.sequence_auto_file();
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -677,6 +683,9 @@ pub fn save_sequence_snapshot(
 }
 
 pub async fn load_sequence_auto(core: Arc<AppCore>) -> Result<Vec<serde_json::Value>, String> {
+    if let Some(db) = &core.shared {
+        return serde_json::from_value(db.read_sequence()?).map_err(|e| e.to_string());
+    }
     let path = core.paths.sequence_auto_file();
     let text = tokio::task::spawn_blocking(move || {
         if !path.exists() {

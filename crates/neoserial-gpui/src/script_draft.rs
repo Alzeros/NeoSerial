@@ -7,11 +7,17 @@ use neoserial_core::{
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+#[derive(Default)]
+struct Committed {
+    revision: u64,
+    base: Vec<serde_json::Value>,
+}
+
 pub struct ScriptDraft {
     pub book: ScriptBook,
     pub revision: u64,
     saved: u64,
-    committed: Arc<Mutex<u64>>,
+    committed: Arc<Mutex<Committed>>,
     pub error: Option<String>,
     pub read_only: bool,
     timer: Option<Task<()>>,
@@ -29,20 +35,26 @@ impl ScriptDraft {
             read_only: false,
             timer: None,
         };
-        let result = match std::fs::read_to_string(&file) {
-            Ok(text) => {
-                serde_json::from_str::<Vec<serde_json::Value>>(text.trim_start_matches('\u{feff}'))
-                    .map_err(|e| e.to_string())
+        let result = if let Some(db) = &core.shared {
+            db.read_sequence()
+                .and_then(|v| serde_json::from_value(v).map_err(|e| e.to_string()))
+        } else {
+            match std::fs::read_to_string(&file) {
+                Ok(text) => serde_json::from_str::<Vec<serde_json::Value>>(
+                    text.trim_start_matches('\u{feff}'),
+                )
+                .map_err(|e| e.to_string()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+                Err(e) => Err(e.to_string()),
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-            Err(e) => Err(e.to_string()),
         };
         match result.and_then(|raw| {
             if raw.is_empty() {
                 draft.revision = 1;
                 Ok(())
             } else {
-                draft.book = ScriptBook::import(raw, &draft.book)?;
+                draft.book = ScriptBook::import(raw.clone(), &draft.book)?;
+                draft.committed.lock().unwrap().base = raw;
                 Ok(())
             }
         }) {
@@ -63,14 +75,24 @@ impl ScriptDraft {
 
     fn write(
         core: &AppCore,
-        committed: &Mutex<u64>,
+        committed: &Mutex<Committed>,
         revision: u64,
         book: &ScriptBook,
     ) -> Result<(), String> {
         let mut saved = committed.lock().map_err(|e| e.to_string())?;
-        if *saved < revision {
-            save_sequence_snapshot(core, "gpui".into(), book.modules())?;
-            *saved = revision;
+        if saved.revision < revision {
+            let snapshot = book.modules();
+            if let Some(db) = &core.shared {
+                db.save_sequence(
+                    &serde_json::Value::Array(saved.base.clone()),
+                    &serde_json::Value::Array(snapshot.clone()),
+                )?;
+                // 保存期间的后续编辑仍基于这个本地快照，不能把对端的修改当成本地删除。
+                saved.base = snapshot;
+            } else {
+                save_sequence_snapshot(core, "gpui".into(), snapshot)?;
+            }
+            saved.revision = revision;
         }
         Ok(())
     }
@@ -86,6 +108,28 @@ impl ScriptDraft {
 }
 
 impl AppHub {
+    pub(crate) fn reload_shared_scripts(&mut self, cx: &mut Context<Self>) {
+        if self.scripts.dirty() {
+            return;
+        }
+        let mut latest = ScriptDraft::load(&self.core);
+        if latest.read_only {
+            self.scripts.error = latest.error;
+            cx.emit(HubNotification::ScriptStatus);
+            return;
+        }
+        if latest.book == self.scripts.book && !self.scripts.read_only {
+            return;
+        }
+        latest.revision = self.scripts.revision + 1;
+        latest.saved = latest.revision;
+        self.scripts = latest;
+        cx.emit(HubNotification::ScriptsChanged {
+            source: "shared".into(),
+            structure: true,
+        });
+    }
+
     pub fn change_tool(
         &mut self,
         kind: neoserial_core::dataproc::ui_model::Tool,
@@ -141,8 +185,13 @@ impl AppHub {
             let result = job.await.map_err(|e| e.to_string()).and_then(|r| r);
             let _ = this.update(cx, |hub, cx| {
                 if hub.scripts.revision == revision {
-                    if result.is_ok() {
+                    // 冲突副本已写盘时，本地草稿有备份，可以恢复订阅磁盘版本。
+                    if result.is_ok() || result.as_ref().is_err_and(|e| e.contains("本地副本："))
+                    {
                         hub.scripts.saved = revision;
+                        if hub.core.shared.is_some() {
+                            hub.reload_shared_scripts(cx);
+                        }
                     }
                     hub.scripts.error = result.err().map(|e| format!("自动保存失败：{e}"));
                     cx.emit(HubNotification::ScriptStatus);

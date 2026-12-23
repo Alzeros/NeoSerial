@@ -13,6 +13,19 @@ use crossbeam_channel::{SendTimeoutError, Sender};
 
 use super::WriteCommand;
 
+static ACTIVE_TRANSFERS: AtomicUsize = AtomicUsize::new(0);
+
+pub fn transferring() -> bool {
+    ACTIVE_TRANSFERS.load(Ordering::SeqCst) > 0
+}
+
+struct TransferGuard;
+impl Drop for TransferGuard {
+    fn drop(&mut self) {
+        ACTIVE_TRANSFERS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// 每块字节数。一块一次 write,块太大线速下单次 write 要跑几秒会撞写超时,
 /// 太小则每块一条 Tx 日志行刷得太密。
 pub const CHUNK_SIZE: usize = 1024;
@@ -122,6 +135,8 @@ pub fn send_file_tracked_with_cancel(
     mut on_progress: impl FnMut(usize, usize),
 ) -> Result<FileSendOutcome, String> {
     use std::io::Read;
+    ACTIVE_TRANSFERS.fetch_add(1, Ordering::SeqCst);
+    let _transfer = TransferGuard;
 
     let file = std::fs::File::open(path).map_err(|e| format!("打开文件失败: {}", e))?;
     let total = file.metadata().map_err(|e| e.to_string())?.len() as usize;

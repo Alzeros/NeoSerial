@@ -109,7 +109,7 @@ pub(crate) fn read_user_key_at(path: &Path) -> UserKey {
 // ============ DPAPI ============
 
 #[cfg(windows)]
-fn protect(plain: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn protect(plain: &[u8]) -> Result<Vec<u8>, String> {
     use windows_sys::Win32::Security::Cryptography::{CryptProtectData, CRYPT_INTEGER_BLOB};
     let input = blob(plain);
     let entropy = blob(ENTROPY);
@@ -132,7 +132,7 @@ fn protect(plain: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 #[cfg(windows)]
-fn unprotect(blob_in: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn unprotect(blob_in: &[u8]) -> Result<Vec<u8>, String> {
     use windows_sys::Win32::Security::Cryptography::{CryptUnprotectData, CRYPT_INTEGER_BLOB};
     let input = blob(blob_in);
     let entropy = blob(ENTROPY);
@@ -187,12 +187,12 @@ fn take_blob(
 }
 
 #[cfg(not(windows))]
-fn protect(_plain: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn protect(_plain: &[u8]) -> Result<Vec<u8>, String> {
     Err("凭据加密仅支持 Windows(DPAPI)".into())
 }
 
 #[cfg(not(windows))]
-fn unprotect(_blob_in: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn unprotect(_blob_in: &[u8]) -> Result<Vec<u8>, String> {
     Err("凭据解密仅支持 Windows(DPAPI)".into())
 }
 

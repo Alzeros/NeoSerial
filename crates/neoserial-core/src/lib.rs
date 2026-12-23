@@ -17,6 +17,7 @@ pub mod mcp;
 pub mod paths;
 pub mod policy;
 pub mod services;
+pub mod shared;
 pub mod state;
 pub mod ui_logic;
 pub mod util;
