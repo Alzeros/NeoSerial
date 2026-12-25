@@ -4,6 +4,7 @@
   import CopyFeedback from './ui/CopyFeedback.svelte';
   import CustomSelect from './ui/CustomSelect.svelte';
   import { CODEC_ENCODINGS, codecEncodingLabel, codecUsesEncoding, convertCodec, codecSendPayload, codecDefaultEncoding, restoreCodecEncoding, visibleCodecOperations, type CodecConfig, type CodecResult } from '$lib/codec';
+  import { formatHexDisplay } from '$lib/dataProcessing';
   import { encodeGbkTexts } from '$lib/tauri';
   import { cachedSettings, hexSend, requestSuggestFill } from '$lib/stores';
 
@@ -17,6 +18,7 @@
   let failure = $state<{ snapshot: string; message: string } | null>(null);
   let feedback = $state('');
   let running = $state(false);
+  let compactHex = $state(false);
   let runId = 0;
   let feedbackTimer: ReturnType<typeof setTimeout> | undefined;
   const snapshot = $derived(JSON.stringify(config));
@@ -39,6 +41,10 @@
   const formatOptions = [{ label: '文本', value: 'text' }, { label: 'Hex', value: 'hex' }];
   const resultFormat = $derived(!result ? outputFormat : result.format === 'text' ? '文本（' + codecEncodingLabel(result.encoding) + '）'
     : result.format === 'hex' ? 'Hex' : result.format === 'escaped' ? '转义文本' : 'Base64');
+  const isHexOutput = $derived(result ? result.format === 'hex' : outputFormat === 'Hex');
+  const displayedValue = $derived(
+    result ? (result.format === 'hex' ? formatHexDisplay(result.value, compactHex) : result.value) : '',
+  );
   const inputPlaceholder = $derived(inputFormat === 'Hex' ? '例如 48 65 6C 6C 6F，支持空白分隔或连续 Hex'
     : inputFormat === 'Base64' ? '粘贴标准 Base64 数据'
     : isEscapedInput ? '例如 AT\\r\\n\\x00，普通文字使用 ' + encodingLabel
@@ -84,9 +90,13 @@
     if (!usable || !result) return;
     const copiedResult = result;
     const copiedSnapshot = snapshot;
+    const copiedCompact = compactHex;
+    const text = copiedResult.format === 'hex'
+      ? formatHexDisplay(copiedResult.value, copiedCompact)
+      : copiedResult.value;
     try {
-      await navigator.clipboard.writeText(copiedResult.value);
-      if (result === copiedResult && snapshot === copiedSnapshot) showFeedback('已复制');
+      await navigator.clipboard.writeText(text);
+      if (result === copiedResult && snapshot === copiedSnapshot && compactHex === copiedCompact) showFeedback('已复制');
     } catch {
       showFeedback('复制失败，请在结果区选中后复制');
     }
@@ -156,10 +166,22 @@
       <div class="flex min-h-0 flex-1 flex-col gap-1.5">
         <div class="flex shrink-0 flex-wrap items-center justify-between gap-2 text-[12px]">
           <label for="codec-result" class="font-medium">结果 · {resultFormat}</label>
-          {#if result}<span class="text-[var(--muted-foreground)]">{result.byteLength} 字节</span>{/if}
+          <div class="flex items-center gap-2">
+            {#if isHexOutput}
+              <button
+                type="button"
+                data-codec-hex-compact
+                aria-pressed={compactHex}
+                title="去掉字节间空格，结果展示与复制同步输出连续 Hex 字符串"
+                class="tab-chip inline-flex h-6 items-center justify-center rounded-md px-2 text-[12px] font-medium leading-none transition-colors cursor-pointer"
+                onclick={() => { compactHex = !compactHex; if (feedback === '已复制') feedback = ''; }}
+              >无空格</button>
+            {/if}
+            {#if result}<span class="text-[var(--muted-foreground)]">{result.byteLength} 字节</span>{/if}
+          </div>
         </div>
         <textarea id="codec-result" aria-label="编解码结果" class="codec-text flex-1 {stale ? 'opacity-50' : ''}" readonly spellcheck="false"
-          value={result?.value ?? ''} placeholder={result ? '结果为空（0 字节）' : `点击“${actionLabel}”后显示结果`}></textarea>
+          value={displayedValue} placeholder={result ? '结果为空（0 字节）' : `点击“${actionLabel}”后显示结果`}></textarea>
       </div>
     </div>
   </div>

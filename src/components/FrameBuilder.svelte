@@ -17,6 +17,7 @@
     visibleDataSourceOptions,
     visibleChecksumOptions,
     dataTextPreview,
+    formatHexDisplay,
     type FrameBuilderTool,
     type DataSpec,
   } from '$lib/dataProcessing';
@@ -218,6 +219,8 @@
   // 结果模式:hex 显完整原始帧;text 只显示数据域字符(不可显字节显 ·)
   // 默认跟随数据域模式:文本内容/随机字符 → text,其他 → hex
   let previewMode = $state<'hex' | 'text'>('hex');
+  // 紧凑 Hex 开关：仅当前会话有效（不持久化），同步作用于预览与复制
+  let compactHex = $state(false);
   const previewTruncated = $derived(previewMode === 'hex' ? preview?.truncated : dataText?.truncated);
   $effect(() => {
     const d = tool.config.data;
@@ -272,14 +275,15 @@
     if (!built || isStale) return;
     const copiedResult = built;
     const copiedMode = previewMode;
+    const copiedCompact = compactHex;
     const text = copiedMode === 'text'
       ? dataTextPreview(copiedResult.hex, copiedResult.breakdown).text
-      : copiedResult.hex;
+      : formatHexDisplay(copiedResult.hex, copiedCompact);
     copied = false;
     if (copyTimer) clearTimeout(copyTimer);
     try {
       await navigator.clipboard.writeText(text);
-      if (built !== copiedResult || isStale || previewMode !== copiedMode) return;
+      if (built !== copiedResult || isStale || previewMode !== copiedMode || compactHex !== copiedCompact) return;
       copied = true;
       copyTimer = setTimeout(() => (copied = false), 1500);
     } catch {
@@ -348,25 +352,38 @@
   <button
     class="tool-btn tool-btn-sm shrink-0 {copied && !isStale ? 'tool-btn-active' : ''}"
     disabled={!built || isStale}
-    title={!built ? '请先生成数据' : isStale ? '帧已过期,请重新生成后再复制' : previewMode === 'text' ? '复制完整数据域文本到剪贴板' : '复制整帧 hex 到剪贴板'}
+    title={!built ? '请先生成数据' : isStale ? '帧已过期,请重新生成后再复制' : previewMode === 'text' ? '复制完整数据域文本到剪贴板' : compactHex ? '复制整帧无空格 Hex 字符串到剪贴板' : '复制整帧 hex 到剪贴板'}
     onclick={copyPreview}
   ><CopyFeedback copied={copied && !isStale} icon size={12} /></button>
 {/snippet}
 
 {#snippet previewModeSwitch()}
-  <div role="group" aria-label="预览显示模式" class="ml-auto inline-flex shrink-0 items-center gap-1 text-[12px]">
-    <button
-      type="button"
-      aria-pressed={previewMode === 'hex'}
-      class="tab-chip inline-flex h-6 items-center justify-center rounded-md px-2.5 font-medium leading-none transition-colors cursor-pointer"
-      onclick={() => { previewMode = 'hex'; copied = false; }}
-    >Hex</button>
-    <button
-      type="button"
-      aria-pressed={previewMode === 'text'}
-      class="tab-chip inline-flex h-6 items-center justify-center rounded-md px-2.5 font-medium leading-none transition-colors cursor-pointer"
-      onclick={() => { previewMode = 'text'; copied = false; }}
-    >数据文本</button>
+  <div class="ml-auto inline-flex shrink-0 items-center gap-1 text-[12px]">
+    {#if previewMode === 'hex'}
+      <button
+        type="button"
+        data-hex-compact-toggle
+        aria-pressed={compactHex}
+        title="去掉字节间空格，预览与复制同步输出连续 Hex 字符串（如 AA55…）"
+        class="tab-chip inline-flex h-6 items-center justify-center rounded-md px-2 font-medium leading-none transition-colors cursor-pointer"
+        onclick={() => { compactHex = !compactHex; copied = false; }}
+      >无空格</button>
+      <span aria-hidden="true" class="mx-0.5 h-3.5 w-px bg-[var(--border)]"></span>
+    {/if}
+    <div role="group" aria-label="预览显示模式" class="inline-flex shrink-0 items-center gap-1">
+      <button
+        type="button"
+        aria-pressed={previewMode === 'hex'}
+        class="tab-chip inline-flex h-6 items-center justify-center rounded-md px-2.5 font-medium leading-none transition-colors cursor-pointer"
+        onclick={() => { previewMode = 'hex'; copied = false; }}
+      >Hex</button>
+      <button
+        type="button"
+        aria-pressed={previewMode === 'text'}
+        class="tab-chip inline-flex h-6 items-center justify-center rounded-md px-2.5 font-medium leading-none transition-colors cursor-pointer"
+        onclick={() => { previewMode = 'text'; copied = false; }}
+      >数据文本</button>
+    </div>
   </div>
 {/snippet}
 
@@ -558,9 +575,7 @@
     {#if preview}
       <div class="break-all font-mono text-[13px] leading-relaxed overflow-y-auto select-text {expanded ? 'min-h-0 flex-1' : 'frame-preview-content'} {(isStale || buildErr) ? 'opacity-40' : ''}" title={(isStale || buildErr) ? '该帧不对应当前设置' : ''}>
         {#if previewMode === 'hex'}
-          {#each preview.spans as s, i (i)}
-            <span title="{KIND_NAME[s.kind] ?? s.kind} {s.bytes} 字节" style="color: {KIND_COLOR[s.kind] ?? 'var(--foreground)'}">{s.text}</span>{' '}
-          {/each}
+          {#each preview.spans as s, i (i)}<span title="{KIND_NAME[s.kind] ?? s.kind} {s.bytes} 字节" style="color: {KIND_COLOR[s.kind] ?? 'var(--foreground)'}">{formatHexDisplay(s.text, compactHex)}</span>{#if !compactHex && i < preview.spans.length - 1}{' '}{/if}{/each}
         {:else if dataText}
           <span title="数据域 {dataText.totalBytes} 字节">{dataText.text}</span>
         {/if}

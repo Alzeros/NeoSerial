@@ -341,3 +341,8 @@ export function loadTemplate(tool: FrameBuilderTool, name: string): void {
   const t = tool.templates.find((x) => x.name === name);
   if (t) tool.config = normalizeFrameConfig(JSON.parse(JSON.stringify(t.config)) as FrameConfig);
 }
+
+/** 预览与复制共用的 Hex 展示格式化：紧凑模式去掉字节间空格，便于直接粘贴到 AT 指令。 */
+export function formatHexDisplay(hex: string, compact: boolean): string {
+  return compact ? hex.replaceAll(' ', '') : hex;
+}

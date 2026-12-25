@@ -26,3 +26,9 @@ test('数据文本按数据域自身的字节数截断', () => {
 
   assert.deepEqual(result, { text: 'AB', totalBytes: 3, truncated: true });
 });
+
+test('formatHexDisplay 按紧凑开关决定是否去掉字节间空格', () => {
+  assert.equal(dataProcessing.formatHexDisplay('AA 55 13 15', false), 'AA 55 13 15');
+  assert.equal(dataProcessing.formatHexDisplay('AA 55 13 15', true), 'AA551315');
+  assert.equal(dataProcessing.formatHexDisplay('', true), '');
+});
