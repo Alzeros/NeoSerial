@@ -100,7 +100,7 @@ pub struct QuickCommands {
     status: Option<Result<String, String>>,
     _status_clear_task: Option<Task<()>>,
     scroll: ScrollHandle,
-    tabs: ScrollHandle,
+    pub(super) tabs: ScrollHandle,
     _subs: Vec<Subscription>,
 }
 
@@ -318,6 +318,7 @@ impl QuickCommands {
         self.prompt = None;
         self.rebuild(window, cx);
         self.scroll.scroll_to_item(0);
+        self.tabs.scroll_to_item(i);
         cx.notify();
     }
 

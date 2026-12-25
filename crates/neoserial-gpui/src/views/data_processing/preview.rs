@@ -2,7 +2,8 @@ use super::controls::{dp_soft_action_btn, dp_tool_btn, dp_white_area, dp_white_i
 use super::*;
 use crate::components::{neo_icon, neo_ui::tab_chip};
 use crate::theme::NeoPalette;
-use gpui_kit::gpui::{deferred, CursorStyle, FontWeight, MouseButton};
+use gpui_kit::component::scroll::Scrollbar;
+use gpui_kit::gpui::{deferred, CursorStyle, FontWeight, HighlightStyle, MouseButton, StyledText};
 use neoserial_core::dataproc::{
     frame::SegmentKind,
     sms_pdu::{Assembly, Batch, Message},
@@ -213,6 +214,8 @@ impl DataPanel {
         let mut total_bytes = 0usize;
         let mut data_len = 0usize;
         let mut band = div()
+            .w_full()
+            .min_w_0()
             .flex()
             .flex_col()
             .min_h_0()
@@ -261,22 +264,34 @@ impl DataPanel {
             }
             let preview_body = if self.data_text {
                 let limit = if self.expanded { usize::MAX } else { 128 };
-                let (txt, data_total) = f.data_text(limit);
+                let (mut txt, data_total) = f.data_text(limit);
                 let cut = data_total > limit;
                 truncated = cut;
+                let mut highlights = Vec::new();
+                if cut {
+                    if !txt.is_empty() {
+                        txt.push(' ');
+                    }
+                    let start = txt.len();
+                    txt.push('…');
+                    highlights.push((
+                        start..txt.len(),
+                        HighlightStyle {
+                            color: Some(p.primary),
+                            font_weight: Some(FontWeight::SEMIBOLD),
+                            ..Default::default()
+                        },
+                    ));
+                }
                 div()
+                    .w_full()
+                    .min_w_0()
+                    .pr(px(10.))
                     .font_family("Consolas")
                     .text_size(px(13.))
+                    .line_height(px(20.))
                     .text_color(p.foreground)
-                    .child(txt)
-                    .when(cut, |el| {
-                        el.child(
-                            div()
-                                .text_color(p.primary)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child("…"),
-                        )
-                    })
+                    .child(StyledText::new(txt).with_highlights(highlights))
             } else {
                 let limit = if self.expanded {
                     total_bytes
@@ -284,13 +299,8 @@ impl DataPanel {
                     total_bytes.min(64)
                 };
                 truncated = total_bytes > limit;
-                let mut row = div()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .gap(px(4.))
-                    .font_family("Consolas")
-                    .text_size(px(13.));
+                let mut text = String::new();
+                let mut highlights = Vec::new();
                 for seg in &f.breakdown {
                     let a = seg.offset.min(limit);
                     let b = (seg.offset + seg.len).min(limit);
@@ -306,28 +316,71 @@ impl DataPanel {
                     let start = (a * 3).min(f.hex.len());
                     let end = (b * 3).saturating_sub(1).min(f.hex.len());
                     if start < end {
-                        row =
-                            row.child(div().text_color(color).child(f.hex[start..end].to_string()));
+                        if !text.is_empty() {
+                            text.push(' ');
+                        }
+                        let hl_start = text.len();
+                        text.push_str(&f.hex[start..end]);
+                        highlights.push((
+                            hl_start..text.len(),
+                            HighlightStyle {
+                                color: Some(color),
+                                ..Default::default()
+                            },
+                        ));
                     }
                 }
-                row.when(truncated, |el| {
-                    el.child(
-                        div()
-                            .text_color(p.primary)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("…"),
-                    )
-                })
+                if truncated {
+                    if !text.is_empty() {
+                        text.push(' ');
+                    }
+                    let hl_start = text.len();
+                    text.push('…');
+                    highlights.push((
+                        hl_start..text.len(),
+                        HighlightStyle {
+                            color: Some(p.primary),
+                            font_weight: Some(FontWeight::SEMIBOLD),
+                            ..Default::default()
+                        },
+                    ));
+                }
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .pr(px(10.))
+                    .font_family("Consolas")
+                    .text_size(px(13.))
+                    .line_height(px(20.))
+                    .text_color(p.foreground)
+                    .child(StyledText::new(text).with_highlights(highlights))
             };
 
             band = band.child(
                 div()
-                    .id("frame-preview-scroll")
+                    .relative()
+                    .w_full()
+                    .min_w_0()
                     .when(self.expanded, |el| el.flex_1().min_h_0())
                     .when(!self.expanded, |el| el.h(px(64.)))
-                    .overflow_y_scroll()
-                    .when(stale || active_err.is_some(), |el| el.opacity(0.4))
-                    .child(preview_body),
+                    .child(
+                        div()
+                            .id("frame-preview-scroll")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.frame_preview_scroll)
+                            .when(stale || active_err.is_some(), |el| el.opacity(0.4))
+                            .child(preview_body),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .right_0()
+                            .bottom_0()
+                            .w(px(10.0))
+                            .child(Scrollbar::vertical(&self.frame_preview_scroll)),
+                    ),
             );
         } else if active_err.is_none() {
             band = band.child(
@@ -386,6 +439,7 @@ impl DataPanel {
                     MouseButton::Left,
                     cx.listener(move |s, _, w, cx| {
                         s.data_text = text_mode;
+                        s.frame_preview_scroll.set_offset(Default::default());
                         s.update_preview(w, cx);
                         cx.notify();
                     }),
@@ -429,6 +483,7 @@ impl DataPanel {
                                 MouseButton::Left,
                                 cx.listener(|s, _, w, cx| {
                                     s.expanded = !s.expanded;
+                                    s.frame_preview_scroll.set_offset(Default::default());
                                     s.update_preview(w, cx);
                                     cx.notify();
                                 }),
@@ -478,6 +533,7 @@ impl DataPanel {
             .cloned()
             .unwrap_or_default();
 
+        // 前置 flex_1 占位：模板较少时右对齐，超宽时从左侧起完整滚动，避免被左侧裁切。
         let mut strip = div()
             .id("frame-tpl-strip")
             .flex()
@@ -485,14 +541,16 @@ impl DataPanel {
             .min_w_0()
             .flex_row()
             .items_center()
-            .justify_end()
             .gap(px(8.))
             .overflow_x_scroll()
-            .py(px(4.));
+            .track_scroll(&self.tpl_strip_scroll)
+            .py(px(4.))
+            .child(div().flex_1().min_w(px(0.)));
 
         if templates.is_empty() {
             strip = strip.child(
                 div()
+                    .flex_shrink_0()
                     .text_size(px(12.))
                     .text_color(p.muted_foreground)
                     .child("暂无模板"),

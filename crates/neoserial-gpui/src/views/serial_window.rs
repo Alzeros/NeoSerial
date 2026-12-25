@@ -192,7 +192,7 @@ pub struct SerialWindow {
     status_bar: Entity<StatusBar>,
     notifications: Entity<NotificationOverlay>,
     mcp_call_log: Entity<McpCallLogView>,
-    quick: Entity<QuickCommands>,
+    pub(super) quick: Entity<QuickCommands>,
     data: Option<Entity<DataPanel>>,
     manual: Entity<CommandDetail>,
     sidebar_tab: SidebarTab,
@@ -896,6 +896,12 @@ impl SerialWindow {
                 }
             }
         }
+        cx.notify();
+    }
+
+    #[cfg(all(test, windows))]
+    pub(super) fn show_quick_for_test(&mut self, cx: &mut Context<Self>) {
+        self.sidebar_tab = SidebarTab::Quick;
         cx.notify();
     }
 

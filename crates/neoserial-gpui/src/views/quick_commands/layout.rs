@@ -3,6 +3,7 @@ use crate::components::neo_ui::{
     danger_solid_btn, neo_checkbox, neo_icon, neo_switch_track, primary_soft_btn, tab_chip,
     tool_btn, tool_sep,
 };
+use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::gpui::{CursorStyle, Focusable as _};
 
 fn short_note(note: &str) -> String {
@@ -322,24 +323,35 @@ impl QuickCommands {
         let hover_bg = p.overlay_hover;
         let fg = p.foreground;
 
-        // 1:1 对齐 QuickCommands.svelte：41px 高（36px 页签行 + 5px 滚动条槽），tab-chip + 26×26 '+'
+        // 1:1 对齐 QuickCommands.svelte：41px 高（36px 页签行 + 5px 滚动条槽），tab-chip + 26×26 '+'。
+        // 页签与 '+' 必须作为 #quick-tabs 的直接 flex 子项，GPUI 才会计算真实横向内容宽度并支持滚轮/滚动条。
         div()
-            .id("quick-tabs")
+            .relative()
+            .w_full()
             .h(px(41.0))
             .flex_shrink_0()
-            .overflow_x_scroll()
-            .track_scroll(&self.tabs)
             .border_b_1()
             .border_color(p.border)
             .bg(p.background_elevated)
             .child(
                 div()
-                    .h(px(36.0))
+                    .id("quick-tabs")
+                    .w_full()
+                    .h(px(41.0))
+                    .pb(px(5.0))
                     .flex()
                     .flex_row()
                     .items_center()
                     .px_2()
                     .gap_1()
+                    .overflow_x_scroll()
+                    .track_scroll(&self.tabs)
+                    .on_scroll(cx.listener(|s, _, _, cx| {
+                        if s.context_menu.is_some() {
+                            s.context_menu = None;
+                            cx.notify();
+                        }
+                    }))
                     .children(pages.iter().enumerate().map(|(i, t)| {
                         div()
                             .id(("page-wrap", i))
@@ -397,9 +409,29 @@ impl QuickCommands {
                                     let i = s.hub.read(cx).scripts.book.pages.len();
                                     s.page = i;
                                     s.edit(true, |b| b.pages.push(Page::new(i)), cx);
+                                    s.tabs.scroll_to_item(i);
                                 }),
                             )
                             .child(neo_icon("icons/plus.svg", 14.0, p.muted_foreground)),
+                    )
+                    .child(div().w(px(4.0)).h_px().flex_shrink_0()),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .h(px(8.0))
+                    .child(
+                        Scrollbar::horizontal(&self.tabs)
+                            .mode(ScrollbarMode::Always)
+                            .styles(|s| {
+                                s.track(|t| t.width(px(7.0)))
+                                    .thumb(|t| t.width(px(4.0)).inset(px(1.5)))
+                                    .thumb_hover(|t| t.width(px(5.0)).inset(px(1.0)))
+                                    .thumb_active(|t| t.width(px(5.0)).inset(px(1.0)))
+                            }),
                     ),
             )
     }

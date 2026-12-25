@@ -1,7 +1,12 @@
 use super::*;
 use crate::views::SerialWindow;
-use gpui_kit::gpui::{size, AnyWindowHandle, AsyncApp, Bounds, WindowBounds, WindowOptions};
-use neoserial_core::{config::settings::Settings, CorePolicy, StoragePaths};
+use gpui_kit::gpui::{
+    point, size, AnyWindowHandle, AsyncApp, Bounds, InputEvent as _, ScrollDelta, ScrollEvent,
+    WindowBounds, WindowOptions,
+};
+use neoserial_core::{
+    config::settings::Settings, ui_logic::scripts::Page, CorePolicy, StoragePaths,
+};
 use std::{
     cell::RefCell,
     fs,
@@ -66,7 +71,7 @@ fn m06_native_windows() {
                             size(px(1240.), px(780.)),
                             cx,
                         ))),
-                        ..Default::default()
+                        ..crate::components::NeoTitleBar::window_options()
                     },
                     cx,
                     move |w, cx| {
@@ -80,7 +85,7 @@ fn m06_native_windows() {
             let (first, a) = open("main", cx);
             let (second, b) = open("win-1", cx);
             cx.spawn(async move |cx| {
-                let (wa, _a) = first.await.unwrap();
+                let (wa, serial_a) = first.await.unwrap();
                 let (wb, _b) = second.await.unwrap();
                 let a = a.take().unwrap();
                 let b = b.take().unwrap();
@@ -119,7 +124,63 @@ fn m06_native_windows() {
                         s.data_text = true;
                         s.update_preview(w, cx);
                         assert_eq!(s.output.read(cx).value().as_ref(), "A·B");
+                        // 256 字节 Hex 展开预览必须自动多行换行，而不是挤成单行裁切
+                        s.data_text = false;
+                        s.set("/data/source", json!("random_bytes"), cx);
+                        s.set("/data/length", json!(256), cx);
+                        s.run(w, cx);
                     })
+                })
+                .unwrap();
+                wait_result(wa, &a, cx).await;
+                wa.update(cx, |_, w, cx| {
+                    a.update(cx, |s, cx| {
+                        s.expanded = true;
+                        cx.notify();
+                    });
+                    w.draw(cx).clear(cx);
+                    let preview_bounds = a
+                        .read(cx)
+                        .frame_preview_scroll
+                        .bounds_for_item(0)
+                        .expect("展开后的预览正文应存在布局边界");
+                    assert!(
+                        preview_bounds.size.height > px(120.),
+                        "256 字节 Hex 预览应多行折行，实际高度 {:?}",
+                        preview_bounds.size.height
+                    );
+                    // 256 字节无空格随机文本也必须按容器宽度折行
+                    a.update(cx, |s, cx| {
+                        s.set("/data/source", json!("random_text"), cx);
+                        s.set("/data/length", json!(256), cx);
+                        s.data_text = true;
+                        s.run(w, cx);
+                    });
+                })
+                .unwrap();
+                wait_result(wa, &a, cx).await;
+                wa.update(cx, |_, w, cx| {
+                    a.update(cx, |s, cx| {
+                        s.expanded = true;
+                        cx.notify();
+                    });
+                    w.draw(cx).clear(cx);
+                    let text_bounds = a
+                        .read(cx)
+                        .frame_preview_scroll
+                        .bounds_for_item(0)
+                        .expect("展开后的文本预览应存在布局边界");
+                    assert!(
+                        text_bounds.size.height > px(60.),
+                        "256 字节文本预览应多行折行，实际高度 {:?}",
+                        text_bounds.size.height
+                    );
+                    // 恢复默认测试状态继续验证模板与后续工具
+                    a.update(cx, |s, cx| {
+                        s.expanded = false;
+                        s.data_text = false;
+                        s.set("/data/source", json!("manual"), cx);
+                    });
                 })
                 .unwrap();
                 wb.update(cx, |_, _, cx| {
@@ -187,6 +248,45 @@ fn m06_native_windows() {
                         panic!("未解析短信")
                     };
                     assert_eq!(batch.groups[0].text, Some("中".repeat(71)));
+                    // 切回快捷指令并追加足够多页签，验证鼠标纵向滚轮能横向滑动页签栏
+                    hub.update(cx, |h, cx| {
+                        h.change_scripts(
+                            "test",
+                            true,
+                            |b| {
+                                while b.pages.len() < 12 {
+                                    let idx = b.pages.len();
+                                    b.pages.push(Page::new(idx));
+                                }
+                            },
+                            cx,
+                        );
+                    });
+                    serial_a.update(cx, |s, cx| s.show_quick_for_test(cx));
+                    w.draw(cx).clear(cx);
+                    let quick = serial_a.read(cx).quick.clone();
+                    let tabs = quick.read(cx).tabs.clone();
+                    assert!(
+                        tabs.max_offset().x > px(0.),
+                        "12 个快捷指令页签应产生横向可滚动范围，实际 max_offset={:?}",
+                        tabs.max_offset()
+                    );
+                    let tab_center = tabs.bounds().center();
+                    w.dispatch_event(
+                        ScrollEvent {
+                            position: tab_center,
+                            delta: ScrollDelta::Lines(point(0., -3.)),
+                            ..Default::default()
+                        }
+                        .to_platform_input(),
+                        cx,
+                    );
+                    w.draw(cx).clear(cx);
+                    assert!(
+                        tabs.offset().x < px(0.),
+                        "快捷指令页签栏应响应鼠标纵向滚轮横向滑动，实际 offset={:?}",
+                        tabs.offset()
+                    );
                     a.update(cx, |s, cx| {
                         s.manage = true;
                         cx.notify();

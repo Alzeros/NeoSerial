@@ -16,7 +16,8 @@ use gpui_kit::component::{
 use gpui_kit::gpui::{
     div, prelude::FluentBuilder as _, px, App, AppContext as _, ClipboardItem, Context, Div,
     Entity, Focusable as _, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
-    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window,
+    Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    Task, Window,
 };
 use neoserial_core::dataproc::{
     codec_tool::SendPayload,
@@ -142,6 +143,8 @@ pub struct DataPanel {
     sms_details_open: HashSet<String>,
     expanded: bool,
     data_text: bool,
+    frame_preview_scroll: ScrollHandle,
+    tpl_strip_scroll: ScrollHandle,
     work: Option<Work>,
     notice: Option<Result<String, String>>,
     manage: bool,
@@ -388,6 +391,8 @@ impl DataPanel {
             sms_details_open: HashSet::new(),
             expanded: false,
             data_text: false,
+            frame_preview_scroll: ScrollHandle::new(),
+            tpl_strip_scroll: ScrollHandle::new(),
             work: None,
             notice: None,
             manage: false,
