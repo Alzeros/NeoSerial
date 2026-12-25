@@ -281,3 +281,24 @@ pub fn process_detailed(kind: Tool, config: Value) -> Result<ResultData, Process
 pub fn process(kind: Tool, config: Value) -> Result<ResultData, String> {
     process_detailed(kind, config).map_err(|e| e.message)
 }
+
+/// 预览与复制共用的 Hex 展示格式化：紧凑模式去掉字节间空格，便于直接粘贴到 AT 指令。
+pub fn format_hex_display(hex: &str, compact: bool) -> String {
+    if compact {
+        hex.chars().filter(|&c| c != ' ').collect()
+    } else {
+        hex.to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_hex_display;
+
+    #[test]
+    fn format_hex_display_strips_spaces_only_when_compact() {
+        assert_eq!(format_hex_display("AA 55 13 15", false), "AA 55 13 15");
+        assert_eq!(format_hex_display("AA 55 13 15", true), "AA551315");
+        assert_eq!(format_hex_display("", true), "");
+    }
+}

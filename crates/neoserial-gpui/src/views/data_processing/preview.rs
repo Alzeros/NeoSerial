@@ -117,18 +117,28 @@ fn tool_chip_label(kind: Tool) -> &'static str {
 }
 
 impl Snapshot {
-    fn display(&self, text: bool, expanded: bool) -> String {
+    fn display(
+        &self,
+        text: bool,
+        expanded: bool,
+        frame_compact_hex: bool,
+        codec_compact_hex: bool,
+    ) -> String {
         match &self.result {
             Err(_) => String::new(),
             Ok(ResultData::Frame(frame)) if text => {
                 frame.data_text(if expanded { usize::MAX } else { 128 }).0
             }
             Ok(ResultData::Frame(frame)) => {
-                if expanded || frame.total_len <= 64 {
-                    frame.hex.clone()
+                let raw = if expanded || frame.total_len <= 64 {
+                    frame.hex.as_str()
                 } else {
-                    frame.hex[..64 * 3 - 1].to_owned()
-                }
+                    &frame.hex[..64 * 3 - 1]
+                };
+                ui_model::format_hex_display(raw, frame_compact_hex)
+            }
+            Ok(ResultData::Codec(r)) if r.format == "hex" => {
+                ui_model::format_hex_display(&r.value, codec_compact_hex)
             }
             Ok(ResultData::Codec(r)) => r.value.clone(),
             Ok(ResultData::Parsed(batch)) => show_sms(batch, self.index),
@@ -154,20 +164,28 @@ impl DataPanel {
         let text = self
             .results
             .get(&self.slot(cx))
-            .map(|s| s.display(self.data_text, self.expanded))
+            .map(|s| {
+                s.display(
+                    self.data_text,
+                    self.expanded,
+                    self.frame_compact_hex,
+                    self.codec_compact_hex,
+                )
+            })
             .unwrap_or_default();
         self.output
             .update(cx, |out, cx| out.set_value(text, window, cx));
     }
 
-    fn copy(&mut self, all: bool, key: &'static str, cx: &mut Context<Self>) {
-        let Some(result) = self.current_result(cx) else {
-            return;
-        };
+    pub(super) fn copy_text(&self, all: bool, cx: &App) -> Option<String> {
+        let result = self.current_result(cx)?;
         let i = self.results[&self.slot(cx)].index;
         let text = match result {
             ResultData::Frame(f) if self.data_text => f.data_text(usize::MAX).0,
-            ResultData::Frame(f) => f.hex.clone(),
+            ResultData::Frame(f) => ui_model::format_hex_display(&f.hex, self.frame_compact_hex),
+            ResultData::Codec(c) if c.format == "hex" => {
+                ui_model::format_hex_display(&c.value, self.codec_compact_hex)
+            }
             ResultData::Codec(c) => c.value.clone(),
             ResultData::Generated(g) if all => g
                 .parts
@@ -180,18 +198,24 @@ impl DataPanel {
             ResultData::Parsed(b) => {
                 if let Some(g) = b.groups.get(i) {
                     if !g.complete {
-                        return;
+                        return None;
                     }
                     g.text
                         .clone()
                         .or_else(|| g.data_hex.clone())
                         .unwrap_or_default()
-                } else if let Some(m) = b.messages.get(i - b.groups.len()) {
-                    m.text.as_ref().unwrap_or(&m.data_hex).clone()
                 } else {
-                    return;
+                    let m = b.messages.get(i - b.groups.len())?;
+                    m.text.as_ref().unwrap_or(&m.data_hex).clone()
                 }
             }
+        };
+        Some(text)
+    }
+
+    fn copy(&mut self, all: bool, key: &'static str, cx: &mut Context<Self>) {
+        let Some(text) = self.copy_text(all, cx) else {
+            return;
         };
         cx.write_to_clipboard(ClipboardItem::new_string(text));
         self.mark_copied(key, cx);
@@ -316,11 +340,16 @@ impl DataPanel {
                     let start = (a * 3).min(f.hex.len());
                     let end = (b * 3).saturating_sub(1).min(f.hex.len());
                     if start < end {
-                        if !text.is_empty() {
+                        if !self.frame_compact_hex && !text.is_empty() {
                             text.push(' ');
                         }
                         let hl_start = text.len();
-                        text.push_str(&f.hex[start..end]);
+                        let slice = &f.hex[start..end];
+                        if self.frame_compact_hex {
+                            text.extend(slice.chars().filter(|&c| c != ' '));
+                        } else {
+                            text.push_str(slice);
+                        }
                         highlights.push((
                             hl_start..text.len(),
                             HighlightStyle {
@@ -510,6 +539,45 @@ impl DataPanel {
                         .items_center()
                         .gap(px(4.))
                         .flex_shrink_0()
+                        .when(!self.data_text, |el| {
+                            let active = self.frame_compact_hex;
+                            el.child(
+                                div()
+                                    .id("frame-hex-compact")
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .h(px(24.))
+                                    .px(px(8.))
+                                    .rounded(px(p.radius_sm))
+                                    .bg(if active {
+                                        p.primary.alpha(0.14)
+                                    } else {
+                                        p.foreground.alpha(0.06)
+                                    })
+                                    .text_size(px(12.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(if active {
+                                        p.primary
+                                    } else {
+                                        p.muted_foreground
+                                    })
+                                    .cursor(CursorStyle::PointingHand)
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|s, _, w, cx| {
+                                            s.frame_compact_hex = !s.frame_compact_hex;
+                                            if s.copied_key.as_deref() == Some("frame-copy") {
+                                                s.copied_key = None;
+                                            }
+                                            s.update_preview(w, cx);
+                                            cx.notify();
+                                        }),
+                                    )
+                                    .child("无空格"),
+                            )
+                            .child(div().mx(px(2.)).w(px(1.)).h(px(14.)).bg(p.border))
+                        })
                         .child(mode_btn("frame-mode-hex", "Hex", false))
                         .child(mode_btn("frame-mode-text", "数据文本", true)),
                 ),
@@ -851,6 +919,9 @@ impl DataPanel {
             None => default_out_fmt,
         };
 
+        let is_hex_output = result_format == "Hex";
+        let compact_active = self.codec_compact_hex;
+
         div()
             .flex()
             .flex_1()
@@ -870,14 +941,58 @@ impl DataPanel {
                             .text_color(p.foreground)
                             .child(format!("结果 · {result_format}")),
                     )
-                    .when_some(codec_res, |el, r| {
-                        el.child(
-                            div()
-                                .text_size(px(12.))
-                                .text_color(p.muted_foreground)
-                                .child(format!("{} 字节", r.byte_length)),
-                        )
-                    }),
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.))
+                            .when(is_hex_output, |el| {
+                                el.child(
+                                    div()
+                                        .id("codec-hex-compact")
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .h(px(22.))
+                                        .px(px(8.))
+                                        .rounded(px(p.radius_sm))
+                                        .bg(if compact_active {
+                                            p.primary.alpha(0.14)
+                                        } else {
+                                            p.foreground.alpha(0.06)
+                                        })
+                                        .text_size(px(12.))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(if compact_active {
+                                            p.primary
+                                        } else {
+                                            p.muted_foreground
+                                        })
+                                        .cursor(CursorStyle::PointingHand)
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(|s, _, w, cx| {
+                                                s.codec_compact_hex = !s.codec_compact_hex;
+                                                if s.copied_key.as_deref() == Some("codec-copy") {
+                                                    s.copied_key = None;
+                                                }
+                                                s.update_preview(w, cx);
+                                                cx.notify();
+                                            }),
+                                        )
+                                        .child("无空格"),
+                                )
+                            })
+                            .when_some(codec_res, |el, r| {
+                                el.child(
+                                    div()
+                                        .text_size(px(12.))
+                                        .text_color(p.muted_foreground)
+                                        .child(format!("{} 字节", r.byte_length)),
+                                )
+                            }),
+                    ),
             )
             .child(
                 div()

@@ -115,12 +115,18 @@ fn m06_native_windows() {
                 wa.update(cx, |_, w, cx| {
                     a.update(cx, |s, cx| {
                         assert_eq!(s.output.read(cx).value().as_ref(), "41 00 42");
+                        // 紧凑 Hex 开关同步影响展示与复制，不改变填入发送框的原始 Hex 字节
+                        s.frame_compact_hex = true;
+                        s.update_preview(w, cx);
+                        assert_eq!(s.output.read(cx).value().as_ref(), "410042");
+                        assert_eq!(s.copy_text(false, cx).as_deref(), Some("410042"));
                         s.fill(w, cx);
                         assert!(s.bottom.read(cx).hex_send);
                         assert_eq!(
                             s.bottom.read(cx).input_state.read(cx).value().as_ref(),
                             "41 00 42"
                         );
+                        s.frame_compact_hex = false;
                         s.data_text = true;
                         s.update_preview(w, cx);
                         assert_eq!(s.output.read(cx).value().as_ref(), "A·B");
@@ -212,6 +218,27 @@ fn m06_native_windows() {
                         assert_eq!(
                             s.bottom.read(cx).input_state.read(cx).value().as_ref(),
                             "AT"
+                        );
+                        // 编解码输出为 Hex 时支持即时切换无空格展示与复制
+                        s.set("/operation", json!("text_to_hex"), cx);
+                        s.set("/input", json!("AT"), cx);
+                        s.run(w, cx);
+                    })
+                })
+                .unwrap();
+                wait_result(wa, &a, cx).await;
+                wa.update(cx, |_, w, cx| {
+                    a.update(cx, |s, cx| {
+                        assert_eq!(s.output.read(cx).value().as_ref(), "41 54");
+                        s.codec_compact_hex = true;
+                        s.update_preview(w, cx);
+                        assert_eq!(s.output.read(cx).value().as_ref(), "4154");
+                        assert_eq!(s.copy_text(false, cx).as_deref(), Some("4154"));
+                        s.fill(w, cx);
+                        assert!(s.bottom.read(cx).hex_send);
+                        assert_eq!(
+                            s.bottom.read(cx).input_state.read(cx).value().as_ref(),
+                            "41 54"
                         );
                         s.activate(Tool::Sms, w, cx);
                         assert_eq!(s.cfg(cx)["smsc"], "+1234");
