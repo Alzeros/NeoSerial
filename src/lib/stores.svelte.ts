@@ -341,6 +341,7 @@ export function applySharedSettings(s: Settings) {
   applyTheme(tk, customTheme.value);
   // 缓存上限调小就立刻裁到位，别的窗口/agent 改的也一样。
   trimLogLines();
+  hexCompact.value = Boolean(s.ui?.hex_compact);
 }
 
 // ===== 模块级操作（仅切换；模块为预置功能，用户不可增删） =====
@@ -403,3 +404,5 @@ export function reorderScriptRow(from: number, to: number) {
 
 // 本次运行的 MCP 状态与下次启动偏好分开记录。
 export const mcpLive = $state({ running: false });
+/** 帧构造器与编解码 Hex 输出格式：false = AA 55（带空格），true = AA55（连续无空格）；持久化到 ui.hex_compact。 */
+export const hexCompact = $state<{ value: boolean }>({ value: false });

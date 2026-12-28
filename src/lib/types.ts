@@ -221,6 +221,8 @@ export interface Settings {
     hidden_data_fill_patterns: string[];
     /** 帧构造器校验算法下拉中隐藏的具体算法。 */
     hidden_checksum_algorithms: string[];
+    /** 帧构造器与编解码 Hex 输出是否去掉字节间空格（AA55 连续格式）。 */
+    hex_compact?: boolean;
     /** 首次收进后台的系统通知是否已发过。后端写,前端只透传 */
     tray_hint_shown: boolean;
   };

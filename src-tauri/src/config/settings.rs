@@ -194,6 +194,9 @@ pub struct UiSettings {
     /// 帧构造器校验算法下拉中隐藏的具体算法。空 = 全部显示。
     #[serde(default)]
     pub hidden_checksum_algorithms: Vec<String>,
+    /// 帧构造器与编解码 Hex 输出是否去掉字节间空格（AA55 连续格式）。
+    #[serde(default)]
+    pub hex_compact: bool,
     /// 首次收进后台的系统通知是否已发过(只提示一次)。后端写,见 merge_backend_owned。
     #[serde(default)]
     pub tray_hint_shown: bool,
@@ -567,6 +570,7 @@ impl Settings {
                 sms_default_validity_period: None,
                 hidden_data_fill_patterns: Vec::new(),
                 hidden_checksum_algorithms: Vec::new(),
+                hex_compact: false,
                 tray_hint_shown: false,
             },
             command_groups: vec![CommandGroup::default_group()],
@@ -765,6 +769,7 @@ impl LegacySettings {
                 sms_default_validity_period: None,
                 hidden_data_fill_patterns: Vec::new(),
                 hidden_checksum_algorithms: Vec::new(),
+                hex_compact: false,
                 tray_hint_shown: false,
             },
             command_groups: vec![CommandGroup {
@@ -1148,6 +1153,24 @@ mod tests {
         }
         assert!(restored.apply_patch(&serde_json::json!({"ui":{"codec_default_encoding":"unknown"}})).is_err());
         assert!(restored.apply_patch(&serde_json::json!({"ui":{"codec_default_encoding":null}})).is_err());
+    }
+
+    #[test]
+    fn test_hex_compact_default_and_patch() {
+        let mut old = serde_json::to_value(Settings::default_settings()).unwrap();
+        old["ui"].as_object_mut().unwrap().remove("hex_compact");
+        let restored: Settings = serde_json::from_value(old).unwrap();
+        assert!(!restored.ui.hex_compact);
+        let enabled = restored
+            .apply_patch(&serde_json::json!({"ui": {"hex_compact": true}}))
+            .unwrap();
+        let reloaded: Settings =
+            serde_json::from_str(&serde_json::to_string(&enabled).unwrap()).unwrap();
+        assert!(reloaded.ui.hex_compact);
+        let disabled = reloaded
+            .apply_patch(&serde_json::json!({"ui": {"hex_compact": false}}))
+            .unwrap();
+        assert!(!disabled.ui.hex_compact);
     }
 
     #[test]
