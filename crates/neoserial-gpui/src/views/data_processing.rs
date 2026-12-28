@@ -143,8 +143,9 @@ pub struct DataPanel {
     sms_details_open: HashSet<String>,
     expanded: bool,
     data_text: bool,
-    frame_compact_hex: bool,
-    codec_compact_hex: bool,
+    hex_compact: bool,
+    hex_compact_saving: bool,
+    hex_compact_pending: Option<bool>,
     frame_preview_scroll: ScrollHandle,
     tpl_strip_scroll: ScrollHandle,
     work: Option<Work>,
@@ -158,6 +159,7 @@ pub struct DataPanel {
 impl DataPanel {
     pub fn new(bottom: Entity<BottomPanel>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let hub = cx.global::<GlobalAppHub>().0.clone();
+        let initial_hex_compact = hub.read(cx).settings.ui.hex_compact;
         let mut subs = vec![cx.subscribe_in(
             &hub,
             window,
@@ -171,8 +173,15 @@ impl DataPanel {
                     s.activate(s.current, w, cx);
                 }
                 HubNotification::Global(GlobalEvent::SettingsChanged) => {
-                    let ui = &s.hub.read(cx).settings.ui;
-                    if !s.current.visible(ui) {
+                    let (visible, next_compact) = {
+                        let ui = &s.hub.read(cx).settings.ui;
+                        (s.current.visible(ui), ui.hex_compact)
+                    };
+                    if !s.hex_compact_saving && s.hex_compact != next_compact {
+                        s.hex_compact = next_compact;
+                        s.update_preview(w, cx);
+                    }
+                    if !visible {
                         s.activate(s.current, w, cx);
                     } else {
                         s.sync_selects(cx);
@@ -393,8 +402,9 @@ impl DataPanel {
             sms_details_open: HashSet::new(),
             expanded: false,
             data_text: false,
-            frame_compact_hex: false,
-            codec_compact_hex: false,
+            hex_compact: initial_hex_compact,
+            hex_compact_saving: false,
+            hex_compact_pending: None,
             frame_preview_scroll: ScrollHandle::new(),
             tpl_strip_scroll: ScrollHandle::new(),
             work: None,

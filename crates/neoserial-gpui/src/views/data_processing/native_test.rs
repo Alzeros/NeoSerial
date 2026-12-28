@@ -115,9 +115,8 @@ fn m06_native_windows() {
                 wa.update(cx, |_, w, cx| {
                     a.update(cx, |s, cx| {
                         assert_eq!(s.output.read(cx).value().as_ref(), "41 00 42");
-                        // 紧凑 Hex 开关同步影响展示与复制，不改变填入发送框的原始 Hex 字节
-                        s.frame_compact_hex = true;
-                        s.update_preview(w, cx);
+                        // 紧凑 Hex 开关同步影响展示与复制、持久化到 ui.hex_compact，不改变填入发送框的原始 Hex 字节
+                        s.set_hex_compact(true, w, cx);
                         assert_eq!(s.output.read(cx).value().as_ref(), "410042");
                         assert_eq!(s.copy_text(false, cx).as_deref(), Some("410042"));
                         s.fill(w, cx);
@@ -126,7 +125,7 @@ fn m06_native_windows() {
                             s.bottom.read(cx).input_state.read(cx).value().as_ref(),
                             "41 00 42"
                         );
-                        s.frame_compact_hex = false;
+                        s.set_hex_compact(false, w, cx);
                         s.data_text = true;
                         s.update_preview(w, cx);
                         assert_eq!(s.output.read(cx).value().as_ref(), "A·B");
@@ -230,8 +229,7 @@ fn m06_native_windows() {
                 wa.update(cx, |_, w, cx| {
                     a.update(cx, |s, cx| {
                         assert_eq!(s.output.read(cx).value().as_ref(), "41 54");
-                        s.codec_compact_hex = true;
-                        s.update_preview(w, cx);
+                        s.set_hex_compact(true, w, cx);
                         assert_eq!(s.output.read(cx).value().as_ref(), "4154");
                         assert_eq!(s.copy_text(false, cx).as_deref(), Some("4154"));
                         s.fill(w, cx);
@@ -270,6 +268,18 @@ fn m06_native_windows() {
                 })
                 .unwrap();
                 wait_result(wa, &a, cx).await;
+                // 等待异步 hex_compact 设置落盘后再退出窗口，确保断言不与写入竞态
+                for _ in 0..100 {
+                    let saving = wa
+                        .update(cx, |_, _, cx| a.read(cx).hex_compact_saving)
+                        .unwrap();
+                    if !saving {
+                        break;
+                    }
+                    cx.background_executor()
+                        .timer(Duration::from_millis(10))
+                        .await;
+                }
                 wa.update(cx, |_, w, cx| {
                     let Some(ResultData::Parsed(batch)) = a.read(cx).current_result(cx) else {
                         panic!("未解析短信")
@@ -332,5 +342,8 @@ fn m06_native_windows() {
         serde_json::from_slice(&fs::read(root.join("sequence.json")).unwrap()).unwrap();
     assert_eq!(modules[1]["tools"][0]["templates"][1]["name"], "测试模板");
     assert_eq!(modules[1]["tools"][2]["config"]["text"], "中".repeat(71));
+    let saved_settings: Value =
+        serde_json::from_slice(&fs::read(root.join("settings.json")).unwrap()).unwrap();
+    assert_eq!(saved_settings["ui"]["hex_compact"], true);
     fs::remove_dir_all(root).unwrap();
 }

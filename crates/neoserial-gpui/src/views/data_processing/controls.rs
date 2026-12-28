@@ -297,6 +297,59 @@ fn field_label(text: &'static str, p: &NeoPalette) -> Div {
         .child(text)
 }
 
+/// 等宽分段 Hex 格式切换 `[AA 55 | AA55]`，供帧构造器与编解码共用。
+pub(super) fn hex_format_toggle(
+    id_prefix: &'static str,
+    compact: bool,
+    p: &NeoPalette,
+    on_select: impl Fn(bool, &mut Window, &mut App) + 'static,
+) -> Div {
+    let on_select = std::rc::Rc::new(on_select);
+    let item = |suffix: &'static str, label: &'static str, value: bool| {
+        let active = compact == value;
+        let on_select = on_select.clone();
+        let hover_fg = p.foreground;
+        div()
+            .id(SharedString::from(format!("{id_prefix}-{suffix}")))
+            .flex()
+            .items_center()
+            .justify_center()
+            .h_full()
+            .px(px(6.))
+            .rounded(px(4.))
+            .font_family("Consolas")
+            .text_size(px(11.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(if active {
+                p.primary
+            } else {
+                p.muted_foreground
+            })
+            .when(active, |el| el.bg(p.background_elevated).shadow_sm())
+            .when(!active, |el| el.hover(move |s| s.text_color(hover_fg)))
+            .cursor(CursorStyle::PointingHand)
+            .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+                cx.stop_propagation();
+                on_select(value, w, cx);
+            })
+            .child(label)
+    };
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .flex_shrink_0()
+        .h(px(24.))
+        .p(px(2.))
+        .gap(px(1.))
+        .rounded(px(p.radius_sm))
+        .border_1()
+        .border_color(p.border)
+        .bg(p.foreground.alpha(0.05))
+        .child(item("spaced", "AA 55", false))
+        .child(item("compact", "AA55", true))
+}
+
 impl DataPanel {
     pub(super) fn sync_selects(&self, cx: &mut Context<Self>) {
         let hub = self.hub.read(cx);

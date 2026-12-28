@@ -1,4 +1,6 @@
-use super::controls::{dp_soft_action_btn, dp_tool_btn, dp_white_area, dp_white_input, ENCODINGS};
+use super::controls::{
+    dp_soft_action_btn, dp_tool_btn, dp_white_area, dp_white_input, hex_format_toggle, ENCODINGS,
+};
 use super::*;
 use crate::components::{neo_icon, neo_ui::tab_chip};
 use crate::theme::NeoPalette;
@@ -117,13 +119,7 @@ fn tool_chip_label(kind: Tool) -> &'static str {
 }
 
 impl Snapshot {
-    fn display(
-        &self,
-        text: bool,
-        expanded: bool,
-        frame_compact_hex: bool,
-        codec_compact_hex: bool,
-    ) -> String {
+    fn display(&self, text: bool, expanded: bool, hex_compact: bool) -> String {
         match &self.result {
             Err(_) => String::new(),
             Ok(ResultData::Frame(frame)) if text => {
@@ -135,10 +131,10 @@ impl Snapshot {
                 } else {
                     &frame.hex[..64 * 3 - 1]
                 };
-                ui_model::format_hex_display(raw, frame_compact_hex)
+                ui_model::format_hex_display(raw, hex_compact)
             }
             Ok(ResultData::Codec(r)) if r.format == "hex" => {
-                ui_model::format_hex_display(&r.value, codec_compact_hex)
+                ui_model::format_hex_display(&r.value, hex_compact)
             }
             Ok(ResultData::Codec(r)) => r.value.clone(),
             Ok(ResultData::Parsed(batch)) => show_sms(batch, self.index),
@@ -164,17 +160,69 @@ impl DataPanel {
         let text = self
             .results
             .get(&self.slot(cx))
-            .map(|s| {
-                s.display(
-                    self.data_text,
-                    self.expanded,
-                    self.frame_compact_hex,
-                    self.codec_compact_hex,
-                )
-            })
+            .map(|s| s.display(self.data_text, self.expanded, self.hex_compact))
             .unwrap_or_default();
         self.output
             .update(cx, |out, cx| out.set_value(text, window, cx));
+    }
+
+    pub(super) fn set_hex_compact(
+        &mut self,
+        compact: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.hex_compact == compact {
+            return;
+        }
+        self.hex_compact = compact;
+        if matches!(
+            self.copied_key.as_deref(),
+            Some("frame-copy" | "codec-copy")
+        ) {
+            self.copied_key = None;
+        }
+        self.update_preview(window, cx);
+        if self.hex_compact_saving {
+            self.hex_compact_pending = Some(compact);
+        } else {
+            self.persist_hex_compact(compact, cx);
+        }
+        cx.notify();
+    }
+
+    fn persist_hex_compact(&mut self, compact: bool, cx: &mut Context<Self>) {
+        let core = self.hub.read(cx).core.clone();
+        let rt = core.runtime.clone();
+        self.hex_compact_saving = true;
+        let job = rt.spawn(neoserial_core::services::config::patch_settings(
+            core,
+            json!({ "ui": { "hex_compact": compact } }),
+        ));
+        cx.spawn(async move |this, cx| {
+            let res = job.await.map_err(|e| e.to_string()).and_then(|r| r);
+            let _ = this.update(cx, |s, cx| {
+                if let Some(next) = s.hex_compact_pending.take() {
+                    s.persist_hex_compact(next, cx);
+                    return;
+                }
+                s.hex_compact_saving = false;
+                match res {
+                    Ok(_) => {
+                        let latest = s.hub.read(cx).settings.ui.hex_compact;
+                        if s.hex_compact != latest {
+                            s.hex_compact = latest;
+                        }
+                    }
+                    Err(err) => {
+                        s.hex_compact = s.hub.read(cx).settings.ui.hex_compact;
+                        s.notice = Some(Err(format!("保存 Hex 格式失败：{err}")));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub(super) fn copy_text(&self, all: bool, cx: &App) -> Option<String> {
@@ -182,9 +230,9 @@ impl DataPanel {
         let i = self.results[&self.slot(cx)].index;
         let text = match result {
             ResultData::Frame(f) if self.data_text => f.data_text(usize::MAX).0,
-            ResultData::Frame(f) => ui_model::format_hex_display(&f.hex, self.frame_compact_hex),
+            ResultData::Frame(f) => ui_model::format_hex_display(&f.hex, self.hex_compact),
             ResultData::Codec(c) if c.format == "hex" => {
-                ui_model::format_hex_display(&c.value, self.codec_compact_hex)
+                ui_model::format_hex_display(&c.value, self.hex_compact)
             }
             ResultData::Codec(c) => c.value.clone(),
             ResultData::Generated(g) if all => g
@@ -340,12 +388,12 @@ impl DataPanel {
                     let start = (a * 3).min(f.hex.len());
                     let end = (b * 3).saturating_sub(1).min(f.hex.len());
                     if start < end {
-                        if !self.frame_compact_hex && !text.is_empty() {
+                        if !self.hex_compact && !text.is_empty() {
                             text.push(' ');
                         }
                         let hl_start = text.len();
                         let slice = &f.hex[start..end];
-                        if self.frame_compact_hex {
+                        if self.hex_compact {
                             text.extend(slice.chars().filter(|&c| c != ' '));
                         } else {
                             text.push_str(slice);
@@ -537,49 +585,28 @@ impl DataPanel {
                         .flex()
                         .flex_row()
                         .items_center()
-                        .gap(px(4.))
+                        .gap(px(6.))
                         .flex_shrink_0()
                         .when(!self.data_text, |el| {
-                            let active = self.frame_compact_hex;
-                            el.child(
-                                div()
-                                    .id("frame-hex-compact")
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .h(px(24.))
-                                    .px(px(8.))
-                                    .rounded(px(p.radius_sm))
-                                    .bg(if active {
-                                        p.primary.alpha(0.14)
-                                    } else {
-                                        p.foreground.alpha(0.06)
-                                    })
-                                    .text_size(px(12.))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(if active {
-                                        p.primary
-                                    } else {
-                                        p.muted_foreground
-                                    })
-                                    .cursor(CursorStyle::PointingHand)
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(|s, _, w, cx| {
-                                            s.frame_compact_hex = !s.frame_compact_hex;
-                                            if s.copied_key.as_deref() == Some("frame-copy") {
-                                                s.copied_key = None;
-                                            }
-                                            s.update_preview(w, cx);
-                                            cx.notify();
-                                        }),
-                                    )
-                                    .child("无空格"),
-                            )
-                            .child(div().mx(px(2.)).w(px(1.)).h(px(14.)).bg(p.border))
+                            let panel = cx.entity().clone();
+                            el.child(hex_format_toggle(
+                                "frame-hex-fmt",
+                                self.hex_compact,
+                                p,
+                                move |compact, w, cx| {
+                                    panel.update(cx, |s, cx| s.set_hex_compact(compact, w, cx));
+                                },
+                            ))
                         })
-                        .child(mode_btn("frame-mode-hex", "Hex", false))
-                        .child(mode_btn("frame-mode-text", "数据文本", true)),
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(4.))
+                                .child(mode_btn("frame-mode-hex", "Hex", false))
+                                .child(mode_btn("frame-mode-text", "数据文本", true)),
+                        ),
                 ),
         )
     }
@@ -920,7 +947,7 @@ impl DataPanel {
         };
 
         let is_hex_output = result_format == "Hex";
-        let compact_active = self.codec_compact_hex;
+        let compact_active = self.hex_compact;
 
         div()
             .flex()
@@ -948,41 +975,15 @@ impl DataPanel {
                             .items_center()
                             .gap(px(8.))
                             .when(is_hex_output, |el| {
-                                el.child(
-                                    div()
-                                        .id("codec-hex-compact")
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .h(px(22.))
-                                        .px(px(8.))
-                                        .rounded(px(p.radius_sm))
-                                        .bg(if compact_active {
-                                            p.primary.alpha(0.14)
-                                        } else {
-                                            p.foreground.alpha(0.06)
-                                        })
-                                        .text_size(px(12.))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(if compact_active {
-                                            p.primary
-                                        } else {
-                                            p.muted_foreground
-                                        })
-                                        .cursor(CursorStyle::PointingHand)
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            cx.listener(|s, _, w, cx| {
-                                                s.codec_compact_hex = !s.codec_compact_hex;
-                                                if s.copied_key.as_deref() == Some("codec-copy") {
-                                                    s.copied_key = None;
-                                                }
-                                                s.update_preview(w, cx);
-                                                cx.notify();
-                                            }),
-                                        )
-                                        .child("无空格"),
-                                )
+                                let panel = cx.entity().clone();
+                                el.child(hex_format_toggle(
+                                    "codec-hex-fmt",
+                                    compact_active,
+                                    p,
+                                    move |compact, w, cx| {
+                                        panel.update(cx, |s, cx| s.set_hex_compact(compact, w, cx));
+                                    },
+                                ))
                             })
                             .when_some(codec_res, |el, r| {
                                 el.child(
